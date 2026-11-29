@@ -119,7 +119,8 @@ You hold your breath and move.
 `to: <node>` starts display at that line instead of the node's first. Entry is otherwise
 a normal fresh entry - variant pick, node effects, `visits++` and entry-time line `fx`
 all run in source order over the whole node (2.3 step 4), so state never depends on where
-display starts; only the visible text differs. Anchors are per node, unique within it,
+display starts; the pick records `at` into `state.anchors` for the entered step (2.2), so
+replay and shared links land on the same line. Anchors are per node, unique within it,
 and validated against the target's anchors (`anchor_unknown`, `anchor_duplicate`).
 
 ### 1.4 Conditions - four levels, one grammar
@@ -393,6 +394,7 @@ Choice keys gain `at` (anchor name or `null`); frontmatter and inline choices em
   "rng": {"seed": 41771, "n": 3},
   "call": ["corridor"],
   "inline": [null, [{"b": 0, "c": 1}]],
+  "anchors": [null, "gate-mid", null],
   "povColours": {"alice": "mediumpurple"}
 }
 ```
@@ -400,6 +402,7 @@ Choice keys gain `at` (anchor name or `null`); frontmatter and inline choices em
 - **Flags and vars are unified:** one `vars` map holding bool/number/string. `sets:` is sugar for `name = true`; `if: paid_toll` is a truthy check; `not` works on anything; one unknown-name check, one satisfiability domain
 - `visits` auto-tracked (sequences, `visited()`, recap); `used` = once-only choices; `rng` = seeded (saves reproduce; Python sim and JS can be diff-tested on one seed); `call` = tunnel stack
 - `inline` is an array **parallel to `path`** (like `resume`): entry `i` lists the inline picks fired during step `i` in order (`null`/`[]` when none); each record is `{b, c}` = the block's position in the token stream and the chosen index within it - enough for replay to find the exact choice and its effects. A continue-flavor pick appends to the current step's list (no path entry); an exit-flavor pick also appends a path entry for its target, so its record sits on the step it left. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay as before
+- `anchors` is an array **parallel to `path`** (like `resume`): entry `i` is the `/anchor` name step `i`'s display starts at (`null` = from the top); only a choice's `at:` sets it on the entry it leads to, every other entry clears it. State effects never depend on where display starts (2.3 step 4) - only the visible text does
 - Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores
 - `sanitizeState` validates every field; string values length-capped (URL bloat guard); `v` must equal 2 or the state is refused
 
@@ -414,6 +417,8 @@ Choice keys gain `at` (anchor name or `null`); frontmatter and inline choices em
 5. Return/resume transitions **skip step 4's effects and variant pick**
 
 **Inline picks** (mid-node): the record is appended to `state.inline[currentStep]` (2.2) and, for an exit-flavor pick, the target is appended to `path` like a normal choice; a continue-flavor pick changes no path entry. Render then either cuts the remaining lines (exit) or reveals them (continue) from the recorded position.
+
+**Anchors:** a choice carrying `at:` sets `state.anchors` on the fresh entry it leads to (2.2); any other entry clears that step's anchor. The anchor only redirects display - entry effects and `visits` run the same either way.
 
 Render receives the finished blob and draws it; it never writes to it.
 
