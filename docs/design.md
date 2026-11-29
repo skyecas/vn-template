@@ -65,8 +65,9 @@ choices:
 
 | Key | Type | Meaning |
 |---|---|---|
-| `label` | str | required, unique within the node (incl. merged `choices_from`) |
-| `to` | node id | target; may be omitted when `return: true` |
+| `label` | str | required, unique within the node (incl. merged `choices_from` and every inline block) |
+| `to` | node id | target; may be omitted when `return: true`, or on an inline choice to continue the node |
+| `at` | anchor name | land partway into `to`'s node at `/anchor <name>` (1.6); requires `to` |
 | `if` | cond | gate; 4 levels (1.4); false = choice hidden |
 | `effects` | list | effect grammar entries (1.5), applied at click, before the snapshot |
 | `once` | bool | consumed after picking; recorded in `state.used` as `node:variant:index` |
@@ -76,6 +77,50 @@ choices:
 | `return` | bool | pop the call stack instead of navigating (early tunnel exit) |
 
 `chance` is a pure offer predicate over the state blob - seeded rng, node id, choice index, visit number - so render and replay derive the same roll without writing to state; a failed roll hides the choice exactly like a false `if`. `fallback` choices render as ordinary buttons while any non-fallback choice is visible; when only fallbacks remain the node offers no buttons and the first fallback is taken on advance.
+
+#### Inline choices (mid-node)
+
+A `/choices` ... `/endchoices` block in the body offers choices at that point in the
+text instead of at the node's end:
+
+```markdown
+The guard dozes at his post.
+
+/choices
+- label: Slip past him
+  effects:
+    - sneaked_past
+- label: Wake him
+  to: caught
+/endchoices
+
+You hold your breath and move.
+```
+
+- Same choice grammar as frontmatter (label/to/at/if/effects/once/chance/fallback/call/return);
+  labels stay unique across the whole node. Frontmatter `choices:` remain the node's
+  end-of-node offering and are unchanged.
+- **`to` omitted = continue:** effects apply, the rest of the node's lines reveal as if
+  nothing happened (the small-effect case: stat pokes, a line of changed dialogue).
+- **`to` present = exit:** the remaining lines are never shown, live or on replay; the
+  transition runs exactly like an end-of-node pick. `return: true` pops a tunnel early
+  from mid-passage the same way.
+- An empty visible set (every `if` false, every `chance` failed) passes through with no
+  buttons: the rest of the node reveals. `fallback` inside a block behaves as at node end.
+- Skip/auto-advance stop at a block with visible choices, like any branching point.
+- One block fires per position per visit; `once:` consumes as usual (`state.used`).
+- Replay: the pick is recorded per path step in `state.inline` (2.2), so Back, loads and
+  shared links reproduce the exact branch taken; blocks add no path entries, and each
+  pick still pushes its own history entry (Back undoes the pick, not the node).
+
+#### Anchors (`at`)
+
+`/anchor <name>` marks a line as a landing point; a choice with `at: <name>` and
+`to: <node>` starts display at that line instead of the node's first. Entry is otherwise
+a normal fresh entry - variant pick, node effects, `visits++` and entry-time line `fx`
+all run in source order over the whole node (2.3 step 4), so state never depends on where
+display starts; only the visible text differs. Anchors are per node, unique within it,
+and validated against the target's anchors (`anchor_unknown`, `anchor_duplicate`).
 
 ### 1.4 Conditions - four levels, one grammar
 
@@ -188,6 +233,8 @@ Assignment vs delta is never encoded as string punctuation (`"+n"` at node level
 | `/clear <name>` | remove a var/flag |
 | `/roll <var> <dice>` | seeded roll into a var |
 | `/input <var>` | P3: inline text entry written to a string var (length-capped) |
+| `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
+| `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers |
 
 **Inline / brace rules** (single rule: `{` + bare name = variable; anything else = block):
 
@@ -317,7 +364,8 @@ He finds nothing.
                                           {"op": "cmp", "lhs": "gold", "cmp": ">=", "rhs": 5}]},
            "effects": [{"op": "add", "name": "gold", "val": -5},
                        {"op": "set", "name": "paid_toll"}],
-           "once": false, "chance": 100, "fallback": false, "call": false, "return": false}
+           "once": false, "chance": 100, "fallback": false, "call": false, "return": false,
+           "at": null}
         ]
       }]
     }
@@ -327,9 +375,10 @@ He finds nothing.
 }
 ```
 
-Token types: `lit`, `mk` (marker record), `var`, `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`.
+Token types: `lit`, `mk` (marker record, incl. `anchor`), `var`, `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`, `choices` (inline block: the block's choice list, one entry at its text position; `/anchor` lines collapse to an `mk` token so `at` can resolve the line index).
 Condition AST ops: `truth`, `not`, `and`, `or`, `cmp`, `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded).
 Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `unlock`.
+Choice keys gain `at` (anchor name or `null`); frontmatter and inline choices emit as the same ChoiceIR shape.
 
 ### 2.2 State blob v2
 
@@ -343,24 +392,28 @@ Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `unlock`.
   "used": ["gate:0:1"],
   "rng": {"seed": 41771, "n": 3},
   "call": ["corridor"],
+  "inline": [null, [{"b": 0, "c": 1}]],
   "povColours": {"alice": "mediumpurple"}
 }
 ```
 
 - **Flags and vars are unified:** one `vars` map holding bool/number/string. `sets:` is sugar for `name = true`; `if: paid_toll` is a truthy check; `not` works on anything; one unknown-name check, one satisfiability domain
 - `visits` auto-tracked (sequences, `visited()`, recap); `used` = once-only choices; `rng` = seeded (saves reproduce; Python sim and JS can be diff-tested on one seed); `call` = tunnel stack
-- Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path
+- `inline` is an array **parallel to `path`** (like `resume`): entry `i` lists the inline picks fired during step `i` in order (`null`/`[]` when none); each record is `{b, c}` = the block's position in the token stream and the chosen index within it - enough for replay to find the exact choice and its effects. A continue-flavor pick appends to the current step's list (no path entry); an exit-flavor pick also appends a path entry for its target, so its record sits on the step it left. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay as before
+- Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores
 - `sanitizeState` validates every field; string values length-capped (URL bloat guard); `v` must equal 2 or the state is refused
 
 ### 2.3 Transition sequence
 
-`applyTransition(state, action)` where action = choice click | implicit advance | return | restart:
+`applyTransition(state, action)` where action = choice click | implicit advance | inline pick | return | restart:
 
 1. Consume the choice (`once` -> `used`; `chance` offer predicate from 1.3)
 2. Apply choice `effects`
 3. Flow: push (`call`) / pop (`return` / terminator) / append path / follow `next`
 4. Fresh entry only: pick variant (stored index wins), apply node `effects`, walk lines applying visible `fx` in source order, `visits++`
 5. Return/resume transitions **skip step 4's effects and variant pick**
+
+**Inline picks** (mid-node): the record is appended to `state.inline[currentStep]` (2.2) and, for an exit-flavor pick, the target is appended to `path` like a normal choice; a continue-flavor pick changes no path entry. Render then either cuts the remaining lines (exit) or reveals them (continue) from the recorded position.
 
 Render receives the finished blob and draws it; it never writes to it.
 
@@ -398,8 +451,11 @@ NodeIR    : id, flags(start/end/revisit), title, chapter, next(+cond),
             choices_from, effects[EffectIR], presentation, variants[VariantIR]
 VariantIR : lines[list[TokenIR]], choices[ChoiceIR], effects[EffectIR]
 TokenIR   : Lit | Var | Marker(k,v) | If(cond, then, else) | Alt(mode, branches) | Fx(op,...)
-           # then/else/branches = arrays of line-entries (same shape as lines); see 1.6
-ChoiceIR  : label, to, cond(CondAST|None), effects, once, chance, fallback, call, return
+           | Choices(block[ChoiceIR], pos)     # inline block at its text position (1.3)
+           # Marker carries `anchor` (k="anchor"); then/else/branches = arrays of
+           # line-entries (same shape as lines); see 1.6
+ChoiceIR  : label, to(+at), cond(CondAST|None), effects, once, chance, fallback, call, return
+           # `at` = anchor name or null; `to` null + no return = continue-flavor inline
 CondAST   : Truth | Not | And/Or(args) | Cmp(lhs,cmp,rhs) | Visits(id) | Count(min,max,args)
 EffectIR  : Set | Clear | Assign | Add | Roll | Unlock
 ```
@@ -429,13 +485,15 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `chance_only_exit` | warning | `chance` on the node's only visible exit |
 | `tunnel_no_end` | error | `call` target with no path to `end:` or a `return` |
 | `orphan_return` | warning | `return` choice in a node no `call` targets |
-| `choices_from_clash` | error | duplicate labels after merging |
 | `macro_recursion` | error | macro cycle / depth overflow |
 | `include_missing` | error | `{{...}}` include/macro path missing or not `_`-prefixed |
 | `macro_params` | error | macro called with the wrong number of arguments |
 | `next_targets` | error | `next`/`next if` pointing at missing nodes (folded into `invalid_links`) |
 | `contrast` | warning | authored `colour`/`background` pairs below WCAG AA ratio (computed from `named_colours` luminance) |
 | `unlock_unknown` | error | `unlock <id>` effect ids not declared in `config.yaml` `achievements:` (4.3) |
+| `anchor_unknown` | error | choice `at:` naming a `/anchor` the target node lacks, or `at:` without `to:` |
+| `anchor_duplicate` | error | two `/anchor <name>` markers with the same name in one node |
+| `choices_from_clash` (extended) | error | duplicate labels after merging, now across frontmatter, `choices_from`, and every inline block in the node |
 
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
 (these are design 2.x facts, pinned here so the check and the player agree):
@@ -502,8 +560,10 @@ localStorage `vn-template.meta`:
 - `endings` - ids of finished endings; `achievements` - ids granted by the
   `unlock` effect; `unlocks` - persistent content gates (reserved for NG+);
   `read` - node ids whose text has fully revealed (skip stops at the first
-  node not in it); `lastRun` - `{path, at, title}` of the previous session,
-  saved on unload; `playtime` - seconds the tab was visible, across runs
+  node not in it); a mid-node exit-flavor pick leaves its node out of `read`
+  (the rest never showed), so skip stops there next run; `lastRun` -
+  `{path, at, title}` of the previous session, saved on unload; `playtime` -
+  seconds the tab was visible, across runs
 
 Achievement ids must be declared in `config.yaml` under `achievements:`
 (id -> title) or the build fails `unlock_unknown`. The endings gallery is
@@ -551,6 +611,7 @@ grants meta, so a shared link cannot hand over the sharer's badges:
 ### P3 - reader and meta
 
 - Endings gallery + achievements + persistent meta (localStorage)
+- Inline choices (`/choices`...`/endchoices`, exit and continue flavors) + anchors (`/anchor` + `at:`) with `state.inline` replay
 - History jump-to-step (snapshots), skip-read, quicksave hotkeys, save metadata (node title, playtime, timestamp)
 - Timed choices (`timeout:` / `timeoutTo:` per choice; pause while a panel is open; settings kill-switch)
 - Auto reading mode (generalizes `autoAdvance`; stops at multi-choice nodes like Ren'Py)
