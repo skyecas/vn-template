@@ -167,7 +167,7 @@ gold = 10            # assign (number, bool, string)
 gold -5 / gold +1    # delta
 player = "Ash"       # string assign
 roll sneaky 1d20     # seeded RNG write (dice: NdM with optional +/- K)
-unlock gallery_gate  # P3: achievement unlock
+unlock gallery_gate  # achievement unlock (4.3)
 ```
 
 | Site | Spelling |
@@ -435,6 +435,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `macro_params` | error | macro called with the wrong number of arguments |
 | `next_targets` | error | `next`/`next if` pointing at missing nodes (folded into `invalid_links`) |
 | `contrast` | warning | authored `colour`/`background` pairs below WCAG AA ratio (computed from `named_colours` luminance) |
+| `unlock_unknown` | error | `unlock <id>` effect ids not declared in `config.yaml` `achievements:` (4.3) |
 
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
 (these are design 2.x facts, pinned here so the check and the player agree):
@@ -491,8 +492,36 @@ Tool notes:
 
 ### 4.3 Runtime meta (P3)
 
-localStorage `vn-template.meta`: `{endings: [], achievements: [], unlocks: {}, lastRun: {path, at}, playtime}`.
-Feeds: endings gallery ("3/7"), achievement toasts, returning-reader recap, skip-read (skip stops at first node not in `read`), NG+ unlocks.
+localStorage `vn-template.meta`:
+
+```json
+{"endings": [], "achievements": [], "unlocks": {}, "read": [],
+ "lastRun": {"path": [], "at": 0, "title": ""}, "playtime": 0}
+```
+
+- `endings` - ids of finished endings; `achievements` - ids granted by the
+  `unlock` effect; `unlocks` - persistent content gates (reserved for NG+);
+  `read` - node ids whose text has fully revealed (skip stops at the first
+  node not in it); `lastRun` - `{path, at, title}` of the previous session,
+  saved on unload; `playtime` - seconds the tab was visible, across runs
+
+Achievement ids must be declared in `config.yaml` under `achievements:`
+(id -> title) or the build fails `unlock_unknown`. The endings gallery is
+driven by `story.json` `meta.endings` (the `end: true` nodes that are not
+exclusively call targets - a tunnel terminator is not an ending); a finishing
+is recorded when the runtime reaches an ending state with an empty call stack
+(1.9), and only on the live path.
+
+Feeds, all from the live transition path only - replaying (Back, load,
+jump-to-step, a shared link) recomputes effects for the state blob but never
+grants meta, so a shared link cannot hand over the sharer's badges:
+
+- endings gallery ("3/7" on the title screen behind an Extras button;
+  unreached endings show as `???`, reached ones by their title)
+- achievement toasts (bottom-right, ~4 s, first grant only)
+- returning-reader recap (title-screen line: previous run's node title and
+  date plus gallery/achievement counts, shown when `lastRun` exists)
+- skip-read (skip stops at first node not in `read`), NG+ unlocks (later)
 
 ## 5. Feature phases
 

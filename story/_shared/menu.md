@@ -18,6 +18,8 @@ choices:
       to: audio-test
     - label: How can I make the story remember choices
       to: flags-test
+    - label: How do achievements and the endings gallery work
+      to: achievements-test
     - label: How do saves and the back button work
       to: back-save-test
     - label: How do I change how the story looks and feels

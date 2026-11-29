@@ -22,6 +22,11 @@ paceMultipliers:
   slowest: 8
 
 # the look of the story: everything a reader sees before they touch Settings
+# persistent achievements the story grants with `unlock <id>` (design 4.3);
+# a story using an id that is not listed here fails the build
+achievements:
+  demo-badge: "Demo badge"
+
 theme:
   font: "Georgia, 'Iowan Old Style', 'Times New Roman', serif"   # story text
   uiFont: "system-ui, -apple-system, 'Segoe UI', sans-serif"     # toolbar, panels, buttons

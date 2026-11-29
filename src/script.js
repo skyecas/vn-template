@@ -243,7 +243,10 @@ function applyEffect(effect, state) {
             break;
         }
         case "unlock":
-            break; // achievements arrive with the meta work (P3)
+            // meta is outside the state blob: queue for the live path only,
+            // replay recomputes effects without granting (design 4.3)
+            if (!replayingMeta) pendingUnlocks.push(effect.id);
+            break;
     }
 }
 
@@ -558,44 +561,49 @@ function applyTransition(state, action) {
 // same choices, so variant picks and pov colours re-derive exactly
 function computeStepStates(target) {
     if (!target.path.length) return [];
-    const states = [];
-    let current = applyTransition(emptyState(), {
-        type: "start",
-        node: target.path[0],
-        seed: target.rng.seed,
-    }).state;
-    states.push(current);
+    replayingMeta = true; // replay recomputes effects but grants no meta (4.3)
+    try {
+        const states = [];
+        let current = applyTransition(emptyState(), {
+            type: "start",
+            node: target.path[0],
+            seed: target.rng.seed,
+        }).state;
+        states.push(current);
 
-    for (let i = 1; i < target.path.length; i++) {
-        const prevId = current.path[current.path.length - 1];
-        const node = storyData.nodes[prevId];
-        const stack = current.call.length ? current.call[current.call.length - 1] : null;
-        let result = null;
-        if (node && node.end && stack && stack.id === target.path[i]) {
-            // a pop: advancing the terminator resumes the caller (design 1.9)
-            result = applyTransition(current, { type: "advance" });
-        } else if (node && liveNext(current, node) && node.next === target.path[i]) {
-            result = applyTransition(current, { type: "advance" });
-        } else if (node) {
-            const variant = nodeVariant(node, current.variants[current.variants.length - 1]);
-            const visible = visibleChoices(current, node, variant, current.path, current.path.length - 1);
-            // first visible choice leading to the recorded target; choice
-            // effects are identical across same-target choices (design 1.3)
-            const index = visible.findIndex(choice => choice.to === target.path[i]);
-            if (index >= 0) result = applyTransition(current, { type: "choice", index });
-            else {
-                // a return choice pops to the caller without naming a target
-                const ret = visible.findIndex(choice => choice.return && !choice.to);
-                if (ret >= 0 && stack && stack.id === target.path[i]) {
-                    result = applyTransition(current, { type: "choice", index: ret });
+        for (let i = 1; i < target.path.length; i++) {
+            const prevId = current.path[current.path.length - 1];
+            const node = storyData.nodes[prevId];
+            const stack = current.call.length ? current.call[current.call.length - 1] : null;
+            let result = null;
+            if (node && node.end && stack && stack.id === target.path[i]) {
+                // a pop: advancing the terminator resumes the caller (design 1.9)
+                result = applyTransition(current, { type: "advance" });
+            } else if (node && liveNext(current, node) && node.next === target.path[i]) {
+                result = applyTransition(current, { type: "advance" });
+            } else if (node) {
+                const variant = nodeVariant(node, current.variants[current.variants.length - 1]);
+                const visible = visibleChoices(current, node, variant, current.path, current.path.length - 1);
+                // first visible choice leading to the recorded target; choice
+                // effects are identical across same-target choices (design 1.3)
+                const index = visible.findIndex(choice => choice.to === target.path[i]);
+                if (index >= 0) result = applyTransition(current, { type: "choice", index });
+                else {
+                    // a return choice pops to the caller without naming a target
+                    const ret = visible.findIndex(choice => choice.return && !choice.to);
+                    if (ret >= 0 && stack && stack.id === target.path[i]) {
+                        result = applyTransition(current, { type: "choice", index: ret });
+                    }
                 }
             }
+            if (!result || !result.steps.length) break; // stale link: render as far as it still makes sense
+            current = result.state;
+            states.push(current);
         }
-        if (!result || !result.steps.length) break; // stale link: render as far as it still makes sense
-        current = result.state;
-        states.push(current);
+        return states;
+    } finally {
+        replayingMeta = false;
     }
-    return states;
 }
 
 // ---- visual machinery (design 2.4: the unchanged surface) ------------------
@@ -1526,8 +1534,11 @@ async function renderForward(fromIndex) {
 
 // run a transition, publish the new state, draw whatever it entered
 async function applyAndRender(action) {
+    pendingUnlocks = []; // stale queue entries never leak into a grant (4.3)
     const result = applyTransition(currentState || emptyState(), action);
     if (!result.steps.length) return;
+    grantUnlocks(); // live transitions only; replay is silenced (design 4.3)
+    recordEnding(result.state);
     const from = result.steps[0].index;
     stepStates = stepStates.slice(0, from);
     for (const step of result.steps) stepStates.push(step.state);
@@ -1563,6 +1574,9 @@ async function resetStory() {
     stopMusic();
 
     const result = applyTransition(emptyState(), { type: "start" });
+    pendingUnlocks = [];
+    grantUnlocks();
+    recordEnding(result.state);
 
     // the first node gets its own history entry so Back walks
     // title -> first node -> choice -> ... instead of jumping from a
@@ -1615,6 +1629,138 @@ function writeStore(key, value) {
 
 const SAVES_KEY = "vn-template.saves";
 const SETTINGS_KEY = "vn-template.settings";
+const META_KEY = "vn-template.meta";
+
+// ---- persistent meta (design 4.3) ------------------------------------------
+// achievements, endings, playtime and the recap live outside the state blob:
+// a shared link carries the run, never the reader's badges. applyEffect queues
+// unlocks here; only the live path drains them (replayingMeta silences replay)
+const META_DEFAULTS = { endings: [], achievements: [], unlocks: {}, read: [], lastRun: null, playtime: 0 };
+let metaCache = null;
+let pendingUnlocks = [];
+let replayingMeta = false;
+
+function loadMeta() {
+    if (!metaCache) metaCache = { ...META_DEFAULTS, ...readStore(META_KEY, {}) };
+    return metaCache;
+}
+
+function saveMeta() {
+    writeStore(META_KEY, loadMeta());
+}
+
+function grantUnlocks() {
+    if (!pendingUnlocks.length) return;
+    const meta = loadMeta();
+    let newest = null;
+    for (const id of pendingUnlocks) {
+        if (!meta.achievements.includes(id)) {
+            meta.achievements.push(id);
+            newest = id;
+        }
+    }
+    pendingUnlocks = [];
+    saveMeta();
+    if (newest) showAchievementToast(newest);
+}
+
+// an ending only counts with an empty call stack (design 1.9/4.3)
+function recordEnding(state) {
+    const id = state.path.length ? state.path[state.path.length - 1] : null;
+    const node = id ? storyData.nodes[id] : null;
+    if (!node || !node.end || state.call.length) return;
+    const meta = loadMeta();
+    if (!meta.endings.includes(id)) {
+        meta.endings.push(id);
+        saveMeta();
+    }
+}
+
+let toastTimer = null;
+function showAchievementToast(id) {
+    const toast = document.getElementById("achievement-toast");
+    if (!toast) return;
+    const title = (config.achievements || {})[id] || id;
+    toast.textContent = `Achievement unlocked: ${title}`;
+    toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+        toast.hidden = true;
+    }, 4000);
+}
+
+function renderExtras() {
+    const meta = loadMeta();
+    const endings = (storyData && storyData.meta && storyData.meta.endings) || [];
+    const reached = id => meta.endings.includes(id);
+
+    const count = document.getElementById("gallery-count");
+    if (count) count.textContent = `${endings.filter(e => reached(e.id)).length}/${endings.length}`;
+    const list = document.getElementById("gallery-list");
+    if (list) {
+        list.innerHTML = endings.length ? "" : '<li class="locked">none yet</li>';
+        for (const entry of endings) {
+            const li = document.createElement("li");
+            li.className = reached(entry.id) ? "done" : "locked";
+            li.textContent = reached(entry.id) ? entry.title : "???";
+            list.appendChild(li);
+        }
+    }
+
+    const achievements = config.achievements || {};
+    const alist = document.getElementById("achievements-list");
+    if (alist) {
+        alist.innerHTML = Object.keys(achievements).length ? "" : '<li class="locked">none yet</li>';
+        for (const [id, title] of Object.entries(achievements)) {
+            const li = document.createElement("li");
+            const has = meta.achievements.includes(id);
+            li.className = has ? "done" : "locked";
+            li.textContent = has ? title : "???";
+            alist.appendChild(li);
+        }
+    }
+}
+
+function updateRecap() {
+    const recap = document.getElementById("title-recap");
+    if (!recap) return;
+    const meta = loadMeta();
+    if (!meta.lastRun || !meta.lastRun.title) {
+        recap.hidden = true;
+        return;
+    }
+    const endings = (storyData && storyData.meta && storyData.meta.endings) || [];
+    const got = endings.filter(e => meta.endings.includes(e.id)).length;
+    const when = new Date(meta.lastRun.at || Date.now()).toLocaleString();
+    recap.textContent =
+        `Welcome back - your last run stopped at "${meta.lastRun.title}" on ${when}. ` +
+        `Endings ${got}/${endings.length}, achievements ${meta.achievements.length}`;
+    recap.hidden = false;
+}
+
+// saved on unload so the title screen can greet the next visit (design 4.3)
+function saveLastRun() {
+    const meta = loadMeta();
+    const id = currentState && currentState.path.length ? currentState.path[currentState.path.length - 1] : "";
+    const node = id && storyData ? storyData.nodes[id] : null;
+    meta.lastRun = {
+        path: currentState ? currentState.path : [],
+        at: Date.now(),
+        title: node ? node.title || id : "",
+    };
+    saveMeta();
+}
+
+window.addEventListener("pagehide", saveLastRun);
+
+// playtime only advances while the tab is visible; flush every ten seconds
+let playtimeVisible = 0;
+setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    const meta = loadMeta();
+    meta.playtime = (meta.playtime || 0) + 1;
+    if (++playtimeVisible % 10 === 0) saveMeta();
+}, 1000);
 
 function motionReduced() {
     return settings.reduceMotion || reduceMotion.matches;
@@ -1749,6 +1895,7 @@ const titleScreen = document.getElementById("title-screen");
 
 function showTitle() {
     titleScreen.hidden = false;
+    updateRecap();
     document.getElementById("title-start").focus();
 }
 
@@ -1764,6 +1911,7 @@ function openPanel(btnId) {
     btn.setAttribute("aria-expanded", "true");
     if (panel.id === "history-panel") renderHistoryList();
     if (panel.id === "save-panel") renderSaveSlots();
+    if (panel.id === "extras-panel") renderExtras();
 }
 
 function initControls() {
@@ -1844,6 +1992,7 @@ function initControls() {
     });
     document.getElementById("title-load").addEventListener("click", () => openPanel("btn-save"));
     document.getElementById("title-settings").addEventListener("click", () => openPanel("btn-settings"));
+    document.getElementById("title-extras").addEventListener("click", () => openPanel("title-extras"));
 
     // settings
     const speedInput = document.getElementById("set-text-speed");

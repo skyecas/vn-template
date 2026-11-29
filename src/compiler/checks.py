@@ -1191,3 +1191,29 @@ def orphan_return(parts: dict[str, NodeIR]) -> list[VariantIR]:
         for variant in node.variants
         if any(choice.return_ for choice in variant.choices)
     ]
+
+
+def unlock_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """unlock ids not declared in config achievements (design 4.3)"""
+    try:
+        config = safe_load(Path("config.yaml").read_text()) or {}
+    except OSError:
+        config = {}
+    declared = set((config.get("achievements") or {}).keys())
+
+    nodes = []
+    for path in parts.values():
+        for part in path.variants:
+            granted = {
+                effect["id"]
+                for effect in [
+                    *part.effects,
+                    *(e for choice in part.choices for e in choice.effects),
+                    *iter_fx(part.lines),
+                ]
+                if effect.get("op") == "unlock"
+            }
+            if unknown := granted - declared:
+                nodes.append(part)
+                debug(f"{part.pathname}: undeclared unlock ids: {sorted(unknown)}")
+    return nodes

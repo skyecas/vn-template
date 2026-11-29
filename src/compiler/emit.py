@@ -67,9 +67,25 @@ def generate_json(parts: dict[str, NodeIR]) -> dict[str, Any]:
         nodes[node_id] = entry
 
     ends = [node_id for node_id, node in parts.items() if node.is_end]
+
+    # the gallery catalog: end nodes entered outside a tunnel - a terminator
+    # only ever reached with a pushed call is not an ending (design 1.9/4.3)
+    plain_in: set[str] = set()
+    called: set[str] = set()
+    for node in parts.values():
+        for variant in node.variants:
+            for choice in variant.choices:
+                if choice.target:
+                    (called if choice.call else plain_in).add(choice.target)
+        if node.next:
+            plain_in.add(node.next)
+    endings = [i for i in ends if i not in called or i in plain_in]
+
     return {
         "version": 2,
         "nodes": nodes,
         "ends": ends,
-        "meta": {"endings": [{"id": i, "title": node_title(parts[i])} for i in ends]},
+        "meta": {
+            "endings": [{"id": i, "title": node_title(parts[i])} for i in endings]
+        },
     }

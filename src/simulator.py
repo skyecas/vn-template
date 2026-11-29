@@ -249,7 +249,7 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         for _ in range(count):
             total += 1 + int(rng_value(state) * sides)
         state["vars"][effect["var"]] = total
-    # unlock: achievements arrive with the meta work (P3)
+    # unlock: meta only (design 4.3) - the state blob never carries badges
 
 
 # ---- pov colours -----------------------------------------------------------

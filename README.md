@@ -347,6 +347,41 @@ Strings live in the same `vars` map: quote them in the front matter (`home: "Ald
 write them with an effect (`player = "Skye"`), compare with `==` / `!=` only, and substitute
 them anywhere with `{player}`. See `story/string-test.md`.
 
+## Achievements and the endings gallery
+
+Achievements are persistent badges stored in `localStorage`, outside the state blob, so they
+survive reloads but never travel with a shared link or get re-granted by Back, a loaded save
+or a replayed step - only a live transition grants them.
+
+Declare the achievements in `config.yaml` as an id-to-title map:
+
+```yaml
+achievements:
+    first_win: "First victory"
+```
+
+Then grant one with the `unlock` effect anywhere effects run (front matter, a choice's
+`effects:`, or a `/` line effect):
+
+```yaml
+choices:
+    - label: Claim the badge
+      effects:
+        - unlock first_win
+```
+
+An `unlock` naming an id the config never declared fails the build (`unlock_unknown`).
+
+Endings are `end: true` nodes reached with an empty call stack (a tunnel's terminator resumes
+its caller, so it does not count). Each ending you reach is recorded, and the title screen's
+**Extras** button opens a gallery: reached endings by title, unreached ones as `???`, plus a
+ticked list of achievements (unseen ones also show `???`). The first grant pops a toast in
+the bottom-right for about four seconds, and the next visit greets you with a recap line -
+where the last run stopped, and your endings and achievement counts.
+
+Demo: `story/achievements-test.md` (claim a badge through a tunnel, then reach an ending) and
+`story/achievements-badge.md` (the tunnel's terminator).
+
 ## Markers
 
 Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
@@ -434,7 +469,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 54 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 55 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 plus `ruff check` and `ruff format --check`, on every push and pull request, and deploys to
 GitHub Pages from `main`.

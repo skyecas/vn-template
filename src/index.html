@@ -78,15 +78,29 @@
         <button type="button" id="set-restart">Restart story</button>
     </section>
 
+    <section id="extras-panel" class="panel" aria-label="Extras" hidden>
+        <div class="panel-head">
+            <h2>Extras</h2>
+            <button type="button" class="panel-close" data-close="extras-panel" aria-label="Close extras">×</button>
+        </div>
+        <h3>Endings <span id="gallery-count"></span></h3>
+        <ul id="gallery-list" class="extras-list"></ul>
+        <h3>Achievements</h3>
+        <ul id="achievements-list" class="extras-list"></ul>
+    </section>
+
     <main id="story-container" role="log" aria-live="polite" aria-relevant="additions"></main>
     <div id="effect-overlay" aria-hidden="true"></div>
+    <div id="achievement-toast" role="status" aria-live="polite" hidden></div>
 
     <div id="title-screen" hidden>
         <div class="title-card">
             <h1 id="title-heading"></h1>
+            <p id="title-recap" hidden></p>
             <button id="title-start" type="button">New story</button>
             <button id="title-load" type="button">Load game</button>
             <button id="title-settings" type="button">Settings</button>
+            <button id="title-extras" type="button" aria-expanded="false" aria-controls="extras-panel">Extras</button>
         </div>
     </div>
 
