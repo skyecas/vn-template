@@ -206,3 +206,8 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Compiler tool outputs (design 4.2)
+src/story.dot
+src/story.mmd
+src/report.html

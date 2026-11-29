@@ -6,7 +6,7 @@ import re
 import shlex
 from pathlib import Path
 
-from .frontmatter import parse_markdown
+from .frontmatter import body_start_line, parse_markdown
 
 # ---------------------------------------------------------------------------
 # includes and macros (design 1.8): {{path}} splices at build, // strips
@@ -72,7 +72,8 @@ def expand_body(
             continue
 
         try:
-            metadata, inc_body = parse_markdown(target.read_text("utf-8"))
+            inc_content = target.read_text("utf-8")
+            metadata, inc_body = parse_markdown(inc_content)
         except (ValueError, OSError) as e:
             errors.append(("include_missing", f"{where}: {target}: {e}"))
             out_lines.append((line_no, raw))
@@ -101,7 +102,7 @@ def expand_body(
         for name, value in zip(params, args, strict=False):
             text = text.replace("{" + name + "}", value)
         inner, inner_origins, inner_errors = expand_body(
-            list(enumerate(text.splitlines(), 1)),
+            list(enumerate(text.splitlines(), body_start_line(inc_content))),
             target,
             stack + (target,),
             depth + 1,

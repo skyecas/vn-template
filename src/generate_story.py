@@ -21,6 +21,7 @@ from compiler.checks import (
     condition_syntax,
     conditional_blocks,
     continuing_ends,
+    contrast,
     count_range,
     dead_ends,
     duplicate_choices,
@@ -70,16 +71,35 @@ from compiler.ir import all_nodes
 from compiler.load import find_parts
 from compiler.report import (
     StoryCheck,
+    annotate_github,
     debug,
     failure,
     pretty_print_paths,
     success,
     warning,
 )
+from compiler.tools import run_watch, write_graphs, write_report
 
 
 def main() -> int:
     sim_walks = 0
+    github = "--github" in sys.argv
+    dot = "--dot" in sys.argv
+    report = "--report" in sys.argv
+    if "--watch" in sys.argv:
+        # the watcher owns the build: it runs this same argv minus --watch
+        # as a subprocess, so a failing build still serves with an overlay
+        position = sys.argv.index("--watch")
+        after = sys.argv[position + 1] if position + 1 < len(sys.argv) else ""
+        rest = list(sys.argv[1:position])
+        if after.isdigit():
+            run_watch(
+                int(after),
+                [sys.executable, sys.argv[0], *rest, *sys.argv[position + 2 :]],
+            )
+            return 0
+        run_watch(8000, [sys.executable, sys.argv[0], *rest, *sys.argv[position + 1 :]])
+        return 0
     if "--sim" in sys.argv:
         position = sys.argv.index("--sim")
         try:
@@ -140,6 +160,7 @@ def main() -> int:
         StoryCheck(unknown_markers, "parts with unknown markers applied", True),
         StoryCheck(colour_metadata, "parts with valid colour options", True),
         StoryCheck(colour_markers, "parts with valid colour markers", True),
+        StoryCheck(contrast, "parts with colour pairs below WCAG AA", False),
         StoryCheck(pace_metadata, "parts with valid pace options", True),
         StoryCheck(pace_markers, "parts with valid pace markers", True),
         StoryCheck(effect_metadata, "parts with valid effect options", True),
@@ -209,6 +230,8 @@ def main() -> int:
 
             if value:
                 pretty_print_paths(value, 4 + checkpad * 2)
+                if github:
+                    annotate_github(check, value, parts)
         else:
             success(text)
 
@@ -220,11 +243,21 @@ def main() -> int:
     json = generate_json(parts)
     story_path = Path("src/story.json")
     story_path.write_text(dumps(json, indent=2))
-    if sim_walks:
-        from simulator import load_artifact, run_sim
+    if dot:
+        for written in write_graphs(parts):
+            print(f"Wrote {written}")
+    if sim_walks or report:
+        from simulator import load_artifact, print_sim, run_sim, simulate
 
         load_artifact(story_path)
-        run_sim(sim_walks)
+        if report:
+            result = simulate(sim_walks or 200)
+            if sim_walks:
+                print_sim(result)
+            written = write_report(parts, result)
+            print(f"Wrote {written}")
+        elif sim_walks:
+            run_sim(sim_walks)
     return 0
 
 

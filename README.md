@@ -12,11 +12,15 @@ python3 src/generate_story.py
 This checks the whole story for broken links, missing starts/ends, unknown markers and the like,
 then writes `src/story.json`. It must be run from the repo root (it reads `story/` and `src/named_colours`).
 
-Two analysis tools run on the same compiled artifact:
+Analysis tools run on the same compiled artifact:
 
 ```
 python3 src/generate_story.py --sim 200   # seeded random walks over the story
-python3 src/play.py                        # play it in the terminal
+python3 src/generate_story.py --dot       # write src/story.dot and src/story.mmd
+python3 src/generate_story.py --report    # write src/report.html (runs a 200-walk sim)
+python3 src/generate_story.py --github    # emit ::error/::warning annotations for CI
+python3 src/generate_story.py --watch     # rebuild + live-reload dev server
+python3 src/play.py                       # play it in the terminal
 ```
 
 `--sim N` walks the story N times (walk `i` uses story seed `i`) and reports which nodes no walk
@@ -25,6 +29,18 @@ plays interactively: a number picks a choice, `back` undoes, `state` dumps the s
 `save [file]` / `load [file]` write and restore one - loading replays the path exactly like a
 shared link. Both run on the same simulator as the browser, so a roll that comes up 15 in the
 terminal comes up 15 in the browser.
+
+`--dot` writes the story graph in Graphviz (`story.dot`) and Mermaid (`story.mmd`) form: choice
+edges carry their labels, `next` edges are dashed, calls are bold, returns dotted into a shared
+"return to caller" node, and end nodes are boxed. `--report` writes `src/report.html`, a static
+page with the simulation outcome shares, branch heat (how often each choice was picked), reading
+time at 200 wpm, asset weight per simulated route, variables set but never read, contrast
+failures, and every condition that is locked at the start with an example state that unlocks it;
+combine with `--sim N` to change the walk count. `--github` prints one annotation per failing
+part keyed to the source file and line, so CI (and the GitHub files view) shows exactly where
+each failure lives. `--watch [port]` (default 8000) serves `src/` with automatic rebuilds on
+changes to `story/`, `config.yaml` or `src/named_colours`, pushes a live reload over SSE when
+the build finishes, and shows the build errors in an overlay until the next build succeeds.
 
 Serve the site over HTTP - browsers block `fetch()` on `file://`:
 
@@ -418,7 +434,13 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 53 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 54 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 plus `ruff check` and `ruff format --check`, on every push and pull request, and deploys to
 GitHub Pages from `main`.
+
+Among the warnings is `contrast`: every authored colour pair (a `/colour` marker or frontmatter
+`colour:` against a `/background` marker, frontmatter `background:` or the theme) has to reach
+WCAG AA's 4.5:1 against the background actually in effect, and the pair is reported with its
+file and line. The template keeps one deliberate failure as the live demo - `story/colour-test.md`
+puts `/green` on the theme background at 3.75:1, so a fresh clone warns four times.

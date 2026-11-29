@@ -7,6 +7,8 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+from yaml import safe_load
+
 from .conditions import walk_cond
 from .ir import NodeIR, VariantIR, all_nodes
 from .patterns import (
@@ -14,8 +16,10 @@ from .patterns import (
     BACKGROUND_EFFECTS_PATTERN,
     CLEAR_VALUES,
     COLOUR_PATTERN,
+    COLOUR_RGB,
     EFFECT_LINE_STRIP,
     EFFECT_PATTERN,
+    HEX_COLOURS,
     MESSAGE_PATTERN,
     MESSAGE_TITLE_PATTERN,
     META_COLOUR_PATTERN,
@@ -129,6 +133,24 @@ def _cmp_reads(cond: dict | None) -> set[str]:
 
 # strips a whole conditional marker so unknown_markers does not flag it
 CONDITIONAL_STRIP_PATTERN = re.compile(r"^/(?:if\s+.+|else|endif)$", re.IGNORECASE)
+
+# every marker pattern a source line can carry, for the unknown_markers sweep
+# and for contrast's visible-text test
+STRIPPABLE_MARKERS = [
+    PACE_PATTERN,
+    COLOUR_PATTERN,
+    BACKGROUND_COLOUR_PATTERN,
+    EFFECT_PATTERN,
+    POV_PATTERN,
+    MESSAGE_PATTERN,
+    MESSAGE_TITLE_PATTERN,
+    PAUSE_PATTERN,
+    WEATHER_PATTERN,
+    SFX_PATTERN,
+    BACKGROUND_EFFECTS_PATTERN,
+    CONDITIONAL_STRIP_PATTERN,
+    EFFECT_LINE_STRIP,
+]
 
 
 def starting_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:
@@ -708,21 +730,7 @@ def unknown_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 if not stripped:
                     continue
 
-                for regex in [
-                    PACE_PATTERN,
-                    COLOUR_PATTERN,
-                    BACKGROUND_COLOUR_PATTERN,
-                    EFFECT_PATTERN,
-                    POV_PATTERN,
-                    MESSAGE_PATTERN,
-                    MESSAGE_TITLE_PATTERN,
-                    PAUSE_PATTERN,
-                    WEATHER_PATTERN,
-                    SFX_PATTERN,
-                    BACKGROUND_EFFECTS_PATTERN,
-                    CONDITIONAL_STRIP_PATTERN,
-                    EFFECT_LINE_STRIP,
-                ]:
+                for regex in STRIPPABLE_MARKERS:
                     stripped = regex.sub("", stripped)
 
                 if markers := re.findall(r"(?:^|[^`\w])(/\w[\w.-]*)", stripped):
@@ -853,6 +861,148 @@ def background_metadata(parts: dict[str, NodeIR]) -> list[VariantIR]:
 
 def background_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
     return commands_in_text(parts, BACKGROUND_COLOUR_PATTERN, only=True)
+
+
+# ---------------------------------------------------------------------------
+# contrast (design 4.1): WCAG AA over authored colour/background pairs
+# ---------------------------------------------------------------------------
+
+
+def _theme_colours() -> tuple[str, str, str]:
+    """(textColour, darkTextColour, backgroundColour), the player's fallbacks"""
+    try:
+        config = safe_load(Path("config.yaml").read_text()) or {}
+    except OSError:
+        config = {}
+    theme = config.get("theme") or {}
+    return (
+        str(theme.get("textColour", "#e8e6e3")),
+        str(theme.get("darkTextColour", "#1b1b1f")),
+        str(theme.get("backgroundColour", "#0e0e12")),
+    )
+
+
+def _colour_rgb(value: str, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
+    """RGB of an authored colour; reset and unknown values take the fallback"""
+    text = value.lower().strip()
+    if text.startswith("colour "):  # the /colour #ef0 marker carries its prefix
+        text = text[7:].strip()
+    if re.fullmatch(HEX_COLOURS, text):
+        if len(text) == 4:
+            return (int(text[1] * 2, 16), int(text[2] * 2, 16), int(text[3] * 2, 16))
+        return (
+            int(text[1:3], 16),
+            int(text[3:5], 16),
+            int(text[5:7], 16),
+        )
+    return COLOUR_RGB.get(text, fallback)
+
+
+def _brightness(rgb: tuple[int, int, int]) -> float:
+    """the JS contrast() scale updateBackground() picks text colours with"""
+    r, g, b = rgb
+    return (r * 299 + g * 587 + b * 114) / 1000
+
+
+def _luminance(rgb: tuple[int, int, int]) -> float:
+    """WCAG 2.x relative luminance"""
+
+    def channel(c: int) -> float:
+        c /= 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = rgb
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def _wcag_ratio(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    la, lb = _luminance(a), _luminance(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _visible_text(line: str) -> bool:
+    """whether a source line renders any prose once every marker is stripped"""
+    stripped = line
+    for regex in STRIPPABLE_MARKERS:
+        stripped = regex.sub("", stripped)
+    return bool(stripped.strip())
+
+
+def _variant_contrast(
+    part: VariantIR,
+    theme_text: tuple[int, int, int],
+    theme_dark: tuple[int, int, int],
+    theme_bg: tuple[int, int, int],
+) -> list[str]:
+    """walk the variant's source lines tracking background and colour state"""
+    bg = _colour_rgb(part.background, theme_bg) if part.background else theme_bg
+    bg_value = part.background or "theme background"
+    bg_authored = bool(part.background)
+    hits: list[str] = []
+    seen: set[tuple[str, tuple[int, int, int]]] = set()
+
+    for lineno, raw in part.src:
+        line = raw.strip()
+        if not line:
+            continue
+
+        # background markers are exclusive lines and take effect from the
+        # next line onwards (design 4.1)
+        if marker := BACKGROUND_COLOUR_PATTERN.match(line):
+            bg = _colour_rgb(marker.group(1), theme_bg)
+            bg_value = marker.group(1)
+            bg_authored = True
+            continue
+
+        if not _visible_text(line):
+            continue
+
+        marker = COLOUR_PATTERN.search(line)
+        if marker:
+            text_value = marker.group(1).lower().removeprefix("colour ")
+            text_rgb = _colour_rgb(text_value, theme_text)
+        elif part.colour:
+            text_value = part.colour
+            text_rgb = _colour_rgb(part.colour, theme_text)
+        elif bg_authored:
+            # the renderer picks between the theme's two text colours by
+            # brightness difference (JS contrast() > 60 keeps the light one)
+            pick = (
+                theme_text
+                if abs(_brightness(theme_text) - _brightness(bg)) > 60
+                else theme_dark
+            )
+            text_value = "theme text"
+            text_rgb = pick
+        else:
+            continue  # the fixed theme pair, authored in config.yaml only
+
+        if (text_value, text_rgb) in seen:
+            continue
+        seen.add((text_value, text_rgb))
+
+        ratio = _wcag_ratio(text_rgb, bg)
+        if ratio < 4.5:
+            hits.append(
+                f"{part.filepath}:{lineno}: "
+                f"{text_value} on {bg_value} = {ratio:.2f}:1 (needs 4.5:1)"
+            )
+    return hits
+
+
+def contrast(parts: dict[str, NodeIR]) -> list[str]:
+    """authored colour/background pairs below WCAG AA (design 4.1)"""
+    text_colour, dark_colour, bg_colour = _theme_colours()
+    theme_text = _colour_rgb(text_colour, (232, 230, 227))
+    theme_dark = _colour_rgb(dark_colour, (27, 27, 31))
+    theme_bg = _colour_rgb(bg_colour, (14, 14, 18))
+
+    hits: list[str] = []
+    for path in parts.values():
+        for part in path.variants:
+            hits.extend(_variant_contrast(part, theme_text, theme_dark, theme_bg))
+    return hits
 
 
 def pause_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:

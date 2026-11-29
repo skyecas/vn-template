@@ -9,7 +9,7 @@ from typing import Any
 from .conditions import parse_condition
 from .effects import EffectError, parse_effect
 from .expand import expand_body
-from .frontmatter import parse_markdown
+from .frontmatter import body_start_line, parse_markdown
 from .ir import PRESENTATION_KEYS, ChoiceIR, NodeIR, VariantIR
 from .lexer import lex_body
 from .report import debug
@@ -224,7 +224,8 @@ def find_parts() -> dict[str, NodeIR]:
         pathname = rel.parts[-2] if len(rel.parts) > 1 else f.stem
 
         try:
-            metadata, body = parse_markdown(f.read_text("utf-8"))
+            content = f.read_text("utf-8")
+            metadata, body = parse_markdown(content)
         except ValueError as e:
             raise ValueError(f"{f}: {e}") from e
 
@@ -242,7 +243,7 @@ def find_parts() -> dict[str, NodeIR]:
         except (ValueError, TypeError) as e:
             raise ValueError(f"{f}: {e}") from e
 
-        body_lines = list(enumerate(body.splitlines(), 1))
+        body_lines = list(enumerate(body.splitlines(), body_start_line(content)))
         expanded, origins, expand_errors = expand_body(body_lines, f)
         try:
             lexed = lex_body(expanded, node_file=f, origins=origins)
@@ -254,7 +255,7 @@ def find_parts() -> dict[str, NodeIR]:
         variant = VariantIR(
             filepath=f,
             pathname=pathname,
-            line=1,
+            line=body_start_line(content),
             src=expanded,
             lines=lexed.lines,
             block_error=lexed.block_error,

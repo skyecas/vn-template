@@ -795,8 +795,8 @@ def display_lines(
 # ---- random walks (design 4.2: --sim N) ------------------------------------
 
 
-def run_sim(walks: int, max_steps: int = 300) -> None:
-    """seeded random walks over the compiled artifact"""
+def simulate(walks: int, max_steps: int = 300) -> dict[str, Any]:
+    """seeded random walks over the compiled artifact, as data (design 4.2)"""
     starts = [node_id for node_id, node in story["nodes"].items() if node.get("start")]
     if not starts:
         raise SystemExit("No starting story nodes defined")
@@ -805,6 +805,7 @@ def run_sim(walks: int, max_steps: int = 300) -> None:
     stuck: Counter[str] = Counter()
     heat: Counter[tuple[str, str]] = Counter()
     reached: set[str] = set()
+    routes: dict[str, list[str]] = {}
     capped = 0
 
     for walk in range(walks):
@@ -862,8 +863,37 @@ def run_sim(walks: int, max_steps: int = 300) -> None:
             kind, node_id = outcome
             if kind == "end":
                 endings[node_id] += 1
+                routes.setdefault(node_id, list(state["path"]))
             else:
                 stuck[node_id] += 1
+                routes.setdefault(f"stuck:{node_id}", list(state["path"]))
+
+    return {
+        "walks": walks,
+        "max_steps": max_steps,
+        "endings": endings,
+        "stuck": stuck,
+        "heat": heat,
+        "reached": reached,
+        "capped": capped,
+        "routes": routes,
+    }
+
+
+def run_sim(walks: int, max_steps: int = 300) -> None:
+    """seeded random walks over the compiled artifact, printed (design 4.2)"""
+    print_sim(simulate(walks, max_steps))
+
+
+def print_sim(result: dict[str, Any]) -> None:
+    """the --sim console view over a simulate() result (design 4.2)"""
+    endings: Counter[str] = result["endings"]
+    stuck: Counter[str] = result["stuck"]
+    heat: Counter[tuple[str, str]] = result["heat"]
+    reached: set[str] = result["reached"]
+    capped = result["capped"]
+    walks = result["walks"]
+    max_steps = result["max_steps"]
 
     print(f"\nSimulated {walks} walks (story seed = walk index, cap {max_steps})")
     print(

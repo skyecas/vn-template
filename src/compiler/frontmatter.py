@@ -2,9 +2,28 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from yaml import YAMLError, safe_load
+
+# the opening frontmatter block, exactly as parse_markdown splits it
+FRONTMATTER_HEAD = re.compile(r"---[ \t]*\n.*?\n---[ \t]*(?:\n|$)", re.DOTALL)
+
+
+def body_start_line(content: str) -> int:
+    """1-based file line of the body's first line (design 3.2)
+
+    Mirrors parse_markdown: the split eats the frontmatter and the leading
+    blank lines body.strip() would drop, so IR line numbers point at real
+    file lines.
+    """
+    match = FRONTMATTER_HEAD.match(content.strip("\n"))
+    if not match:
+        return 1
+    rest = content.strip("\n")[match.end() :]
+    leading = len(rest) - len(rest.lstrip("\n"))
+    return match.group(0).count("\n") + leading + 1
 
 
 def parse_markdown(content: str) -> tuple[dict[str, Any], str]:
