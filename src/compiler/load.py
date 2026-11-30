@@ -11,7 +11,7 @@ from .effects import EffectError, parse_effect
 from .expand import expand_body
 from .frontmatter import body_start_line, parse_markdown
 from .ir import PRESENTATION_KEYS, ChoiceIR, NodeIR, VariantIR
-from .lexer import lex_body
+from .lexer import iter_inline_choices, lex_body
 from .report import debug
 
 # frontmatter keys, per docs/design.md 1.2/1.3; keys outside these lists are
@@ -43,6 +43,7 @@ NODE_KEYS = {
 CHOICE_KEYS = {
     "label",
     "to",
+    "at",
     "if",
     "effects",
     "once",
@@ -118,6 +119,7 @@ def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR
                 fallback=bool(entry.get("fallback", False)),
                 call=call,
                 return_=returns,
+                at=str(entry.get("at")) if entry.get("at") else None,
             )
         )
 
@@ -247,11 +249,25 @@ def find_parts() -> dict[str, NodeIR]:
         expanded, origins, expand_errors = expand_body(body_lines, f)
         try:
             lexed = lex_body(expanded, node_file=f, origins=origins)
-        except ValueError as e:
+        except (ValueError, TypeError) as e:
             message = str(e)
             if not message.startswith("story/"):
                 message = f"{f}: {message}"
             raise ValueError(message) from e
+        unknown.extend(lexed.unknown or [])
+
+        # labels stay unique across frontmatter, choices_from and every inline
+        # block in the node (design 1.3)
+        labels = [choice.label for choice in choices] + [
+            entry["label"] for entry in iter_inline_choices(lexed.lines)
+        ]
+        if len(labels) != len(set(labels)):
+            dupes = sorted({label for label in labels if labels.count(label) > 1})
+            raise ValueError(
+                f"{f}: choices must have unique labels (incl. inline): "
+                + ", ".join(dupes)
+            )
+
         variant = VariantIR(
             filepath=f,
             pathname=pathname,

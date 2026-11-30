@@ -11,14 +11,18 @@ from yaml import safe_load
 
 from .conditions import walk_cond
 from .ir import NodeIR, VariantIR, all_nodes
+from .lexer import iter_anchor_tokens, iter_inline_choices
 from .patterns import (
+    ANCHOR_PATTERN,
     BACKGROUND_COLOUR_PATTERN,
     BACKGROUND_EFFECTS_PATTERN,
+    CHOICES_PATTERN,
     CLEAR_VALUES,
     COLOUR_PATTERN,
     COLOUR_RGB,
     EFFECT_LINE_STRIP,
     EFFECT_PATTERN,
+    ENDCHOICES_PATTERN,
     HEX_COLOURS,
     MESSAGE_PATTERN,
     MESSAGE_TITLE_PATTERN,
@@ -60,7 +64,52 @@ def variant_conds(variant: VariantIR) -> Iterator[dict]:
     for choice in variant.choices:
         if choice.cond:
             yield choice.cond
+    for choice in iter_inline_choices(variant.lines):
+        if choice.get("if"):
+            yield choice["if"]
     yield from iter_conds(variant.lines)
+
+
+class _InlineChoice:
+    """an inline choice dict presented with ChoiceIR's attribute surface"""
+
+    __slots__ = (
+        "at",
+        "call",
+        "chance",
+        "cond",
+        "effects",
+        "fallback",
+        "label",
+        "once",
+        "return_",
+        "target",
+    )
+
+    def __init__(self, data: dict) -> None:
+        self.label = data.get("label")
+        self.target = data.get("to")
+        self.cond = data.get("if")
+        self.effects = data.get("effects") or []
+        self.once = bool(data.get("once", False))
+        self.chance = data.get("chance", 100)
+        self.fallback = bool(data.get("fallback", False))
+        self.call = bool(data.get("call", False))
+        self.return_ = bool(data.get("return", False))
+        self.at = data.get("at")
+
+
+def all_choices(variant: VariantIR) -> list:
+    """every choice the node offers: frontmatter plus every inline block (1.3)
+
+    graph checks walk this so an inline exit is a real edge; the renderer keeps
+    reading variant.choices alone, because inline blocks offer at their own
+    text position instead of at the node's end
+    """
+    return [
+        *variant.choices,
+        *(_InlineChoice(data) for data in iter_inline_choices(variant.lines)),
+    ]
 
 
 def iter_fx(lines: list) -> Iterator[dict]:
@@ -98,7 +147,7 @@ def _effect_writes(parts: dict[str, NodeIR]) -> set[str]:
         for part in path.variants:
             for effect in [
                 *part.effects,
-                *(e for c in part.choices for e in c.effects),
+                *(e for c in all_choices(part) for e in c.effects),
                 *iter_fx(part.lines),
             ]:
                 if "name" in effect:
@@ -150,6 +199,9 @@ STRIPPABLE_MARKERS = [
     BACKGROUND_EFFECTS_PATTERN,
     CONDITIONAL_STRIP_PATTERN,
     EFFECT_LINE_STRIP,
+    ANCHOR_PATTERN,
+    CHOICES_PATTERN,
+    ENDCHOICES_PATTERN,
 ]
 
 
@@ -209,7 +261,7 @@ def invalid_links(parts: dict[str, NodeIR]) -> list[VariantIR]:
             bad = broken_next
             if broken_next:
                 debug(f"{part.pathname}: next {path.next} was not in {parts.keys()}")
-            for choice in part.choices:
+            for choice in all_choices(part):
                 if choice.target is not None and choice.target not in parts:
                     debug(f"{part.pathname}: {choice.target} was not in {parts.keys()}")
                     bad = True
@@ -225,7 +277,7 @@ def dead_ends(parts: dict[str, NodeIR]) -> list[VariantIR]:
         # a next: fall-through is a continuation, not a dead end
         if not path.is_end and not path.next:
             for part in path.variants:
-                if not part.choices:
+                if not all_choices(part):
                     nodes.append(part)
     return nodes
 
@@ -237,7 +289,8 @@ def fully_conditional(parts: dict[str, NodeIR]) -> list[VariantIR]:
         if path.is_end or (path.next and not path.next_if):
             continue
         for part in path.variants:
-            if part.choices and all(choice.cond for choice in part.choices):
+            offered = all_choices(part)
+            if offered and all(choice.cond for choice in offered):
                 nodes.append(part)
     return nodes
 
@@ -272,7 +325,7 @@ def _part_writes(part: VariantIR) -> set[str]:
     names: set[str] = set()
     for effect in [
         *part.effects,
-        *(e for c in part.choices for e in c.effects),
+        *(e for c in all_choices(part) for e in c.effects),
         *iter_fx(part.lines),
     ]:
         if "name" in effect:
@@ -374,7 +427,7 @@ def _set_sites(parts: dict[str, NodeIR]) -> list[tuple[str, list[dict]]]:
             for effect in part.effects:
                 take(effect, [])
             walk(part.lines, [])
-            for choice in part.choices:
+            for choice in all_choices(part):
                 for effect in choice.effects:
                     take(effect, [choice.cond] if choice.cond else [])
     return sites
@@ -425,13 +478,14 @@ def chance_only_exit(parts: dict[str, NodeIR]) -> list[VariantIR]:
         if path.is_end or (path.next and not path.next_if):
             continue  # endings and unconditional next never need a choice
         for part in path.variants:
-            if not part.choices:
+            offered = all_choices(part)
+            if not offered:
                 continue
-            cond_free = [choice for choice in part.choices if choice.cond is None]
+            cond_free = [choice for choice in offered if choice.cond is None]
             if (
                 len(cond_free) == 1
                 and cond_free[0].chance < 100
-                and not any(choice.fallback for choice in part.choices)
+                and not any(choice.fallback for choice in offered)
             ):
                 nodes.append(part)
                 debug(
@@ -476,7 +530,7 @@ def continuing_ends(parts: dict[str, NodeIR]) -> list[VariantIR]:
         if path.is_end:
             for part in path.variants:
                 # an end with a next: is dead config the renderer ignores (1.9)
-                if part.choices or path.next:
+                if all_choices(part) or path.next:
                     nodes.append(part)
     return nodes
 
@@ -493,9 +547,9 @@ def revisit_variants(parts: dict[str, NodeIR]) -> list[VariantIR]:
 def noncontinuing_variants(parts: dict[str, NodeIR]) -> list[VariantIR]:
     nodes = []
     for path in parts.values():
-        variant_choices = any(len(part.choices) > 0 for part in path.variants)
+        variant_choices = any(all_choices(part) for part in path.variants)
         for part in path.variants:
-            if variant_choices and not part.choices:
+            if variant_choices and not all_choices(part):
                 nodes.append(part)
     return nodes
 
@@ -505,7 +559,7 @@ def single_choice(parts: dict[str, NodeIR]) -> list[VariantIR]:
     for path in parts.values():
         if not path.is_end:
             for part in path.variants:
-                if len(part.choices) == 1:
+                if len(all_choices(part)) == 1:
                     nodes.append(part)
     # a story where every continuing part has exactly one choice is a linear
     # narrative on purpose; warning about each chapter is just noise
@@ -522,7 +576,14 @@ def duplicate_choices(parts: dict[str, NodeIR]) -> list[VariantIR]:
     for path in parts.values():
         if not path.is_end:
             for part in path.variants:
-                if len(part.choices) != len({choice.target for choice in part.choices}):
+                # continue-flavor choices (no to:, not return) stay in the node,
+                # so two of them are not duplicate paths (design 1.3)
+                offered = [
+                    choice
+                    for choice in all_choices(part)
+                    if choice.target or choice.return_
+                ]
+                if len(offered) != len({choice.target for choice in offered}):
                     nodes.append(part)
     return nodes
 
@@ -544,7 +605,7 @@ def unreachable_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:
         if path.is_end:
             continue
 
-        for choice in node.choices:
+        for choice in all_choices(node):
             if choice.target in parts:
                 stack.extend(parts[choice.target].variants)
         # next is a structural edge too (design 1.2): a node only reachable
@@ -579,7 +640,7 @@ def looping_nodes(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
         if len(ancestors) > 2 * len(parts):
             return
 
-        for choice in node.choices:
+        for choice in all_choices(node):
             if choice.target in parts:
                 # skip if we're not revisitin
                 if not parts[choice.target].revisit and choice.target in ancestor_names:
@@ -626,7 +687,7 @@ def _nodes_reaching_end(parts: dict[str, NodeIR]) -> set[str]:
     reverse: dict[str, list[str]] = {name: [] for name in parts}
     for name, part in parts.items():
         for variant in part.variants:
-            for choice in variant.choices:
+            for choice in all_choices(variant):
                 if choice.target in parts:
                     reverse[choice.target].append(name)
 
@@ -690,7 +751,7 @@ def abnormal_paths(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
         this_part = parts[node.pathname]
 
         has_valid_choices = any(
-            any(choice.target in parts for choice in variant.choices)
+            any(choice.target in parts for choice in all_choices(variant))
             for variant in this_part.variants
         )
 
@@ -699,7 +760,7 @@ def abnormal_paths(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
             return
 
         for variant in this_part.variants:
-            for choice in variant.choices:
+            for choice in all_choices(variant):
                 if choice.target not in parts:
                     continue
 
@@ -1127,7 +1188,7 @@ def tunnel_no_end(parts: dict[str, NodeIR]) -> list[VariantIR]:
         if node.next and not node.is_end and node.next in parts:
             forward[name].add(node.next)
         for variant in node.variants:
-            for choice in variant.choices:
+            for choice in all_choices(variant):
                 if choice.target in parts:
                     forward[name].add(choice.target)
 
@@ -1137,7 +1198,9 @@ def tunnel_no_end(parts: dict[str, NodeIR]) -> list[VariantIR]:
         for name, node in parts.items()
         if node.is_end
         or any(
-            choice.return_ for variant in node.variants for choice in variant.choices
+            choice.return_
+            for variant in node.variants
+            for choice in all_choices(variant)
         )
     }
     reverse: dict[str, set[str]] = {name: set() for name in parts}
@@ -1156,7 +1219,7 @@ def tunnel_no_end(parts: dict[str, NodeIR]) -> list[VariantIR]:
     for name, node in parts.items():
         stuck: set[str] = set()
         for variant in node.variants:
-            for choice in variant.choices:
+            for choice in all_choices(variant):
                 if not choice.call or choice.target not in parts:
                     continue
                 seen: set[str] = set()
@@ -1181,7 +1244,7 @@ def orphan_return(parts: dict[str, NodeIR]) -> list[VariantIR]:
         choice.target
         for node in parts.values()
         for variant in node.variants
-        for choice in variant.choices
+        for choice in all_choices(variant)
         if choice.call and choice.target
     }
     return [
@@ -1189,7 +1252,7 @@ def orphan_return(parts: dict[str, NodeIR]) -> list[VariantIR]:
         for name, node in parts.items()
         if name not in called
         for variant in node.variants
-        if any(choice.return_ for choice in variant.choices)
+        if any(choice.return_ for choice in all_choices(variant))
     ]
 
 
@@ -1208,7 +1271,7 @@ def unlock_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 effect["id"]
                 for effect in [
                     *part.effects,
-                    *(e for choice in part.choices for e in choice.effects),
+                    *(e for choice in all_choices(part) for e in choice.effects),
                     *iter_fx(part.lines),
                 ]
                 if effect.get("op") == "unlock"
@@ -1216,4 +1279,50 @@ def unlock_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
             if unknown := granted - declared:
                 nodes.append(part)
                 debug(f"{part.pathname}: undeclared unlock ids: {sorted(unknown)}")
+    return nodes
+
+
+def anchor_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """a choice `at:` naming an anchor the target lacks, or `at:` with no `to:`"""
+    nodes = []
+    for path in parts.values():
+        available = {
+            name: {
+                token["v"]
+                for variant in node.variants
+                for token in iter_anchor_tokens(variant.lines)
+            }
+            for name, node in parts.items()
+        }
+        for part in path.variants:
+            for choice in all_choices(part):
+                if not choice.at:
+                    continue
+                problem = None
+                if not choice.target:
+                    problem = f"choice {choice.label!r} has at: but no to:"
+                elif choice.target in parts and choice.at not in available.get(
+                    choice.target, set()
+                ):
+                    problem = (
+                        f"choice {choice.label!r} at: {choice.at!r} not in "
+                        f"{choice.target}"
+                    )
+                if problem:
+                    nodes.append(part)
+                    debug(f"{part.pathname}: {problem}")
+                    break
+    return nodes
+
+
+def anchor_duplicate(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """two /anchor markers with the same name in one variant (design 1.3)"""
+    nodes = []
+    for path in parts.values():
+        for part in path.variants:
+            names = [token["v"] for token in iter_anchor_tokens(part.lines)]
+            if len(names) != len(set(names)):
+                dupes = sorted({name for name in names if names.count(name) > 1})
+                nodes.append(part)
+                debug(f"{part.pathname}: duplicate /anchor: {', '.join(dupes)}")
     return nodes

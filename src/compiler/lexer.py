@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .conditions import CondError, parse_condition_str
+from yaml import YAMLError, safe_load
+
+from .conditions import CondError, parse_condition, parse_condition_str
 from .effects import EffectError, parse_effect
 from .patterns import (
+    ANCHOR_PATTERN,
     BACKGROUND_COLOUR_PATTERN,
     BACKGROUND_EFFECTS_PATTERN,
+    CHOICES_PATTERN,
     COLOUR_PATTERN,
     EFFECT_LINE_PREFIXES,
     EFFECT_PATTERN,
     ELSE_PATTERN,
+    ENDCHOICES_PATTERN,
     ENDIF_PATTERN,
     IF_PATTERN,
     MESSAGE_LINE_PATTERN,
@@ -36,6 +42,7 @@ from .patterns import (
 class LexResult:
     lines: list[list[dict]]
     block_error: str | None = None
+    unknown: list[str] | None = None  # inline choice keys outside CHOICE_KEYS
 
 
 def _mk(kind: str, value: str) -> dict:
@@ -152,6 +159,9 @@ def lex_line(text: str) -> list[dict] | None:
         return [_mk("sfx", match.group(1))]
     if match := MESSAGE_TITLE_PATTERN.match(stripped):
         return [_mk("messageTitle", match.group(1))]
+    if match := ANCHOR_PATTERN.match(stripped):
+        # invisible landing point for a choice's `at` (design 1.3/1.6)
+        return [_mk("anchor", match.group(1))]
 
     # effect lines (design 1.6): /set, /clear and /roll run at entry
     for prefix in EFFECT_LINE_PREFIXES:
@@ -200,6 +210,149 @@ def lex_line(text: str) -> list[dict] | None:
     return tokens or None
 
 
+# keys an inline choice may carry (design 1.3): the frontmatter set plus `at`
+INLINE_CHOICE_KEYS = {
+    "label",
+    "to",
+    "at",
+    "if",
+    "effects",
+    "once",
+    "chance",
+    "fallback",
+    "call",
+    "return",
+}
+
+
+def _parse_inline_choices(
+    block_lines: list[tuple[int, str]],
+    block_line: int,
+    unknown: list[str],
+) -> list[dict]:
+    """YAML choice list between /choices and /endchoices -> emitted dicts
+
+    Same grammar as frontmatter choices (design 1.3) but `to` may be omitted
+    (continue flavor); every error names the /choices line it came from.
+    """
+    text = "\n".join(raw for _, raw in block_lines)
+    try:
+        loaded = safe_load(text)
+    except YAMLError as e:
+        raise ValueError(
+            f"line {block_line}: /choices block is not valid YAML: {e}"
+        ) from e
+    if loaded is None:
+        return []
+    if not isinstance(loaded, list):
+        raise TypeError(
+            f"line {block_line}: /choices block must be a YAML list of "
+            "'- label: ...' entries"
+        )
+
+    choices = []
+    for i, entry in enumerate(loaded):
+        if not isinstance(entry, dict):
+            raise TypeError(f"line {block_line}: choice {i + 1} must be a mapping")
+        label = entry.get("label")
+        target = entry.get("to")
+        at = entry.get("at")
+        call = bool(entry.get("call", False))
+        returns = bool(entry.get("return", False))
+        if not label:
+            raise ValueError(f"line {block_line}: choice {i + 1} needs a label")
+        if call and returns:
+            raise ValueError(
+                f"line {block_line}: choice {i + 1} cannot be both call and return"
+            )
+        if call and not target:
+            raise ValueError(f"line {block_line}: choice {i + 1} call needs a to")
+        for key in entry:
+            if key not in INLINE_CHOICE_KEYS:
+                unknown.append(f"inline choice {i + 1} key {key!r}")
+
+        effects_raw = entry.get("effects") or []
+        if isinstance(effects_raw, str):
+            effects_raw = [effects_raw]
+        if not isinstance(effects_raw, list):
+            raise TypeError(f"line {block_line}: choice {i + 1} effects must be a list")
+        effects = []
+        for effect_text in effects_raw:
+            if not isinstance(effect_text, str):
+                raise TypeError(
+                    f"line {block_line}: choice {i + 1} effect entries must be strings"
+                )
+            try:
+                effects.append(parse_effect(effect_text))
+            except EffectError as e:
+                raise ValueError(f"line {block_line}: choice {i + 1} {e}") from e
+
+        chance = entry.get("chance", 100)
+        if (
+            not isinstance(chance, int)
+            or isinstance(chance, bool)
+            or not 0 <= chance <= 100
+        ):
+            raise ValueError(
+                f"line {block_line}: choice {i + 1} chance must be an int 0-100"
+            )
+
+        choice = {
+            "label": str(label),
+            "to": str(target) if target else None,
+            "once": bool(entry.get("once", False)),
+            "chance": chance,
+            "fallback": bool(entry.get("fallback", False)),
+            "call": call,
+            "return": returns,
+        }
+        cond = parse_condition(entry.get("if"))
+        if cond:
+            choice["if"] = cond
+        if effects:
+            choice["effects"] = effects
+        if at:
+            choice["at"] = str(at)
+        choices.append(choice)
+
+    labels = [c["label"] for c in choices]
+    if len(labels) != len(set(labels)):
+        raise ValueError(f"line {block_line}: inline choices must have unique labels")
+    return choices
+
+
+def iter_inline_choices(lines: list[list[dict]]) -> Iterator[dict]:
+    """every inline choice dict in a token line-list (design 1.3)
+
+    descends through /if and alt branches, so a block behind a condition is
+    still visible to the checks
+    """
+    for line in lines:
+        for token in line:
+            if token["t"] == "choices":
+                yield from token["choices"]
+            elif token["t"] == "if":
+                yield from iter_inline_choices(token["then"])
+                yield from iter_inline_choices(token["else"])
+            elif token["t"] == "alt":
+                for branch in token["branches"]:
+                    yield from iter_inline_choices(branch)
+
+
+def iter_anchor_tokens(lines: list[list[dict]]) -> Iterator[dict]:
+    """every /anchor marker token in a token line-list (design 1.3/1.6)"""
+    for line in lines:
+        for token in line:
+            if token["t"] == "mk" and token.get("k") == "anchor":
+                yield token
+            elif token["t"] == "if":
+                yield from iter_anchor_tokens(token["then"])
+                yield from iter_anchor_tokens(token["else"])
+            elif token["t"] == "alt":
+                for branch in token["branches"]:
+                    yield from iter_anchor_tokens(branch)
+
+
 def lex_body(
     body_lines: list[tuple[int, str]],
     node_file: Path | None = None,
@@ -213,6 +366,8 @@ def lex_body(
     lines: list[list[dict]] = []
     stack: list[dict] = []
     error: str | None = None
+    unknown: list[str] = []
+    block_count = 0  # choices blocks in source order -> stable `b` (design 2.2)
 
     def current() -> list[list[dict]]:
         return (
@@ -221,7 +376,9 @@ def lex_body(
             else (stack[-1]["then"] if stack else lines)
         )
 
-    for index, (line_no, raw) in enumerate(body_lines):
+    index = 0
+    while index < len(body_lines):
+        line_no, raw = body_lines[index]
         stripped = raw.strip()
         if match := IF_PATTERN.match(stripped):
             try:
@@ -237,6 +394,7 @@ def lex_body(
                     "line": line_no,
                 }
             )
+            index += 1
             continue
         if ELSE_PATTERN.match(stripped):
             if not stack:
@@ -245,6 +403,7 @@ def lex_body(
                 error = error or f"second /else on line {line_no}"
             else:
                 stack[-1]["seen_else"] = True
+            index += 1
             continue
         if ENDIF_PATTERN.match(stripped):
             if not stack:
@@ -258,6 +417,30 @@ def lex_body(
                     "else": frame["else"],
                 }
                 current().append([token])
+            index += 1
+            continue
+        if CHOICES_PATTERN.match(stripped):
+            # an inline choice block: the YAML between the markers is one token
+            # at this text position (design 1.3)
+            block: list[tuple[int, str]] = []
+            cursor = index + 1
+            closed = False
+            while cursor < len(body_lines):
+                if ENDCHOICES_PATTERN.match(body_lines[cursor][1].strip()):
+                    closed = True
+                    break
+                block.append(body_lines[cursor])
+                cursor += 1
+            if not closed:
+                error = error or (
+                    f"/choices on line {line_no} is never closed with /endchoices"
+                )
+                index = len(body_lines)  # swallow the rest; block_error fails it
+                continue
+            choices = _parse_inline_choices(block, line_no, unknown)
+            current().append([{"t": "choices", "b": block_count, "choices": choices}])
+            block_count += 1
+            index = cursor + 1
             continue
         try:
             tokens = lex_line(raw)
@@ -270,6 +453,7 @@ def lex_body(
             raise ValueError(f"line {line_no}: {e}") from e
         if tokens:
             current().append(tokens)
+        index += 1
 
     while stack:
         error = error or "an /if is never closed with /endif"
@@ -281,4 +465,4 @@ def lex_body(
             "else": frame["else"],
         }
         current().append([token])
-    return LexResult(lines=lines, block_error=error)
+    return LexResult(lines=lines, block_error=error, unknown=unknown)

@@ -23,6 +23,7 @@ class ChoiceIR:
     fallback: bool = False
     call: bool = False
     return_: bool = False
+    at: str | None = None  # anchor name to land at in the target (design 1.3)
 
 
 @dataclass

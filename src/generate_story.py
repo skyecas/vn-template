@@ -12,6 +12,8 @@ from pathlib import Path
 
 from compiler.checks import (
     abnormal_paths,
+    anchor_duplicate,
+    anchor_unknown,
     background_effect_markers,
     background_markers,
     background_metadata,
@@ -167,6 +169,8 @@ def main() -> int:
         StoryCheck(effect_metadata, "parts with valid effect options", True),
         StoryCheck(effect_markers, "parts with valid effect markers", True),
         StoryCheck(unlock_unknown, "parts unlocking undeclared achievements", True),
+        StoryCheck(anchor_unknown, "parts anchoring at a missing target anchor", True),
+        StoryCheck(anchor_duplicate, "parts with a duplicate /anchor name", True),
         StoryCheck(pov_metadata, "parts with valid pov options", True),
         StoryCheck(pov_markers, "parts with valid pov markers", True),
         StoryCheck(message_metadata, "parts with valid message-pov options", True),

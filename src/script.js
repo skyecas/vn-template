@@ -28,6 +28,8 @@ function emptyState() {
         rng: { seed: 0, n: 0 },
         call: [],
         resume: [],
+        inline: [],
+        anchors: [],
         povColours: {},
     };
 }
@@ -93,6 +95,31 @@ function sanitizeState(state) {
     // simply have no resume steps
     const resume = path.map((_, i) => Array.isArray(state.resume) && state.resume[i] === true);
 
+    // inline picks are parallel to path too: entry i lists the {b, c}
+    // records fired during step i (design 2.2); anything malformed drops out
+    const inline = path.map((_, i) => {
+        const records = Array.isArray(state.inline) ? state.inline[i] : null;
+        if (!Array.isArray(records)) return null;
+        const kept = records
+            .filter(
+                r =>
+                    r &&
+                    typeof r === "object" &&
+                    Number.isInteger(r.b) &&
+                    r.b >= 0 &&
+                    Number.isInteger(r.c) &&
+                    r.c >= 0
+            )
+            .map(r => ({ b: r.b, c: r.c }));
+        return kept.length ? kept : null;
+    });
+
+    // entry i is the /anchor step i's display starts at (null = the top)
+    const anchors = path.map((_, i) => {
+        const name = Array.isArray(state.anchors) ? state.anchors[i] : null;
+        return typeof name === "string" && name ? name.slice(0, 64) : null;
+    });
+
     const povColours = {};
     if (state.povColours && typeof state.povColours === "object" && !Array.isArray(state.povColours)) {
         for (const [key, value] of Object.entries(state.povColours)) {
@@ -100,7 +127,7 @@ function sanitizeState(state) {
         }
     }
 
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, povColours };
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, anchors, povColours };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -388,6 +415,45 @@ function usedKey(nodeId, variantIndex, choiceIndex) {
     return `${nodeId}:${variantIndex}:${choiceIndex}`;
 }
 
+// inline picks add the block position to the key: b is stable per variant
+// and c is the raw index inside the block (design 1.3/2.2)
+function inlineUsedKey(nodeId, variantIndex, b, c) {
+    return `${nodeId}:${variantIndex}:${b}:${c}`;
+}
+
+// find the /choices token with this block position anywhere in the variant
+function findInlineBlock(lines, b) {
+    for (const entry of lines || []) {
+        for (const token of entry) {
+            if (token.t === "choices") {
+                if (token.b === b) return token;
+            } else if (token.t === "if") {
+                const found = findInlineBlock(token.then, b) || findInlineBlock(token.else, b);
+                if (found) return found;
+            } else if (token.t === "alt") {
+                for (const branch of token.branches) {
+                    const found = findInlineBlock(branch, b);
+                    if (found) return found;
+                }
+            }
+        }
+    }
+    return null;
+}
+
+// the gates for one inline choice: mirror visibleChoices, minus liveNext
+// (a mid-node block fires regardless) and with the block in the keys
+function inlineChoiceVisible(state, nodeId, variantIndex, step, b, c, choice) {
+    if (choice.once && state.used.includes(inlineUsedKey(nodeId, variantIndex, b, c))) return false;
+    if (choice.if && !evalCond(choice.if, state)) return false;
+    if (!chanceOffered(state, nodeId, `${b}:${c}`, choice.chance)) return false;
+    if (!choice.to) return true; // continue flavor: no target to revisit
+    const target = storyData.nodes[choice.to];
+    if (!target) return true;
+    const alreadyVisited = state.path.slice(0, step + 1).includes(choice.to);
+    return !alreadyVisited || target.revisit;
+}
+
 // chance is a pure offer predicate over the state blob: same seed, node,
 // choice index and visit number = same roll, with no write to state (1.3)
 function chanceOffered(state, nodeId, choiceIndex, chance) {
@@ -424,10 +490,13 @@ function nodeVariant(node, index) {
     return node.variants[0] || { lines: [], choices: [] };
 }
 
-// append a node to the path and run its fresh-entry work (design 2.3 step 4)
-function enterNode(state, nodeId) {
+// append a node to the path and run its fresh-entry work (design 2.3 step 4);
+// `at` is the choice's anchor, the one thing that seeds this step's display start
+function enterNode(state, nodeId, at) {
     state.path.push(nodeId);
     state.resume.push(false); // fresh entries are never resume steps
+    state.inline.push(null);
+    state.anchors.push(at || null);
     const node = storyData.nodes[nodeId];
     if (!node) {
         state.variants.push(null); // the validator warns; render shows a placeholder
@@ -456,8 +525,8 @@ function applyTransition(state, action) {
     // a snapshot per entered node so the renderer can draw each step from the
     // state exactly as it was right after that step's entry
     const steps = [];
-    const enter = nodeId => {
-        enterNode(next, nodeId);
+    const enter = (nodeId, at) => {
+        enterNode(next, nodeId, at);
         steps.push({ index: next.path.length - 1, nodeId, state: structuredClone(next) });
     };
     // a resume step: the caller reappears with its choices only (design 1.9)
@@ -465,6 +534,8 @@ function applyTransition(state, action) {
         next.path.push(record.id);
         next.variants.push(record.variant);
         next.resume.push(true);
+        next.inline.push(null);
+        next.anchors.push(null);
         steps.push({
             index: next.path.length - 1,
             nodeId: record.id,
@@ -480,6 +551,8 @@ function applyTransition(state, action) {
         next.used = [];
         next.call = [];
         next.resume = [];
+        next.inline = [];
+        next.anchors = [];
         next.povColours = { ...(config.povColours || {}) };
         next.rng = { seed: action.seed ?? newSeed(), n: 0 };
         const starts = Object.keys(storyData.nodes).filter(id => storyData.nodes[id].start);
@@ -539,7 +612,7 @@ function applyTransition(state, action) {
             // effects ran first; an empty stack goes nowhere (design 1.9)
             if (!next.call.length) return { state: next, steps: [] };
             const record = next.call.pop();
-            if (choice.to) enter(choice.to);
+            if (choice.to) enter(choice.to, choice.at);
             else resumeCaller(record);
             return { state: next, steps };
         }
@@ -550,7 +623,57 @@ function applyTransition(state, action) {
                 variant: next.variants[next.variants.length - 1],
             });
         }
-        enter(choice.to);
+        enter(choice.to, choice.at);
+        return { state: next, steps };
+    }
+
+    if (action.type === "inline") {
+        // a mid-node pick (design 1.3/2.3): continue flavors only deepen the
+        // current step, exit flavors also enter their target; steps[0] is
+        // always the current step's post-pick snapshot (the record itself)
+        const step = next.path.length - 1;
+        const nodeId = next.path[step];
+        const node = storyData.nodes[nodeId];
+        if (!node) return { state: next, steps: [] };
+        const variantIndex = variantIndexFor(next, node, step);
+        const variant = nodeVariant(node, next.variants[step]);
+        const block = findInlineBlock(variant.lines, action.b);
+        const choice = block ? block.choices[action.c] : null;
+        if (!choice) return { state: next, steps: [] };
+        if (!inlineChoiceVisible(next, nodeId, variantIndex, step, action.b, action.c, choice)) {
+            return { state: next, steps: [] };
+        }
+
+        // consume before effects, per the transition order (design 2.3)
+        if (choice.once) {
+            const key = inlineUsedKey(nodeId, variantIndex, action.b, action.c);
+            if (!next.used.includes(key)) next.used.push(key);
+        }
+        if (choice.effects) {
+            for (const effect of choice.effects) applyEffect(effect, next);
+        }
+        if (choice.return && !next.call.length) {
+            // effects ran first; an empty stack discards the pick (1.9)
+            return { state: next, steps: [] };
+        }
+
+        // the record sits on the step it fired in (design 2.2); the snapshot
+        // is taken here so replay can tell a record step from an entry step
+        if (!Array.isArray(next.inline[step])) next.inline[step] = [];
+        next.inline[step].push({ b: action.b, c: action.c });
+        steps.push({ index: step, nodeId, state: structuredClone(next) });
+
+        if (choice.return) {
+            const record = next.call.pop();
+            if (choice.to) enter(choice.to, choice.at);
+            else resumeCaller(record);
+            return { state: next, steps };
+        }
+        if (!choice.to) return { state: next, steps }; // continue flavor
+        if (choice.call) {
+            next.call.push({ id: nodeId, variant: next.variants[step] });
+        }
+        enter(choice.to, choice.at);
         return { state: next, steps };
     }
 
@@ -558,7 +681,8 @@ function applyTransition(state, action) {
 }
 
 // rebuild the state after every step of a shared link or a save: same seed,
-// same choices, so variant picks and pov colours re-derive exactly
+// same choices, so variant picks and pov colours re-derive exactly; inline
+// records replay before the path transition that left their step (design 2.2)
 function computeStepStates(target) {
     if (!target.path.length) return [];
     replayingMeta = true; // replay recomputes effects but grants no meta (4.3)
@@ -571,7 +695,31 @@ function computeStepStates(target) {
         }).state;
         states.push(current);
 
+        const recordsOf = index =>
+            target.inline && Array.isArray(target.inline[index]) ? target.inline[index] : [];
+
         for (let i = 1; i < target.path.length; i++) {
+            const step = i - 1;
+            let produced = false;
+            for (const record of recordsOf(step)) {
+                const result = applyTransition(current, { type: "inline", b: record.b, c: record.c });
+                if (!result.steps.length) break; // stale or gated record
+                if (result.steps.length === 2) {
+                    // an exit (or early return) record: it is the transition
+                    // that produced path[i] itself
+                    if (result.state.path[i] !== target.path[i]) break;
+                    states[step] = result.steps[0].state;
+                    current = result.state;
+                    states.push(result.steps[1].state);
+                    produced = true;
+                    break;
+                }
+                // a continue only deepens its own step (steps.length === 1)
+                current = result.state;
+                states[step] = current;
+            }
+            if (produced) continue;
+
             const prevId = current.path[current.path.length - 1];
             const node = storyData.nodes[prevId];
             const stack = current.call.length ? current.call[current.call.length - 1] : null;
@@ -599,6 +747,19 @@ function computeStepStates(target) {
             if (!result || !result.steps.length) break; // stale link: render as far as it still makes sense
             current = result.state;
             states.push(current);
+        }
+
+        // the last step's continues replay after the loop: they never grow
+        // the path, so no path[i] guards them (accept only steps.length 1);
+        // a link that already went stale mid-replay gets no trailing pass
+        if (states.length === target.path.length) {
+            const last = states.length - 1;
+            for (const record of recordsOf(last)) {
+                const result = applyTransition(current, { type: "inline", b: record.b, c: record.c });
+                if (result.steps.length !== 1) break;
+                current = result.state;
+                states[last] = current;
+            }
         }
         return states;
     } finally {
@@ -1091,6 +1252,7 @@ function updateEffect(effectType, value) {
 // whole-line markers the lexer keeps exclusive: they never emit text
 const EXCLUSIVE_MARKERS = new Set([
     "pause", "focus", "effectReset", "background", "weather", "sfx", "messageTitle",
+    "anchor",
 ]);
 
 async function runMarker(token, ctx) {
@@ -1245,20 +1407,53 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     await fadeText(storyLine);
 }
 
+// landingIn: whether this line list reaches the anchor without mutating
+// anything - only the taken branch of an /if counts (design 1.6)
+function landingIn(lines, ctx) {
+    for (const entry of lines || []) {
+        if (entry.length === 1 && entry[0].t === "if") {
+            const branch = evalCond(entry[0].cond, ctx.state) ? entry[0].then : entry[0].else;
+            if (landingIn(branch, ctx)) return true;
+            continue;
+        }
+        if (entry.length === 1 && entry[0].t === "mk" && entry[0].k === "anchor" && entry[0].v === ctx.landing) {
+            return true;
+        }
+    }
+    return false;
+}
+
 async function renderLineList(entries, ctx) {
     for (let lineIndex = 0; lineIndex < entries.length; lineIndex++) {
         const entry = entries[lineIndex];
         if (entry.length === 1 && entry[0].t === "if") {
             // block form: only the taken branch is ever visible
             const branch = evalCond(entry[0].cond, ctx.state) ? entry[0].then : entry[0].else;
+            // display starts at the anchor: anything before it never draws
+            if (ctx.landing && !landingIn(branch, ctx)) continue;
             await renderLineList(branch, ctx);
+            if (ctx.stopped) return;
+            continue;
+        }
+        if (ctx.landing) {
+            if (entry.length === 1 && entry[0].t === "mk" && entry[0].k === "anchor" && entry[0].v === ctx.landing) {
+                ctx.landing = null; // this marker is where display begins
+                continue;
+            }
+            continue; // before the anchor: skip it entirely
+        }
+        if (entry.length === 1 && entry[0].t === "choices") {
+            if ((await renderInlineChoices(entry[0], ctx)) === "stop") {
+                ctx.stopped = true;
+                return;
+            }
             continue;
         }
         await renderLineTokens(entry, ctx, lineIndex);
     }
 }
 
-async function renderText(nodeContainer, state, node, variant, nodeId) {
+async function renderText(nodeContainer, state, node, variant, nodeId, storyIndex, isCurrent) {
     const storyPart = document.createElement("div");
     storyPart.className = "story-part";
 
@@ -1309,10 +1504,197 @@ async function renderText(nodeContainer, state, node, variant, nodeId) {
         lastmessagepov: null,
         lastpov: null,
         lastpovcontainer: null,
+        // inline picks (design 1.3) and anchor landing (1.6) read these
+        stepIndex: storyIndex,
+        isCurrent,
+        landing: (state.anchors && state.anchors[storyIndex]) || null,
+        stopped: false,
+        generation: renderGeneration,
     };
 
     await renderLineList(variant.lines || [], ctx);
+    if (ctx.landing) {
+        // the anchor's branch never rendered (a false condition hid it):
+        // fall back to drawing the node from the top (design 1.6)
+        ctx.landing = null;
+        await renderLineList(variant.lines || [], ctx);
+    }
     textRevealing = false;
+    return ctx.stopped;
+}
+
+// ---- inline choices (design 1.3) ------------------------------------------
+
+// the live /choices block the walk is parked on, if any; cleared by its own
+// pick, by clearView, or right after the wait - skip never forces a pick
+let pendingInlinePick = null;
+
+// run an inline pick through the transition function and publish it: a
+// continue deepens the live step in place (one object, so ctx.state keeps
+// seeing the effects just applied), an exit grows the path and hands the
+// running render loop its new step to draw
+function applyInlineRender(action) {
+    pendingUnlocks = []; // stale queue entries never leak into a grant (4.3)
+    const result = applyTransition(currentState || emptyState(), action);
+    if (!result.steps.length) return null;
+    grantUnlocks(); // live transitions only; replay is silenced (design 4.3)
+    recordEnding(result.state);
+    if (result.steps.length === 1) {
+        // continue flavor: same step index, same object identity (design 2.2)
+        const step = result.steps[0];
+        if (step.index < stepStates.length) {
+            Object.assign(stepStates[step.index], step.state);
+            currentState = stepStates[step.index];
+        } else {
+            currentState = result.state;
+        }
+    } else {
+        // exit flavor: the record replaces the live step's snapshot and the
+        // entry it led to follows; no renderForward call here - the loop
+        // already inside renderNode stops and walks on to the new step
+        const from = result.steps[0].index;
+        stepStates = stepStates.slice(0, from);
+        for (const step of result.steps) stepStates.push(step.state);
+        currentState = result.state;
+    }
+    saveStateToURL(result.state);
+    return result;
+}
+
+// the buttons of one inline block, in the flow where the block sits; live
+// buttons go active and clickable, record buttons freeze as a receipt
+async function renderInlineButtons(block, visible, ctx, mode, onPick) {
+    const container = document.createElement("div");
+    container.className = "story-choices";
+    ctx.storyPart.appendChild(container);
+
+    const buttons = [];
+    for (const c of visible) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "story-choice";
+        button.textContent = block.choices[c].label;
+        button.disabled = true; // not clickable until every choice is on screen
+        if (mode.selected !== null && mode.selected !== undefined) {
+            button.classList.add(c === mode.selected ? "selected" : "unselected");
+        } else if (mode.live) {
+            button.classList.add("active");
+        } else {
+            button.classList.add("unselected"); // a past step with no pick here
+        }
+        container.appendChild(button);
+        buttons.push({ button, c });
+        keepView();
+        await wait(parseFloat(config.choiceSpeed));
+    }
+
+    if (mode.live) {
+        for (const { button, c } of buttons) {
+            button._clickButton = () => {
+                if (!ctx.isCurrent || ctx.stopped) return;
+                // the click is a pick: freeze the block as a receipt first
+                for (const other of buttons) {
+                    other.button.removeEventListener("click", other.button._clickButton);
+                    other.button.disabled = true;
+                    other.button.classList.remove("active");
+                    other.button.classList.add(other.c === c ? "selected" : "unselected");
+                }
+                onPick(c);
+            };
+            button.disabled = false;
+            button.addEventListener("click", button._clickButton);
+        }
+    }
+    return buttons;
+}
+
+// one /choices block at its position in the walk: a pick this step already
+// made draws as a record, the live block parks the walk until the reader
+// chooses; resolves "stop" for exit flavors, "continue" to keep revealing
+async function renderInlineChoices(block, ctx) {
+    const state = ctx.state;
+    const stepIndex = ctx.stepIndex;
+    const nodeId = state.path[stepIndex];
+    const node = storyData.nodes[nodeId];
+    const variantIndex = node ? variantIndexFor(state, node, stepIndex) : 0;
+    const records = state.inline && Array.isArray(state.inline[stepIndex]) ? state.inline[stepIndex] : null;
+    const record = records ? records.find(r => r.b === block.b) : null;
+
+    const visible = [];
+    for (let c = 0; c < block.choices.length; c++) {
+        if (
+            node &&
+            inlineChoiceVisible(state, nodeId, variantIndex, stepIndex, block.b, c, block.choices[c])
+        ) {
+            visible.push(c);
+        }
+    }
+
+    if (record) {
+        // this step already picked here: force the recorded choice in even if
+        // its gate closed since (the pick really happened, design 2.2)
+        const choice = block.choices[record.c];
+        if (choice && !visible.includes(record.c)) visible.push(record.c);
+        visible.sort((a, b) => a - b);
+        await renderInlineButtons(block, visible, ctx, { live: false, selected: record.c });
+        return choice && (choice.to || choice.return) ? "stop" : undefined;
+    }
+
+    if (!ctx.isCurrent) {
+        // a past step whose block never fired: buttons exist as a record only
+        if (visible.length) await renderInlineButtons(block, visible, ctx, { live: false, selected: null });
+        return undefined;
+    }
+
+    if (!visible.length) return undefined; // empty set passes through (1.3)
+
+    // a view reset happened underneath this walk: do not park on a dead page
+    if (renderGeneration !== ctx.generation) return "stop";
+
+    const fallbackOnly = visible.every(c => block.choices[c].fallback);
+
+    // settle/pick/ticket are built before the fade so a click the moment the
+    // buttons enable already has somewhere to go
+    let settle;
+    const done = new Promise(resolve => {
+        settle = resolve;
+    });
+    let picked = false;
+    const pick = c => {
+        if (picked) return;
+        picked = true;
+        const result = applyInlineRender({ type: "inline", b: block.b, c });
+        if (!result) {
+            picked = false; // the gate closed under us: keep waiting
+            return;
+        }
+        settle(result.steps.length > 1 ? "stop" : "continue");
+    };
+    const ticket = {
+        fallbackOnly,
+        takeFallback: () => pick(visible[0]),
+        cancel: outcome => settle(outcome),
+    };
+
+    if (!fallbackOnly) {
+        await renderInlineButtons(block, visible, ctx, { live: true, selected: null }, pick);
+    }
+    // fallback-only shows no buttons: autoAdvance takes the first (design 1.3)
+
+    pendingInlinePick = ticket;
+    textRevealing = false; // clicks during the wait must reach the buttons
+    if (fallbackOnly) {
+        cancelAutoAdvance();
+        autoAdvanceTimer = setTimeout(() => {
+            autoAdvanceTimer = null;
+            if (pendingInlinePick === ticket) ticket.takeFallback();
+        }, Number(config.autoAdvance) || 0);
+    }
+
+    const outcome = await done;
+    if (pendingInlinePick === ticket) pendingInlinePick = null;
+    textRevealing = true;
+    return outcome;
 }
 
 // the choices on screen right now: gated by conditions and by revisit
@@ -1327,6 +1709,18 @@ function advanceOrReveal() {
     cancelAutoAdvance();
     if (textRevealing) {
         triggerSkip();
+        return;
+    }
+    if (pendingInlinePick) {
+        // parked on a mid-node block: a lone button follows itself, a
+        // fallback-only block takes its first fallback, never the story's
+        // end-of-node advance (design 1.3)
+        if (pendingInlinePick.fallbackOnly) {
+            pendingInlinePick.takeFallback();
+            return;
+        }
+        const inline = activeChoiceButtons();
+        if (inline.length === 1) inline[0].click();
         return;
     }
     const choices = activeChoiceButtons();
@@ -1491,11 +1885,12 @@ async function renderNode(state, storyIndex, node) {
         return;
     }
 
-    // create the text
-    await renderText(nodeContainer, state, node, variant, state.path[storyIndex]);
+    // create the text; a mid-node exit pick stops it short: neither the
+    // rest of the lines nor the end-of-node choices ever draw (design 1.3)
+    const stopped = await renderText(nodeContainer, state, node, variant, state.path[storyIndex], storyIndex, isCurrent);
 
     // create the choices, if they exist
-    await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent);
+    if (!stopped) await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent);
 
     // ensure we have scrolled enough
     keepView();
@@ -1553,6 +1948,8 @@ function clearView() {
     storyHistory = [];
     skipMode = false;
     cancelAutoAdvance();
+    // a parked mid-node pick belongs to the wiped page: let its walk stop
+    if (pendingInlinePick) pendingInlinePick.cancel("stop");
     stepStates = [];
     currentState = emptyState();
     appliedImage = null;

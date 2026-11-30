@@ -33,6 +33,8 @@ choices:
       to: vars-test
     - label: How does a page continue on its own
       to: next-test
+    - label: How do I offer choices in the middle of a page
+      to: inline-test
     - label: What happens to a choice with no implementation
       to: not-done
     - label: What about when I end the story

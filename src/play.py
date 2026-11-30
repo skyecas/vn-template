@@ -26,6 +26,7 @@ from simulator import (
     live_next,
     load_artifact,
     new_seed,
+    next_inline_block,
     node_variant,
     story,
     visible_choices,
@@ -96,6 +97,40 @@ def prompt(
     return mode, visible
 
 
+def _inline_reader(block: dict[str, Any], visible: list[int]) -> int:
+    """prompt for one mid-node pick; returns the raw choice index c"""
+    print()
+    for number, c in enumerate(visible, 1):
+        print(f"  {number}. {block['choices'][c]['label']}")
+    print(f"\npick 1-{len(visible)}  |  {COMMANDS}")
+    while True:
+        try:
+            line = input("> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raise SystemExit(0)
+        if line.lower() in {"quit", "exit"}:
+            raise SystemExit(0)
+        if line.isdigit() and 1 <= int(line) <= len(visible):
+            return visible[int(line) - 1]
+        print(f"  (pick 1-{len(visible)})")
+
+
+def _parked_inline(
+    state: dict[str, Any],
+    passed: set[int],
+    choose: Any,
+) -> tuple[int, int] | None:
+    """the mid-node block the reader is stopped at, if any (design 1.3)"""
+    if not state["path"]:
+        return None
+    node = story["nodes"].get(state["path"][-1])
+    if node is None:
+        return None
+    variant = node_variant(node, state["variants"][-1] if state["variants"] else None)
+    return next_inline_block(state, node, variant, passed, choose=choose)
+
+
 def valid_save(target: Any) -> bool:
     return (
         isinstance(target, dict)
@@ -143,11 +178,29 @@ def main() -> int:
     )
     history = [state]
     shown: dict[str, Any] | None = None
+    passed: set[int] = set()  # blocks passed with nothing visible (design 1.3)
+    passed_step = -1
 
     while True:
         if shown is not state:
             render(state)
             shown = state
+
+        # a mid-node block parks the player at that point in the text, the
+        # same way the browser stops the reveal (design 1.3)
+        if len(state["path"]) != passed_step:
+            passed.clear()
+            passed_step = len(state["path"])
+        parked = _parked_inline(state, passed, _inline_reader)
+        if parked is not None:
+            b, c = parked
+            result, steps = apply_transition(state, {"type": "inline", "b": b, "c": c})
+            if not steps:
+                print("  (that choice goes nowhere)")
+                continue
+            state = result
+            history.append(state)
+            continue
 
         mode, visible = prompt(state)
 

@@ -394,7 +394,7 @@ Choice keys gain `at` (anchor name or `null`); frontmatter and inline choices em
   "rng": {"seed": 41771, "n": 3},
   "call": ["corridor"],
   "inline": [null, [{"b": 0, "c": 1}]],
-  "anchors": [null, "gate-mid", null],
+  "anchors": [null, "gate-mid"],
   "povColours": {"alice": "mediumpurple"}
 }
 ```

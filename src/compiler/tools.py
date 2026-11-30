@@ -20,6 +20,7 @@ from .checks import (
     _part_writes,
     _settable_names,
     _truth_reads,
+    all_choices,
     contrast,
     iter_conds,
     iter_var_names,
@@ -49,7 +50,8 @@ def _graph_edges(parts: dict[str, NodeIR]) -> list[tuple[str, str, str, str]]:
     for source, node in parts.items():
         seen: set[tuple[str, str, str, str]] = set()
         for variant in node.variants:
-            for choice in variant.choices:
+            # frontmatter plus every inline exit: both are real edges (1.3)
+            for choice in all_choices(variant):
                 if choice.return_:
                     target, style = RETURN_NODE, "return"
                 elif choice.target:
@@ -508,7 +510,7 @@ def _locked_rows(parts: dict[str, NodeIR]) -> list[list[str]]:
         if node.next_if:
             sites.append((f"{node_id}: next", node.next_if))
         for part in node.variants:
-            for choice in part.choices:
+            for choice in all_choices(part):
                 if choice.cond:
                     sites.append((f"{node_id}: choice {choice.label!r}", choice.cond))
             for cond in iter_conds(part.lines):

@@ -196,6 +196,38 @@ file's `choices:` list is merged (its other keys are ignored). The node's own ch
 come first, the merged ones follow, and a shared file may chain its own `choices_from`.
 Missing files and duplicate labels across the merged whole are build errors.
 
+## Inline choices and anchors
+
+A `/choices` ... `/endchoices` block in the body offers choices at that point in the text
+instead of at the node's end, with the same grammar as frontmatter choices:
+
+```markdown
+The guard dozes at his post.
+
+/choices
+- label: Slip past him
+  effects:
+    - sneaked_past
+- label: Wake him
+  to: caught
+/endchoices
+
+You hold your breath and move.
+```
+
+- **No `to:` = continue:** effects apply and the rest of the node reveals as if nothing
+  happened; **`to:` = exit:** the remaining lines are never shown, live or on replay
+  (`return: true` pops a tunnel early from mid-passage)
+- One block fires per position per visit, an empty visible set passes through with no
+  buttons, and skip/auto-advance stop at a block like any branching point; each pick is
+  recorded per step in the save, so Back, loads and shared links reproduce the branch
+- `/anchor <name>` marks a landing line; a choice with `at: <name>` (requires `to:`)
+  starts display at that line instead of the node's first - entry state runs the same
+  either way, only the visible text differs; anchors are unique per node and unknown or
+  duplicate names fail the build
+
+See `story/inline-test.md` for both flavors and landings.
+
 ## Includes and macros
 
 A paragraph, a greeting, a weather beat - written once and spliced into every page that

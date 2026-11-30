@@ -38,6 +38,7 @@ EXCLUSIVE_MARKERS = {
     "weather",
     "sfx",
     "messageTitle",
+    "anchor",
 }
 
 
@@ -70,6 +71,8 @@ def empty_state() -> dict[str, Any]:
         "rng": {"seed": 0, "n": 0},
         "call": [],
         "resume": [],
+        "inline": [],
+        "anchors": [],
         "povColours": {},
     }
 
@@ -496,9 +499,188 @@ def visible_choices(
     return visible
 
 
-def enter_node(state: dict[str, Any], node_id: str) -> None:
+def inline_used_key(node_id: str, variant_index: int, b: int, c: int) -> str:
+    return f"{node_id}:{variant_index}:{b}:{c}"
+
+
+def find_inline_block(lines: list | None, b: int) -> dict[str, Any] | None:
+    """the /choices token with this block position anywhere in the variant"""
+    for entry in lines or []:
+        if len(entry) != 1:
+            continue
+        token = entry[0]
+        if token.get("t") == "choices" and token.get("b") == b:
+            return token
+        if token.get("t") == "if":
+            found = find_inline_block(token.get("then"), b) or find_inline_block(
+                token.get("else"), b
+            )
+            if found:
+                return found
+        if token.get("t") == "alt":
+            for branch in token.get("branches") or []:
+                found = find_inline_block(branch, b)
+                if found:
+                    return found
+    return None
+
+
+def inline_choice_visible(
+    state: dict[str, Any],
+    node_id: str,
+    variant_index: int,
+    step: int,
+    b: int,
+    c: int,
+    choice: dict[str, Any],
+) -> bool:
+    """visible_choices minus liveNext, with the block in the keys (1.3)"""
+    if (
+        choice.get("once")
+        and inline_used_key(node_id, variant_index, b, c) in state["used"]
+    ):
+        return False
+    if choice.get("if") and not eval_cond(choice["if"], state):
+        return False
+    if not chance_offered(state, node_id, f"{b}:{c}", choice.get("chance")):
+        return False
+    if not choice.get("to"):
+        return True  # continue flavor: no target to revisit
+    target = story["nodes"].get(choice["to"])
+    if target is None:
+        return True
+    already_visited = choice["to"] in state["path"][: step + 1]
+    return not already_visited or bool(target.get("revisit"))
+
+
+def next_inline_block(
+    state: dict[str, Any],
+    node: dict[str, Any],
+    variant: dict[str, Any],
+    passed: set[int],
+    rng: random.Random | None = None,
+    choose: Any = None,
+) -> tuple[int, int] | None:
+    """(b, c) for the first /choices block the walk stops at, None to advance
+
+    Mirrors renderLineList in source order: blocks already fired this step
+    or already passed with nothing visible drop out (design 1.3); random
+    among the visible, the first fallback when only fallbacks remain. `choose`
+    overrides the pick for interactive callers (play.py).
+    """
+    if not state["path"]:
+        return None
+    step = len(state["path"]) - 1
+    node_id = state["path"][step]
+    variant_index = variant_index_for(state, node, step)
+    visit_number = max(0, state["visits"].get(node_id, 1) - 1)
+    # display starts at the anchor: blocks before it are never reached
+    # (design 1.6), exactly as renderLineList skips them
+    anchors = state.get("anchors") or []
+    landing = (
+        anchors[step]
+        if 0 <= step < len(anchors) and isinstance(anchors[step], str)
+        else None
+    )
+
+    def landing_in(lines: list[Any] | None) -> bool:
+        for entry in lines or []:
+            if len(entry) == 1 and entry[0].get("t") == "if":
+                token = entry[0]
+                branch = (
+                    token["then"] if eval_cond(token["cond"], state) else token["else"]
+                )
+                if landing_in(branch):
+                    return True
+            elif (
+                len(entry) == 1
+                and entry[0].get("t") == "mk"
+                and entry[0].get("k") == "anchor"
+                and entry[0].get("v") == landing
+            ):
+                return True
+        return False
+
+    def walk(lines: list[Any] | None) -> tuple[int, int] | None:
+        nonlocal landing
+        for line_index, entry in enumerate(lines or []):
+            if len(entry) != 1:
+                continue
+            token = entry[0]
+            kind = token.get("t")
+            if kind == "if":
+                branch = (
+                    token["then"] if eval_cond(token["cond"], state) else token["else"]
+                )
+                if landing and not landing_in(branch):
+                    continue
+                found = walk(branch)
+                if found:
+                    return found
+                continue
+            if landing:
+                # before the anchor: skip it entirely (the anchor clears)
+                if (
+                    kind == "mk"
+                    and token.get("k") == "anchor"
+                    and token.get("v") == landing
+                ):
+                    landing = None
+                continue
+            if kind == "choices":
+                b = token["b"]
+                if b in passed:
+                    continue
+                records = state["inline"][step]
+                if isinstance(records, list) and any(r["b"] == b for r in records):
+                    continue
+                visible = [
+                    c
+                    for c, choice in enumerate(token["choices"])
+                    if inline_choice_visible(
+                        state, node_id, variant_index, step, b, c, choice
+                    )
+                ]
+                if not visible:
+                    passed.add(b)  # empty set: the walk passes through
+                    continue
+                real = [c for c in visible if not token["choices"][c].get("fallback")]
+                if choose is not None:
+                    return b, choose(token, visible)
+                if real and rng is not None:
+                    return b, real[rng.randrange(len(real))]
+                return b, real[0] if real else visible[0]  # only fallbacks: first
+            if kind == "alt":
+                found = walk(
+                    pick_alt_branch(token, state, node_id, visit_number, line_index)
+                )
+                if found:
+                    return found
+        return None
+
+    found = walk(variant.get("lines"))
+    if found is None and landing:
+        # the anchor's branch never rendered (a false condition hid it):
+        # fall back to the whole node, like renderText does (design 1.6)
+        landing = None
+        found = walk(variant.get("lines"))
+    return found
+
+
+def block_label(variant: dict[str, Any], b: int, c: int) -> str:
+    """heat label for an inline pick: its button text (design 4.2)"""
+    block = find_inline_block(variant.get("lines"), b)
+    choices = (block or {}).get("choices") or []
+    if 0 <= c < len(choices) and choices[c].get("label"):
+        return str(choices[c]["label"])
+    return f"inline {b}:{c}"
+
+
+def enter_node(state: dict[str, Any], node_id: str, at: str | None = None) -> None:
     state["path"].append(node_id)
     state["resume"].append(False)  # fresh entries are never resume steps
+    state["inline"].append(None)
+    state["anchors"].append(at or None)
     node = story["nodes"].get(node_id)
     if node is None:
         state["variants"].append(
@@ -527,10 +709,17 @@ def apply_transition(
     nxt = copy.deepcopy(state)
     if not isinstance(nxt.get("resume"), list):  # a save from before tunnels
         nxt["resume"] = [False] * len(nxt["path"])
+    # a save from before mid-node picks has no records or anchors either;
+    # pad both back to the path's length (script.js sanitizeState)
+    for field in ("inline", "anchors"):
+        old = nxt.get(field)
+        if not isinstance(old, list) or len(old) != len(nxt["path"]):
+            kept = old if isinstance(old, list) else []
+            nxt[field] = (kept + [None] * len(nxt["path"]))[: len(nxt["path"])]
     steps: list[dict[str, Any]] = []
 
-    def enter(node_id: str) -> None:
-        enter_node(nxt, node_id)
+    def enter(node_id: str, at: str | None = None) -> None:
+        enter_node(nxt, node_id, at)
         steps.append(
             {
                 "index": len(nxt["path"]) - 1,
@@ -544,6 +733,8 @@ def apply_transition(
         nxt["path"].append(record["id"])
         nxt["variants"].append(record.get("variant"))
         nxt["resume"].append(True)
+        nxt["inline"].append(None)
+        nxt["anchors"].append(None)
         steps.append(
             {
                 "index": len(nxt["path"]) - 1,
@@ -561,6 +752,8 @@ def apply_transition(
         nxt["used"] = []
         nxt["call"] = []
         nxt["resume"] = []
+        nxt["inline"] = []
+        nxt["anchors"] = []
         nxt["povColours"] = dict(config.get("povColours") or {})
         seed = action.get("seed")
         nxt["rng"] = {
@@ -635,14 +828,79 @@ def apply_transition(
                 return nxt, steps
             record = nxt["call"].pop()
             if choice.get("to"):
-                enter(choice["to"])
+                enter(choice["to"], choice.get("at"))
             else:
                 resume_call(record)
             return nxt, steps
         if choice.get("call"):
             # the record keeps the caller's id and picked variant (design 1.9)
             nxt["call"].append({"id": node_id, "variant": nxt["variants"][-1]})
-        enter(choice["to"])
+        enter(choice["to"], choice.get("at"))
+        return nxt, steps
+
+    if kind == "inline":
+        # a mid-node pick (design 1.3/2.3): continue flavors only deepen the
+        # current step, exit flavors also enter their target; steps[0] is
+        # always the current step's post-pick snapshot (the record itself)
+        if not nxt["path"]:
+            return nxt, steps
+        step = len(nxt["path"]) - 1
+        node_id = nxt["path"][step]
+        node = story["nodes"].get(node_id)
+        if node is None:
+            return nxt, steps
+        variant_index = variant_index_for(nxt, node, step)
+        variant = node_variant(node, nxt["variants"][step])
+        block = find_inline_block(variant.get("lines"), action.get("b", -1))
+        c = action.get("c")
+        choice = (
+            block["choices"][c]
+            if block and isinstance(c, int) and 0 <= c < len(block["choices"])
+            else None
+        )
+        if choice is None:
+            return nxt, steps
+        if not inline_choice_visible(
+            nxt, node_id, variant_index, step, block["b"], c, choice
+        ):
+            return nxt, steps
+
+        # consume before effects, per the transition order (design 2.3)
+        if choice.get("once"):
+            key = inline_used_key(node_id, variant_index, block["b"], c)
+            if key not in nxt["used"]:
+                nxt["used"].append(key)
+        for effect in choice.get("effects") or []:
+            apply_effect(effect, nxt)
+        if choice.get("return") and not nxt["call"]:
+            # effects ran first; an empty stack discards the pick (1.9)
+            return nxt, steps
+
+        # the record sits on the step it fired in (design 2.2); the snapshot
+        # is taken here so replay can tell a record step from an entry step
+        if not isinstance(nxt["inline"][step], list):
+            nxt["inline"][step] = []
+        nxt["inline"][step].append({"b": block["b"], "c": c})
+        steps.append(
+            {
+                "index": step,
+                "nodeId": node_id,
+                "state": copy.deepcopy(nxt),
+            }
+        )
+
+        if choice.get("return"):
+            record = nxt["call"].pop()
+            if choice.get("to"):
+                enter(choice["to"], choice.get("at"))
+            else:
+                resume_call(record)
+            return nxt, steps
+        if not choice.get("to"):
+            return nxt, steps  # continue flavor
+        if choice.get("call"):
+            nxt["call"].append({"id": node_id, "variant": nxt["variants"][step]})
+        enter(choice["to"], choice.get("at"))
         return nxt, steps
 
     return nxt, steps
@@ -663,7 +921,38 @@ def compute_step_states(target: dict[str, Any]) -> list[dict[str, Any]]:
     )
     states.append(current)
 
+    def records_of(index: int) -> list[dict[str, Any]]:
+        inline = target.get("inline")
+        if isinstance(inline, list) and 0 <= index < len(inline):
+            records = inline[index]
+            if isinstance(records, list):
+                return records
+        return []
+
     for i in range(1, len(target["path"])):
+        # inline records replay before the path transition that left the step
+        # (design 2.2): continues deepen step i - 1, one exit produces path[i]
+        step = i - 1
+        produced = False
+        for record in records_of(step):
+            result = apply_transition(
+                current, {"type": "inline", "b": record.get("b"), "c": record.get("c")}
+            )
+            if not result[1]:
+                break  # stale or gated record
+            if len(result[1]) == 2:
+                if result[0]["path"][i] != target["path"][i]:
+                    break
+                states[step] = result[1][0]["state"]
+                current = result[0]
+                states.append(result[1][1]["state"])
+                produced = True
+                break
+            current = result[0]
+            states[step] = current
+        if produced:
+            continue
+
         prev_id = current["path"][-1]
         node = story["nodes"].get(prev_id)
         stack = current["call"][-1] if current.get("call") else None
@@ -706,6 +995,20 @@ def compute_step_states(target: dict[str, Any]) -> list[dict[str, Any]]:
             break  # stale link: render as far as it still makes sense
         current = result[0]
         states.append(current)
+
+    # the last step's continues replay after the loop: they never grow the
+    # path, so no path[i] guards them (accept only steps of length one);
+    # a link that already went stale mid-replay gets no trailing pass
+    if len(states) == len(target["path"]):
+        last = len(states) - 1
+        for record in records_of(last):
+            result = apply_transition(
+                current, {"type": "inline", "b": record.get("b"), "c": record.get("c")}
+            )
+            if len(result[1]) != 1:
+                break
+            current = result[0]
+            states[last] = current
     return states
 
 
@@ -723,6 +1026,14 @@ def display_lines(
     partpov = variant.get("pov")
     # pre-increment visit number, matching the walk done while entering
     visit_number = max(0, state["visits"].get(node_id, 1) - 1)
+    step = len(state["path"]) - 1
+    anchors = state.get("anchors") or []
+    # entry this step's display starts at, when a choice landed on an anchor
+    landing = (
+        anchors[step]
+        if 0 <= step < len(anchors) and isinstance(anchors[step], str)
+        else None
+    )
 
     def render_entry(entry: list[dict[str, Any]], line_index: int) -> None:
         if (
@@ -776,7 +1087,9 @@ def display_lines(
         if text:
             lines_out.append((pov or message or unsent or partpov, text))
 
-    def render_line_list(entries: list[Any]) -> None:
+    def render_line_list(entries: list[Any]) -> bool:
+        """walk the lines; True stops early (a recorded exit or a live park)"""
+        nonlocal landing
         for line_index, entry in enumerate(entries):
             if len(entry) == 1 and entry[0].get("t") == "if":
                 branch = (
@@ -784,11 +1097,88 @@ def display_lines(
                     if eval_cond(entry[0]["cond"], state)
                     else entry[0]["else"]
                 )
-                render_line_list(branch)
-            else:
-                render_entry(entry, line_index)
+                # display starts at the anchor: anything before it never draws
+                if landing and not landing_in(branch):
+                    continue
+                if render_line_list(branch):
+                    return True
+                continue
+            if landing:
+                if (
+                    len(entry) == 1
+                    and entry[0].get("t") == "mk"
+                    and entry[0].get("k") == "anchor"
+                    and entry[0].get("v") == landing
+                ):
+                    landing = None  # this marker is where display begins
+                continue  # before the anchor: skip it entirely
+            if len(entry) == 1 and entry[0].get("t") == "choices":
+                if block_stops(entry[0]):
+                    return True
+                continue
+            render_entry(entry, line_index)
+        return False
 
-    render_line_list(variant.get("lines") or [])
+    def landing_in(lines: list[Any]) -> bool:
+        """whether this line list reaches the anchor (design 1.6)"""
+        for entry in lines or []:
+            if len(entry) == 1 and entry[0].get("t") == "if":
+                token = entry[0]
+                branch = (
+                    token["then"] if eval_cond(token["cond"], state) else token["else"]
+                )
+                if landing_in(branch):
+                    return True
+            elif (
+                len(entry) == 1
+                and entry[0].get("t") == "mk"
+                and entry[0].get("k") == "anchor"
+                and entry[0].get("v") == landing
+            ):
+                return True
+        return False
+
+    def block_stops(token: dict[str, Any]) -> bool:
+        """a recorded exit pick ends the display; an unfired block with
+        visible choices parks it (design 1.3)"""
+        records = state.get("inline")
+        record = None
+        if (
+            isinstance(records, list)
+            and 0 <= step < len(records)
+            and isinstance(records[step], list)
+        ):
+            record = next(
+                (
+                    r
+                    for r in records[step]
+                    if isinstance(r, dict) and r.get("b") == token["b"]
+                ),
+                None,
+            )
+        if record:
+            index = record.get("c")
+            choice = (
+                token["choices"][index]
+                if isinstance(index, int) and 0 <= index < len(token["choices"])
+                else None
+            )
+            return bool(choice and (choice.get("to") or choice.get("return")))
+        variant_index = variant_index_for(state, node, step)
+        return any(
+            inline_choice_visible(
+                state, node_id, variant_index, step, token["b"], c, choice
+            )
+            for c, choice in enumerate(token["choices"])
+        )
+
+    lines = variant.get("lines") or []
+    render_line_list(lines)
+    if landing:
+        # the anchor's branch never rendered (a false condition hid it):
+        # fall back to drawing the node from the top (design 1.6)
+        landing = None
+        render_line_list(lines)
     return lines_out
 
 
@@ -820,16 +1210,38 @@ def simulate(walks: int, max_steps: int = 300) -> dict[str, Any]:
         )
         reached.add(state["path"][-1])
         outcome: tuple[str, str] | None = None
+        passed: set[int] = set()  # blocks passed with nothing visible (1.3)
+        passed_step = len(state["path"])
         for _ in range(max_steps):
             node_id = state["path"][-1]
             node = story["nodes"].get(node_id)
             if node is None:
                 outcome = ("stuck", node_id)
                 break
+            variant = node_variant(node, state["variants"][-1])
+
+            # mid-node picks park the walk first: they sit in the text, so
+            # they always happen before any end-of-node choice or advance
+            if len(state["path"]) != passed_step:
+                passed.clear()
+                passed_step = len(state["path"])
+            inline_pick = next_inline_block(state, node, variant, passed, rng)
+            if inline_pick is not None:
+                b, c = inline_pick
+                state, steps = apply_transition(
+                    state, {"type": "inline", "b": b, "c": c}
+                )
+                if not steps:
+                    outcome = ("stuck", node_id)
+                    break
+                heat[(node_id, block_label(variant, b, c))] += 1
+                reached.add(state["path"][-1])
+                continue
+
             if node.get("end") and not state["call"]:
                 outcome = ("end", node_id)
                 break
-            variant = node_variant(node, state["variants"][-1])
+
             visible = visible_choices(
                 state, node, variant, state["path"], len(state["path"]) - 1
             )
