@@ -75,8 +75,10 @@ choices:
 | `fallback` | bool | auto-picked when nothing else is visible |
 | `call` | bool | push current node onto `call` stack before following `to:` (1.9) |
 | `return` | bool | pop the call stack instead of navigating (early tunnel exit) |
+| `timeout` | float seconds | frontmatter only: starts a countdown when the node's choices appear; on expiry this choice fires (4.5) |
+| `timeoutTo` | node id | with `timeout`: expiry enters this node instead of taking the choice; cannot combine with `call`, `return`, `at` or `chance` other than 100 (4.5) |
 
-`chance` is a pure offer predicate over the state blob - seeded rng, node id, choice index, visit number - so render and replay derive the same roll without writing to state; a failed roll hides the choice exactly like a false `if`. `fallback` choices render as ordinary buttons while any non-fallback choice is visible; when only fallbacks remain the node offers no buttons and the first fallback is taken on advance.
+`chance` is a pure offer predicate over the state blob - seeded rng, node id, choice index, visit number - so render and replay derive the same roll without writing to state; a failed roll hides the choice exactly like a false `if`. `fallback` choices render as ordinary buttons while any non-fallback choice is visible; when only fallbacks remain the node offers no buttons and the first fallback is taken on advance. `timeout`/`timeoutTo` are frontmatter-only - one `timeout` per part (`duplicate_timeout`), and an inline block that lists them is a build error.
 
 #### Inline choices (mid-node)
 
@@ -99,7 +101,8 @@ You hold your breath and move.
 
 - Same choice grammar as frontmatter (label/to/at/if/effects/once/chance/fallback/call/return);
   labels stay unique across the whole node. Frontmatter `choices:` remain the node's
-  end-of-node offering and are unchanged.
+  end-of-node offering and are unchanged. The two keys a block does not take are
+  `timeout` and `timeoutTo` - clocks belong to the end-of-node offering (4.5).
 - **`to` omitted = continue:** effects apply, the rest of the node's lines reveal as if
   nothing happened (the small-effect case: stat pokes, a line of changed dialogue).
 - **`to` present = exit:** the remaining lines are never shown, live or on replay; the
@@ -366,7 +369,7 @@ He finds nothing.
            "effects": [{"op": "add", "name": "gold", "val": -5},
                        {"op": "set", "name": "paid_toll"}],
            "once": false, "chance": 100, "fallback": false, "call": false, "return": false,
-           "at": null}
+           "at": null, "timeout": null, "timeoutTo": null}
         ]
       }]
     }
@@ -379,7 +382,9 @@ He finds nothing.
 Token types: `lit`, `mk` (marker record, incl. `anchor`), `var`, `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`, `choices` (inline block: the block's choice list, one entry at its text position; `/anchor` lines collapse to an `mk` token so `at` can resolve the line index).
 Condition AST ops: `truth`, `not`, `and`, `or`, `cmp`, `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded).
 Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `unlock`.
-Choice keys gain `at` (anchor name or `null`); frontmatter and inline choices emit as the same ChoiceIR shape.
+Choice keys gain `at` (anchor name or `null`), `timeout` (seconds or `null`) and
+`timeoutTo` (node id or `null`); frontmatter and inline choices emit as the same
+ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
 
 ### 2.2 State blob v2
 
@@ -649,6 +654,88 @@ format or its own restore path.
   `<n> steps - played <h:mm:ss> - saved <locale date time>`; a slot written
   by an older build shows the step count alone
 
+### 4.5 Pacing, sharing and the HUD (P3-C)
+
+Four reader-facing pieces: how fast the story moves by itself, how to hand
+the exact run to someone else, and what the screen always tells you.
+
+#### Timed choices
+
+- `timeout: <seconds>` (frontmatter choices only, positive number, at most
+  one per part - `duplicate_timeout` is an error) starts a countdown the
+  moment the node's choices finish appearing: text fully revealed, buttons
+  enabled. The clock is UI state, never part of the blob - a replay, load or
+  jump re-arms it from full
+- **On expiry the choice fires exactly as if clicked** - its `effects`,
+  `once` bookkeeping and `to` all run - unless `timeoutTo: <node>` is set,
+  in which case the transition enters that node instead (the choice's
+  effects still run; `at` does not apply). `timeoutTo` requires `timeout`
+  and cannot combine with `call`, `return`, `at` or `chance` other than 100
+  (all parse errors); its target counts as a real edge for links,
+  reachability, loops and the endings catalogue
+- A thin bar sits with the choices and drains over the duration; it pauses
+  while any panel is open or the tab is hidden and resumes when both clear.
+  Picking, jumping, Back, a load or a restart cancel it. The Settings
+  toggle **Timed choices** (default on) is the kill-switch: turning it off
+  cancels a running countdown and never arms a new one - the story then
+  waits for a click
+- Skip runs a countdown at zero delay (a read-through never waits on a
+  clock); while a countdown is armed the single-choice auto-follow does not
+  arm - the clock owns the progression
+- A clock arms only when its choice is among the shown buttons: fallback-only
+  and ending nodes have no buttons to race, and a timed choice hidden by
+  `if`/`once`/`chance` just leaves the node waiting, as if it were absent
+
+#### Auto reading mode
+
+- The Settings toggle **Auto reading** (default off) makes the page flow on
+  its own: everywhere `autoAdvance` would wait - a lone choice, a fallback
+  pick, a tunnel pop - it waits `config.autoAdvance` milliseconds, or 1000
+  when that is 0, then continues; a live `next` node advances the same way
+  (config `autoAdvance` alone never moved `next` pages, the mode does)
+- Like Ren'Py's auto mode it **stops at a branching point**: two or more
+  visible choices means the mode waits for the reader and picks up again
+  after the pick; endings and parked inline blocks with buttons wait too
+- Reader input still cancels the pending advance for the current node (the
+  reader's click wins) and the next node re-arms; both toggles persist with
+  the other settings. Skip stays instant, and an armed countdown still owns
+  the progression, so auto reading never races a clock
+- The toggle takes effect from the next node; the kill-switch alone also
+  cancels a countdown already running
+
+#### Share permalink
+
+- The toolbar's **Share** button hands over the exact run: the URL is
+  rewritten in place (`replaceState`, no history entry) with the same
+  `?state=` blob Back and loads already use, then copied to the clipboard
+- The toast reports the outcome: `Link copied`; with no clipboard permission
+  the address bar already holds the link and the toast says so; with no
+  story on screen there is nothing to share yet
+- Opening the link replays the run from its own seed (2.2), so a reader
+  lands on the same line the sharer was reading
+
+#### Route-aware recap
+
+- The title screen's welcome-back line reads the stored `lastRun.path`
+  (4.3) and says whether the run **finished** (its last node is an ending)
+  or **stopped at** a node, then lists the chapters the route passed -
+  `Route: Menu > Saves and history` - in order, consecutive repeats
+  collapsed, before the endings/achievements counts it already showed
+- The route is derived, not stored: an older `lastRun` blob gets the same
+  reading as a fresh one
+
+#### Chapter label and HUD
+
+- `chapter:` on a node (1.2) is a sticky label: the bar shows the chapter of
+  the last node on `state.path` that set one, derived by walking the path -
+  render never stores it, so replay, Back and jumps re-derive it (purity)
+- `hud: [name, ...]` in config.yaml lists the vars the bar shows beside the
+  chapter; each renders as `name: value` only while it exists in
+  `state.vars` (a var nobody has set yet simply leaves its slot empty),
+  booleans read yes/no
+- The bar (`#hud`) is fixed at the bottom of the viewport and hides whenever
+  it would be empty: title screen, no chapter and no listed var set
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -679,9 +766,9 @@ format or its own restore path.
 - Endings gallery + achievements + persistent meta (localStorage)
 - Inline choices (`/choices`...`/endchoices`, exit and continue flavors) + anchors (`/anchor` + `at:`) with `state.inline` replay
 - History jump-to-step (snapshots), skip-read, quicksave hotkeys, save metadata (node title, playtime, timestamp) - specified in 4.4
-- Timed choices (`timeout:` / `timeoutTo:` per choice; pause while a panel is open; settings kill-switch)
-- Auto reading mode (generalizes `autoAdvance`; stops at multi-choice nodes like Ren'Py)
-- Share-the-exact-run permalink, route-aware recap, chapter label + HUD caption (`hud: [gold, day]` in config)
+- Timed choices (`timeout:` / `timeoutTo:` per choice; pause while a panel is open; settings kill-switch) - specified in 4.5
+- Auto reading mode (generalizes `autoAdvance`; stops at multi-choice nodes like Ren'Py) - specified in 4.5
+- Share-the-exact-run permalink, route-aware recap, chapter label + HUD caption (`hud: [gold, day]` in config) - specified in 4.5
 - Text input (`/input <var>`), font-size setting
 
 ### P4 - presentation
