@@ -826,6 +826,10 @@ async function loadColours() {
 // has been superseded and stop rather than appending to a wiped container
 let renderGeneration = 0;
 
+// true only while the live path draws: replay (4.3) rebuilds states but never
+// grants meta, so `read` is written from here and nowhere else
+let liveRender = false;
+
 // every timed wait funnels through here so Skip can cut them short
 let skipMode = false;
 const pendingWaits = new Set();
@@ -848,6 +852,14 @@ function wait(ms) {
 function triggerSkip() {
     skipMode = true;
     for (const entry of [...pendingWaits]) entry.finish();
+}
+
+// skip-read (design 4.4): skipping survives a node boundary only into a node
+// already read, and stops before the first new one draws
+function stopSkipAtUnread(pathBefore, state) {
+    if (!skipMode || state.path.length <= pathBefore) return;
+    const entered = state.path[state.path.length - 1];
+    if (!loadMeta().read.includes(entered)) skipMode = false;
 }
 
 // recorded as lines render, replayed when the history panel opens
@@ -1364,7 +1376,8 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // into innerHTML only after DOMPurify has stripped anything active
     storyLine.innerHTML = DOMPurify.sanitize(marked.parse(marks.text));
 
-    storyHistory.push({ html: storyLine.innerHTML, pov: marks.pov || ctx.partpov });
+    // the step this line belongs to is the snapshot a jump restores (4.4)
+    storyHistory.push({ html: storyLine.innerHTML, pov: marks.pov || ctx.partpov, step: ctx.stepIndex });
 
     // render as a message or not
     const foundmessagepov = marks.unsent || marks.message;
@@ -1520,6 +1533,9 @@ async function renderText(nodeContainer, state, node, variant, nodeId, storyInde
         await renderLineList(variant.lines || [], ctx);
     }
     textRevealing = false;
+    // skip-read: a live node that finished drawing counts as read, one that
+    // stopped mid-passage counts as unread (design 4.4)
+    if (liveRender && ctx.generation === renderGeneration) markRead(nodeId, !ctx.stopped);
     return ctx.stopped;
 }
 
@@ -1534,11 +1550,14 @@ let pendingInlinePick = null;
 // seeing the effects just applied), an exit grows the path and hands the
 // running render loop its new step to draw
 function applyInlineRender(action) {
+    liveRender = true; // a pick is a live transition even right after a load (4.3)
     pendingUnlocks = []; // stale queue entries never leak into a grant (4.3)
+    const pathBefore = (currentState || emptyState()).path.length;
     const result = applyTransition(currentState || emptyState(), action);
     if (!result.steps.length) return null;
     grantUnlocks(); // live transitions only; replay is silenced (design 4.3)
     recordEnding(result.state);
+    stopSkipAtUnread(pathBefore, result.state);
     if (result.steps.length === 1) {
         // continue flavor: same step index, same object identity (design 2.2)
         const step = result.steps[0];
@@ -1929,11 +1948,14 @@ async function renderForward(fromIndex) {
 
 // run a transition, publish the new state, draw whatever it entered
 async function applyAndRender(action) {
+    liveRender = true; // this pass may grant meta (4.3); replay never does
     pendingUnlocks = []; // stale queue entries never leak into a grant (4.3)
+    const pathBefore = (currentState || emptyState()).path.length;
     const result = applyTransition(currentState || emptyState(), action);
     if (!result.steps.length) return;
     grantUnlocks(); // live transitions only; replay is silenced (design 4.3)
     recordEnding(result.state);
+    stopSkipAtUnread(pathBefore, result.state);
     const from = result.steps[0].index;
     stepStates = stepStates.slice(0, from);
     for (const step of result.steps) stepStates.push(step.state);
@@ -1945,6 +1967,7 @@ async function applyAndRender(action) {
 // wipe every trace of the previous run so a re-render starts clean
 function clearView() {
     renderGeneration++;
+    liveRender = false; // whatever was drawing is dead: it grants nothing now
     storyHistory = [];
     skipMode = false;
     cancelAutoAdvance();
@@ -1967,6 +1990,7 @@ function clearView() {
 
 async function resetStory() {
     clearView();
+    liveRender = true; // a fresh run is the live path (4.3)
     hideTitle();
     stopMusic();
 
@@ -1993,6 +2017,7 @@ window.addEventListener("popstate", () => {
     if (!state.path.length) {
         updateBackButton();
         showTitle();
+        refreshHistoryList();
         return;
     }
     hideTitle();
@@ -2001,7 +2026,7 @@ window.addEventListener("popstate", () => {
     stepStates = computeStepStates(state);
     currentState = stepStates[stepStates.length - 1] || state;
     updateBackButton();
-    renderForward(0).catch(e => error(e.message));
+    renderForward(0).then(refreshHistoryList).catch(e => error(e.message));
 });
 
 // ---- persistence helpers -------------------------------------------------
@@ -2074,16 +2099,31 @@ function recordEnding(state) {
 }
 
 let toastTimer = null;
-function showAchievementToast(id) {
+function showToast(text) {
     const toast = document.getElementById("achievement-toast");
     if (!toast) return;
-    const title = (config.achievements || {})[id] || id;
-    toast.textContent = `Achievement unlocked: ${title}`;
+    toast.textContent = text;
     toast.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
         toast.hidden = true;
     }, 4000);
+}
+
+function showAchievementToast(id) {
+    const title = (config.achievements || {})[id] || id;
+    showToast(`Achievement unlocked: ${title}`);
+}
+
+// a node counts as read once its text fully revealed on the live path; a
+// mid-node exit takes the id back out, the rest never showed (design 4.4)
+function markRead(nodeId, revealed) {
+    if (!nodeId) return;
+    const meta = loadMeta();
+    const has = meta.read.includes(nodeId);
+    if (revealed === has) return;
+    meta.read = revealed ? [...meta.read, nodeId] : meta.read.filter(id => id !== nodeId);
+    saveMeta();
 }
 
 function renderExtras() {
@@ -2178,6 +2218,21 @@ function applySettings() {
     for (const track of bgmTracks) track.volume = musicVolume();
 }
 
+// jump-to-step (design 4.4): an entry names the step it was drawn in, and
+// that step's snapshot is the same blob Back and a save select
+function jumpToStep(step) {
+    const snapshot = stepStates[step];
+    // already on that step: nothing to drop, nothing to redraw
+    if (!snapshot || step >= stepStates.length - 1) return;
+    restoreState(snapshot).then(refreshHistoryList);
+}
+
+// repaint the history panel once a jump or a Back has rewritten the story
+function refreshHistoryList() {
+    const panel = document.getElementById("history-panel");
+    if (panel && !panel.hidden) renderHistoryList();
+}
+
 function renderHistoryList() {
     const list = document.getElementById("history-list");
     list.textContent = "";
@@ -2188,6 +2243,7 @@ function renderHistoryList() {
         list.appendChild(li);
         return;
     }
+    const current = stepStates.length - 1;
     for (const entry of storyHistory) {
         const li = document.createElement("li");
         li.innerHTML = entry.html;
@@ -2195,18 +2251,33 @@ function renderHistoryList() {
             li.classList.add("has-pov");
             li.dataset.pov = entry.pov;
         }
+        if (typeof entry.step === "number" && entry.step < current) {
+            li.classList.add("jumpable");
+            li.tabIndex = 0;
+            li.setAttribute("role", "button");
+            li.title = "Jump back to this point";
+            li.addEventListener("click", () => jumpToStep(entry.step));
+            li.addEventListener("keydown", e => {
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                e.stopPropagation();
+                jumpToStep(entry.step);
+            });
+        } else if (typeof entry.step === "number") {
+            li.classList.add("history-current"); // where the reader already is
+        }
         list.appendChild(li);
     }
 }
 
 // restore a save (or a shared link) by replaying it from empty, the same
-// way popstate does
+// way popstate does; returns the render so a caller can repaint once done
 function restoreState(restored) {
     clearView();
     if (!restored.path.length) {
         updateBackButton();
         showTitle();
-        return;
+        return Promise.resolve();
     }
     hideTitle();
     const url = new URL(window.location);
@@ -2215,7 +2286,53 @@ function restoreState(restored) {
     stepStates = computeStepStates(restored);
     currentState = stepStates[stepStates.length - 1] || restored;
     updateBackButton();
-    renderForward(0).catch(e => error(e.message));
+    return renderForward(0).catch(e => error(e.message));
+}
+
+// the blob a slot keeps: the state plus the three things its row shows
+// (design 4.4) - which node, how far you had played, when you saved it
+function slotPayload(state) {
+    const id = state.path.length ? state.path[state.path.length - 1] : null;
+    const node = id && storyData ? storyData.nodes[id] : null;
+    return {
+        ...state,
+        savedAt: Date.now(),
+        title: node ? node.title || id : "",
+        playtime: loadMeta().playtime || 0,
+    };
+}
+
+function formatPlayed(total) {
+    const seconds = Math.max(0, Math.floor(Number(total) || 0));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const rest = seconds % 60;
+    const mm = hours ? String(minutes).padStart(2, "0") : String(minutes);
+    return `${hours ? `${hours}:` : ""}${mm}:${String(rest).padStart(2, "0")}`;
+}
+
+// Ctrl+S / Cmd+S (design 4.4): slot 0, no panel, no browser save dialog
+function writeQuicksave() {
+    if (!storyData || !currentState || !currentState.path.length) return false;
+    const saves = readStore(SAVES_KEY, {});
+    saves[0] = slotPayload(currentState);
+    writeStore(SAVES_KEY, saves);
+    renderSaveSlots();
+    showToast("Quicksaved");
+    return true;
+}
+
+// Ctrl+Shift+S / Cmd+Shift+S: put the story back where the quicksave had it
+function loadQuicksave() {
+    const slot = readStore(SAVES_KEY, {})[0];
+    if (!slot) {
+        showToast("No quicksave to load");
+        return false;
+    }
+    closeAllPanels();
+    restoreState(sanitizeState(slot)).then(refreshHistoryList);
+    showToast("Quicksave loaded");
+    return true;
 }
 
 function renderSaveSlots() {
@@ -2223,15 +2340,34 @@ function renderSaveSlots() {
     wrap.textContent = "";
     const saves = readStore(SAVES_KEY, {});
 
-    for (let i = 1; i <= 3; i++) {
+    // slot 0 is the quicksave row, the numbered slots are the manual ones
+    for (let i = 0; i <= 3; i++) {
         const slot = document.createElement("div");
         slot.className = "save-slot";
-
-        const info = document.createElement("span");
+        const label = i === 0 ? "Quicksave" : `Slot ${i}`;
         const data = saves[i];
-        info.textContent = data
-            ? `Slot ${i} - ${data.path.length} step${data.path.length === 1 ? "" : "s"}`
-            : `Slot ${i} - empty`;
+
+        const info = document.createElement("div");
+        info.className = "save-info";
+
+        const title = document.createElement("span");
+        title.className = "save-title";
+        if (data && data.title) title.textContent = `${label} - ${data.title}`;
+        else if (data) title.textContent = label;
+        else title.textContent = `${label} - empty`;
+        info.appendChild(title);
+
+        if (data) {
+            // what the row shows: size, playtime and when it was written (4.4)
+            const meta = document.createElement("span");
+            meta.className = "save-meta";
+            const steps = Array.isArray(data.path) ? data.path.length : 0;
+            const bits = [`${steps} step${steps === 1 ? "" : "s"}`];
+            if (Number.isFinite(data.playtime)) bits.push(`played ${formatPlayed(data.playtime)}`);
+            if (data.savedAt) bits.push(`saved ${new Date(data.savedAt).toLocaleString()}`);
+            meta.textContent = bits.join(" - ");
+            info.appendChild(meta);
+        }
         slot.appendChild(info);
 
         const saveBtn = document.createElement("button");
@@ -2239,13 +2375,9 @@ function renderSaveSlots() {
         saveBtn.textContent = "Save";
         saveBtn.addEventListener("click", () => {
             if (!storyData || !currentState.path.length) return;
-            writeStore(SAVES_KEY, {
-                ...saves,
-                [i]: {
-                    ...currentState,
-                    savedAt: Date.now(),
-                },
-            });
+            const latest = readStore(SAVES_KEY, {});
+            latest[i] = slotPayload(currentState);
+            writeStore(SAVES_KEY, latest);
             renderSaveSlots();
         });
         slot.appendChild(saveBtn);
@@ -2258,7 +2390,7 @@ function renderSaveSlots() {
             const latest = readStore(SAVES_KEY, {})[i];
             if (!latest) return;
             closeAllPanels();
-            restoreState(sanitizeState(latest));
+            restoreState(sanitizeState(latest)).then(refreshHistoryList);
         });
         slot.appendChild(loadBtn);
 
@@ -2345,6 +2477,15 @@ function initControls() {
 
         // never hijack keys while a form control has focus
         if (e.target.closest("input, textarea, select")) return;
+
+        // quicksave / quickload (design 4.4): swallowed here so the browser's
+        // own save dialog never opens
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key || "").toLowerCase() === "s") {
+            e.preventDefault();
+            if (e.shiftKey) loadQuicksave();
+            else writeQuicksave();
+            return;
+        }
 
         // Space / Enter: finish the reveal, or follow the lone choice; when a
         // control itself has focus, let its native activation handle the key

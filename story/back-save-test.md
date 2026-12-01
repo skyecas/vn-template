@@ -1,5 +1,6 @@
 ---
 revisit: true
+title: Back, history and saves
 choices:
     - label: Step forward, then press Back
       to: back-step-1
@@ -31,5 +32,15 @@ Going back is safe at any depth, even after loading a save or rewinding through 
 Open Save in the toolbar, write a slot here, then reload the page and load it again
 
 The save carries your flags, so anything unlocked before saving stays unlocked after loading
+
+---
+
+# Jump, skip and quicksave
+
+Open History and click an earlier line to jump back to the start of that step; everything after it is dropped, exactly as if you had pressed Back that many times at once
+
+Skip fast-forwards the page you are on, then keeps going only through pages you have already read, stopping at the first one you have not - read this page once and skip will fly past it on your next run
+
+Ctrl+S quicksaves into the Quicksave row of the Save panel and Ctrl+Shift+S loads it back; every row also names the node it was written on, how long you had played and when you saved it
 
 ## Back to the menu

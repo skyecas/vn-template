@@ -471,9 +471,12 @@ keys still work; `theme:` wins when both are present.
 The toolbar at the top of the page gives you:
 
 - **Back** - undo the last choice (also wired to the browser Back button)
-- **History** - every line read so far
-- **Skip** - fast-forward the current node's remaining text
-- **Save** - three save slots in `localStorage`, with load and delete
+- **History** - every line read so far; click an earlier line to jump back to the start of
+  that step, dropping everything after it
+- **Skip** - fast-forward the current node's remaining text, then keep going through nodes
+  you have already read; it stops at the first node you have not
+- **Save** - a Quicksave row plus three save slots in `localStorage`, with load and delete;
+  each row records the node it was written on, your playtime and when you saved it
 - **Settings** - text speed, reduced motion, high contrast, volume, mute, restart
 
 `Esc` closes any open panel.
@@ -487,6 +490,8 @@ While reading you can also:
 - **Click anywhere** (or press `Space` / `Enter`) - finish the current line's reveal, or, when
   the story is at a single choice, follow it; a branching point still needs an explicit pick
 - **`1`-`9`** - pick that numbered choice directly
+- **`Ctrl+S` / `Ctrl+Shift+S`** - quicksave, and load it back again (`Cmd` on macOS); both are
+  ignored while a form control has focus
 
 # Media
 

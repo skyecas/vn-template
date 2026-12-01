@@ -635,9 +635,9 @@ format or its own restore path.
   dialog never opens, and both are ignored while a form control has focus,
   like every other key
 - Slot 0 is the Save panel's first row, labelled `Quicksave`, with the same
-  Save/Load/Delete buttons as the numbered slots; the keys do nothing with no
-  story on screen, and a confirmed save or load reports itself in the toast
-  bottom-right
+  Save/Load/Delete buttons as the numbered slots; with no story on screen the
+  save key does nothing, a load with no slot written says so in the toast, and
+  a confirmed save or load reports itself there too
 
 #### Save metadata
 
