@@ -736,6 +736,48 @@ the exact run to someone else, and what the screen always tells you.
 - The bar (`#hud`) is fixed at the bottom of the viewport and hides whenever
   it would be empty: title screen, no chapter and no listed var set
 
+### 4.6 Text input and font size (P3-D)
+
+#### `/input <var>` - inline text entry
+
+- Syntax: a line-only marker `/input <var>` (1.6), where `<var>` is a bare
+  identifier; the whole line is the marker. Compiles to a line token
+  `{"t": "input", "var": "<name>"}` in the node's `lines` - not an entry
+  effect, because the value arrives from the reader mid-reveal
+- The entry is length-capped at **64 characters** (trimmed); longer pastes
+  truncate. An empty submit is allowed (the var becomes `""`)
+- On the live path, when the reveal reaches an `input` token:
+  1. If `state.vars[var]` already holds a value (replay, Back, load, shared
+     link), the renderer prints that value as plain text and moves on - no
+     prompt. The blob is the source of truth, so a replay never asks twice
+  2. Otherwise the line reveal pauses and an inline text field appears in the
+     story column (not a panel): a single-line `<input>` plus a Confirm
+     button; Enter or the button submits
+  3. On submit the trimmed string is written to `state.vars[var]` and the
+     reveal continues with the following lines. The write is a normal state
+     mutation, so the next transition snapshots it into `stepStates` and every
+     later `{var}` substitution reads it
+- Skip (`triggerSkip`) **stops** at an unprompted input the way it stops at
+  an unread node: there is nothing to wait out and no value to invent
+- Auto reading (4.5) also stops and waits at an unprompted input, exactly as
+  it stops at a multi-choice node
+- The prompt holds the countdown (4.5) the way an open panel does: an armed
+  clock is paused while the field is up, resumed on submit
+- Simulator: an `input` token writes a fixed placeholder string
+  (`"traveller"`) so conditions and substitutions downstream stay exerciseable
+- Checks: the marker is known (never `unknown_markers`); no new graph check -
+  the var is ordinary state
+
+#### Font-size setting
+
+- Settings gains a **Font size** range (like text speed): 80 % to 160 % of
+  the base story size, step 5, default 100 %. Stored with the other settings
+  under `vn-template.settings` as `fontSize` (a percentage integer)
+- Applied as `--story-font-scale` on `:root`; the story column's font size
+  becomes `calc(1.1rem * var(--story-font-scale, 1))` so only the prose
+  grows - toolbar, panels and HUD keep their UI sizes
+- Takes effect immediately on change (no reload), same as text speed
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -769,7 +811,7 @@ the exact run to someone else, and what the screen always tells you.
 - Timed choices (`timeout:` / `timeoutTo:` per choice; pause while a panel is open; settings kill-switch) - specified in 4.5
 - Auto reading mode (generalizes `autoAdvance`; stops at multi-choice nodes like Ren'Py) - specified in 4.5
 - Share-the-exact-run permalink, route-aware recap, chapter label + HUD caption (`hud: [gold, day]` in config) - specified in 4.5
-- Text input (`/input <var>`), font-size setting
+- Text input (`/input <var>`), font-size setting - specified in 4.6
 
 ### P4 - presentation
 
