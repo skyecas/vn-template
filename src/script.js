@@ -164,6 +164,46 @@ function saveStateToURL(state) {
     updateBackButton();
 }
 
+// Share (design 4.5): the URL already tracks every transition; rewrite it in
+// place for good measure, then hand the exact run to the clipboard
+function sharePermalink() {
+    if (!storyData || !currentState || !currentState.path.length) {
+        showToast("Nothing to share yet");
+        return;
+    }
+    const url = new URL(window.location);
+    url.searchParams.set("state", encodeState(currentState));
+    window.history.replaceState(null, "", url);
+    const link = url.toString();
+    const report = ok => showToast(ok ? "Link copied" : "Link is in the address bar");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(
+            () => report(true),
+            () => report(legacyCopy(link))
+        );
+    } else {
+        report(legacyCopy(link));
+    }
+}
+
+// clipboard without permission: a hidden textarea is the last resort
+function legacyCopy(text) {
+    try {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand("copy");
+        area.remove();
+        return ok;
+    } catch {
+        return false;
+    }
+}
+
 // ---- seeded rng (design 2.2) ---------------------------------------------
 // one counter drives variant picks, pov colours and dice rolls, so a save or
 // a shared link reproduces the same story
@@ -623,7 +663,10 @@ function applyTransition(state, action) {
                 variant: next.variants[next.variants.length - 1],
             });
         }
-        enter(choice.to, choice.at);
+        // a clock's expiry (action.timeout) enters timeoutTo with the same
+        // effects and bookkeeping; no at lands there (design 4.5)
+        if (action.timeout && choice.timeoutTo) enter(choice.timeoutTo);
+        else enter(choice.to, choice.at);
         return { state: next, steps };
     }
 
@@ -734,9 +777,18 @@ function computeStepStates(target) {
                 const visible = visibleChoices(current, node, variant, current.path, current.path.length - 1);
                 // first visible choice leading to the recorded target; choice
                 // effects are identical across same-target choices (design 1.3)
-                const index = visible.findIndex(choice => choice.to === target.path[i]);
-                if (index >= 0) result = applyTransition(current, { type: "choice", index });
-                else {
+                let index = visible.findIndex(choice => choice.to === target.path[i]);
+                let timed = false;
+                if (index < 0) {
+                    // a clock's expiry recorded timeoutTo as the next step (4.5)
+                    index = visible.findIndex(choice => choice.timeoutTo === target.path[i]);
+                    timed = index >= 0;
+                }
+                if (index >= 0) {
+                    const action = { type: "choice", index };
+                    if (timed) action.timeout = true;
+                    result = applyTransition(current, action);
+                } else {
                     // a return choice pops to the caller without naming a target
                     const ret = visible.findIndex(choice => choice.return && !choice.to);
                     if (ret >= 0 && stack && stack.id === target.path[i]) {
@@ -851,6 +903,12 @@ function wait(ms) {
 
 function triggerSkip() {
     skipMode = true;
+    // a running clock drains instantly: skipping never waits (4.5)
+    if (countdown) {
+        clearTimeout(countdown.timer);
+        countdown.left = 0;
+        if (!countdown.paused) scheduleCountdown(0);
+    }
     for (const entry of [...pendingWaits]) entry.finish();
 }
 
@@ -878,6 +936,89 @@ function cancelAutoAdvance() {
         clearTimeout(autoAdvanceTimer);
         autoAdvanceTimer = null;
     }
+}
+
+// auto reading (design 4.5): everywhere autoAdvance would wait, the mode
+// waits config.autoAdvance, or one second when the author set none
+function autoDelay() {
+    const configured = Number(config.autoAdvance) || 0;
+    if (settings.autoRead && configured <= 0) return 1000;
+    return configured;
+}
+
+// a timed choice's countdown (design 4.5): UI state only, never in the blob,
+// so a replay, load or jump simply re-arms it from full
+let countdown = null;
+
+function cancelCountdown() {
+    if (!countdown) return;
+    clearTimeout(countdown.timer);
+    if (countdown.bar.isConnected) countdown.bar.remove();
+    countdown = null;
+}
+
+function scheduleCountdown(ms) {
+    if (!countdown) return;
+    countdown.timer = setTimeout(fireCountdown, ms);
+}
+
+function armCountdown(choice, index, container) {
+    cancelCountdown();
+    const full = Math.max(0, Number(choice.timeout) * 1000);
+    const bar = document.createElement("div");
+    bar.className = "choice-timer";
+    bar.setAttribute("role", "timer");
+    bar.setAttribute("aria-label", "Time left to pick");
+    const fill = document.createElement("i");
+    fill.style.setProperty("--timer-dur", `${skipMode ? 0 : full}ms`);
+    bar.appendChild(fill);
+    container.insertBefore(bar, container.firstChild);
+    countdown = {
+        index,
+        // a read-through never waits on a clock: skip drains it at once
+        left: skipMode ? 0 : full,
+        started: Date.now(),
+        paused: false,
+        bar,
+        fill,
+        timer: null,
+    };
+    // a jump from an open panel arms the clock inside that panel: hold it
+    // until the panel clears, like any other pause (design 4.5)
+    if (document.querySelector(".panel:not([hidden])") || document.visibilityState !== "visible") {
+        pauseCountdown();
+    } else {
+        scheduleCountdown(countdown.left);
+    }
+}
+
+function fireCountdown() {
+    if (!countdown) return;
+    const { index } = countdown;
+    cancelCountdown();
+    cancelAutoAdvance();
+    applyAndRender({ type: "choice", index, timeout: true });
+}
+
+// panels and a hidden tab hold the clock; it resumes when both clear
+function pauseCountdown() {
+    if (!countdown || countdown.paused) return;
+    countdown.paused = true;
+    clearTimeout(countdown.timer);
+    countdown.left -= Date.now() - countdown.started;
+    countdown.fill.style.animationPlayState = "paused";
+}
+
+function resumeCountdown() {
+    if (!countdown || !countdown.paused) return;
+    if (!settings.timedChoices) {
+        cancelCountdown(); // the kill-switch outranks a paused clock
+        return;
+    }
+    countdown.paused = false;
+    countdown.started = Date.now();
+    countdown.fill.style.animationPlayState = "running";
+    scheduleCountdown(Math.max(0, countdown.left));
 }
 
 // helper functions
@@ -1707,7 +1848,7 @@ async function renderInlineChoices(block, ctx) {
         autoAdvanceTimer = setTimeout(() => {
             autoAdvanceTimer = null;
             if (pendingInlinePick === ticket) ticket.takeFallback();
-        }, Number(config.autoAdvance) || 0);
+        }, autoDelay());
     }
 
     const outcome = await done;
@@ -1855,7 +1996,12 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
             button.disabled = false;
         }
 
-        const delay = Number(config.autoAdvance) || 0;
+        const delay = autoDelay();
+        // a clock arms only when its button is actually on screen (4.5)
+        const clock =
+            !fallbackOnly && !isEnd && !tunneled
+                ? shown.find(choice => Number(choice.timeout) > 0)
+                : null;
         if (fallbackOnly) {
             // nothing to click: the first fallback picks itself (design 1.3)
             cancelAutoAdvance();
@@ -1863,6 +2009,11 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
                 autoAdvanceTimer = null;
                 applyAndRender({ type: "advance" });
             }, delay);
+        } else if (clock && settings.timedChoices) {
+            // the clock owns the progression while it runs: no auto-follow
+            // races it, and the kill-switch means no clock at all
+            cancelAutoAdvance();
+            armCountdown(clock, shown.indexOf(clock), choicesContainer);
         } else if (tunneled && delay > 0) {
             // no buttons at all: auto-advance performs the pop (design 1.9)
             cancelAutoAdvance();
@@ -1880,6 +2031,13 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
                     autoAdvanceTimer = null;
                     const now = activeChoiceButtons();
                     if (now.length === 1) now[0].click();
+                }, delay);
+            } else if (settings.autoRead && liveNext(state, node)) {
+                // auto reading moves a plain next page along too (4.5)
+                cancelAutoAdvance();
+                autoAdvanceTimer = setTimeout(() => {
+                    autoAdvanceTimer = null;
+                    applyAndRender({ type: "advance" });
                 }, delay);
             }
         }
@@ -1944,12 +2102,14 @@ async function renderForward(fromIndex) {
         await renderNode(state, i, node);
     }
     refreshDebug();
+    renderHud(); // the bar follows whatever the draw just published (4.5)
 }
 
 // run a transition, publish the new state, draw whatever it entered
 async function applyAndRender(action) {
     liveRender = true; // this pass may grant meta (4.3); replay never does
     pendingUnlocks = []; // stale queue entries never leak into a grant (4.3)
+    cancelCountdown(); // a transition of any kind ends the running clock
     const pathBefore = (currentState || emptyState()).path.length;
     const result = applyTransition(currentState || emptyState(), action);
     if (!result.steps.length) return;
@@ -1971,6 +2131,7 @@ function clearView() {
     storyHistory = [];
     skipMode = false;
     cancelAutoAdvance();
+    cancelCountdown(); // the wiped page's clock dies with it (4.5)
     // a parked mid-node pick belongs to the wiped page: let its walk stop
     if (pendingInlinePick) pendingInlinePick.cancel("stop");
     stepStates = [];
@@ -2027,6 +2188,12 @@ window.addEventListener("popstate", () => {
     currentState = stepStates[stepStates.length - 1] || state;
     updateBackButton();
     renderForward(0).then(refreshHistoryList).catch(e => error(e.message));
+});
+
+// a hidden tab holds the countdown like an open panel does (design 4.5)
+document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") pauseCountdown();
+    else if (!document.querySelector(".panel:not([hidden])")) resumeCountdown();
 });
 
 // ---- persistence helpers -------------------------------------------------
@@ -2169,10 +2336,68 @@ function updateRecap() {
     const endings = (storyData && storyData.meta && storyData.meta.endings) || [];
     const got = endings.filter(e => meta.endings.includes(e.id)).length;
     const when = new Date(meta.lastRun.at || Date.now()).toLocaleString();
+    const path = meta.lastRun.path || [];
+    const lastId = path.length ? path[path.length - 1] : null;
+    const lastNode = lastId && storyData ? storyData.nodes[lastId] : null;
+    const verb = lastNode && lastNode.end ? "finished" : "stopped at";
+    const chapters = chaptersOf(path);
+    const route = chapters.length ? ` Route: ${chapters.join(" > ")}.` : "";
     recap.textContent =
-        `Welcome back - your last run stopped at "${meta.lastRun.title}" on ${when}. ` +
-        `Endings ${got}/${endings.length}, achievements ${meta.achievements.length}`;
+        `Welcome back - your last run ${verb} "${meta.lastRun.title}" on ${when}.` +
+        route +
+        ` Endings ${got}/${endings.length}, achievements ${meta.achievements.length}`;
     recap.hidden = false;
+}
+
+// the chapters a route passed, consecutive repeats collapsed (design 4.5);
+// derived from the stored path, so old lastRun blobs read the same as new
+function chaptersOf(path) {
+    const chapters = [];
+    for (const id of path) {
+        const node = storyData && storyData.nodes[id];
+        if (node && node.chapter && chapters[chapters.length - 1] !== node.chapter) {
+            chapters.push(node.chapter);
+        }
+    }
+    return chapters;
+}
+
+// the sticky chapter of the last node on the path that set one (design 4.5):
+// derived, never stored, so replay, Back and jumps all re-derive it
+function chapterForState(state) {
+    if (!storyData || !state || !Array.isArray(state.path)) return null;
+    let chapter = null;
+    for (const id of state.path) {
+        const node = storyData.nodes[id];
+        if (node && node.chapter) chapter = node.chapter;
+    }
+    return chapter;
+}
+
+function renderHud() {
+    const hud = document.getElementById("hud");
+    if (!hud) return;
+    hud.textContent = "";
+    if (storyData && currentState && currentState.path.length) {
+        const chapter = chapterForState(currentState);
+        if (chapter) {
+            const label = document.createElement("span");
+            label.className = "hud-chapter";
+            label.textContent = chapter;
+            hud.appendChild(label);
+        }
+        const names = Array.isArray(config.hud) ? config.hud : [];
+        for (const name of names) {
+            if (!currentState.vars || !(name in currentState.vars)) continue;
+            const value = currentState.vars[name];
+            const entry = document.createElement("span");
+            entry.className = "hud-var";
+            entry.textContent =
+                `${name}: ` + (typeof value === "boolean" ? (value ? "yes" : "no") : value);
+            hud.appendChild(entry);
+        }
+    }
+    hud.hidden = hud.childNodes.length === 0;
 }
 
 // saved on unload so the title screen can greet the next visit (design 4.3)
@@ -2210,6 +2435,8 @@ function loadSettings() {
     settings.highContrast = stored.highContrast === true;
     settings.volume = Number.isFinite(stored.volume) ? Math.min(1, Math.max(0, stored.volume)) : 0.7;
     settings.muted = stored.muted === true;
+    settings.autoRead = stored.autoRead === true;
+    settings.timedChoices = stored.timedChoices !== false;
 }
 
 function applySettings() {
@@ -2417,6 +2644,7 @@ function updateBackButton() {
 function closeAllPanels() {
     for (const panel of document.querySelectorAll(".panel")) panel.hidden = true;
     for (const btn of document.querySelectorAll("[aria-controls]")) btn.setAttribute("aria-expanded", "false");
+    resumeCountdown(); // no panel holds the clock any more (design 4.5)
 }
 
 // ---- title screen -------------------------------------------------------
@@ -2425,6 +2653,7 @@ const titleScreen = document.getElementById("title-screen");
 function showTitle() {
     titleScreen.hidden = false;
     updateRecap();
+    renderHud(); // the title screen carries no bar (design 4.5)
     document.getElementById("title-start").focus();
 }
 
@@ -2441,6 +2670,7 @@ function openPanel(btnId) {
     if (panel.id === "history-panel") renderHistoryList();
     if (panel.id === "save-panel") renderSaveSlots();
     if (panel.id === "extras-panel") renderExtras();
+    pauseCountdown(); // an open panel holds the clock (design 4.5)
 }
 
 function initControls() {
@@ -2516,6 +2746,7 @@ function initControls() {
 
     document.getElementById("btn-back").addEventListener("click", () => window.history.back());
     document.getElementById("btn-skip").addEventListener("click", triggerSkip);
+    document.getElementById("btn-share").addEventListener("click", sharePermalink);
     document.getElementById("set-restart").addEventListener("click", () => {
         closeAllPanels();
         hideTitle();
@@ -2577,9 +2808,33 @@ function initControls() {
         for (const track of bgmTracks) track.volume = musicVolume();
         writeStore(SETTINGS_KEY, settings);
     });
+
+    const autoReadInput = document.getElementById("set-auto-read");
+    autoReadInput.checked = settings.autoRead;
+    autoReadInput.addEventListener("change", () => {
+        settings.autoRead = autoReadInput.checked;
+        writeStore(SETTINGS_KEY, settings);
+    });
+
+    const timedInput = document.getElementById("set-timed-choices");
+    timedInput.checked = settings.timedChoices;
+    timedInput.addEventListener("change", () => {
+        settings.timedChoices = timedInput.checked;
+        writeStore(SETTINGS_KEY, settings);
+        // the kill-switch cancels a clock already running (design 4.5)
+        if (!settings.timedChoices) cancelCountdown();
+    });
 }
 
-const settings = { textSpeed: null, reduceMotion: false, highContrast: false, volume: 0.7, muted: false };
+const settings = {
+    textSpeed: null,
+    reduceMotion: false,
+    highContrast: false,
+    volume: 0.7,
+    muted: false,
+    autoRead: false, // Auto reading mode (design 4.5)
+    timedChoices: true, // countdown kill-switch, on unless turned off (4.5)
+};
 
 // Start the rendering of the story plz
 // ---- ?debug overlay (design 4.2) ------------------------------------------

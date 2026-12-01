@@ -6,6 +6,7 @@ import itertools
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from yaml import safe_load
 
@@ -110,6 +111,19 @@ def all_choices(variant: VariantIR) -> list:
         *variant.choices,
         *(_InlineChoice(data) for data in iter_inline_choices(variant.lines)),
     ]
+
+
+def choice_edges(choice: Any) -> list[str]:
+    """every node this choice can land in: its target plus a timeout exit (4.5)
+
+    timeoutTo is a real transition, so links, reachability, loops and the
+    endings catalogue all have to see it; inline choices never carry one
+    """
+    edges = [choice.target] if choice.target else []
+    timeout_to = getattr(choice, "timeoutTo", None)
+    if timeout_to:
+        edges.append(timeout_to)
+    return edges
 
 
 def iter_fx(lines: list) -> Iterator[dict]:
@@ -262,8 +276,13 @@ def invalid_links(parts: dict[str, NodeIR]) -> list[VariantIR]:
             if broken_next:
                 debug(f"{part.pathname}: next {path.next} was not in {parts.keys()}")
             for choice in all_choices(part):
-                if choice.target is not None and choice.target not in parts:
-                    debug(f"{part.pathname}: {choice.target} was not in {parts.keys()}")
+                edges = choice_edges(choice)
+                if any(edge not in parts for edge in edges):
+                    debug(
+                        f"{part.pathname}: "
+                        f"{choice.target or getattr(choice, 'timeoutTo', None)} "
+                        f"was not in {parts.keys()}"
+                    )
                     bad = True
                     break
             if bad:
@@ -577,14 +596,30 @@ def duplicate_choices(parts: dict[str, NodeIR]) -> list[VariantIR]:
         if not path.is_end:
             for part in path.variants:
                 # continue-flavor choices (no to:, not return) stay in the node,
-                # so two of them are not duplicate paths (design 1.3)
+                # so two of them are not duplicate paths (design 1.3); a clock
+                # with its own timeoutTo is a different outcome (4.5)
                 offered = [
                     choice
                     for choice in all_choices(part)
                     if choice.target or choice.return_
                 ]
-                if len(offered) != len({choice.target for choice in offered}):
+                routes = {
+                    (choice.target, getattr(choice, "timeoutTo", None))
+                    for choice in offered
+                }
+                if len(offered) != len(routes):
                     nodes.append(part)
+    return nodes
+
+
+def duplicate_timeout(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """more than one clock in a part: which one owns the countdown (4.5)"""
+    nodes = []
+    for path in parts.values():
+        for part in path.variants:
+            timed = [choice for choice in part.choices if choice.timeout is not None]
+            if len(timed) > 1:
+                nodes.append(part)
     return nodes
 
 
@@ -606,8 +641,9 @@ def unreachable_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:
             continue
 
         for choice in all_choices(node):
-            if choice.target in parts:
-                stack.extend(parts[choice.target].variants)
+            for target in choice_edges(choice):
+                if target in parts:
+                    stack.extend(parts[target].variants)
         # next is a structural edge too (design 1.2): a node only reachable
         # through a continuation is still reachable
         if path.next and path.next in parts:
@@ -641,13 +677,14 @@ def looping_nodes(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
             return
 
         for choice in all_choices(node):
-            if choice.target in parts:
-                # skip if we're not revisitin
-                if not parts[choice.target].revisit and choice.target in ancestor_names:
-                    continue
+            for target in choice_edges(choice):
+                if target in parts:
+                    # skip if we're not revisitin
+                    if not parts[target].revisit and target in ancestor_names:
+                        continue
 
-                for variant in parts[choice.target].variants:
-                    depth_search(variant, ancestors + [node])
+                    for variant in parts[target].variants:
+                        depth_search(variant, ancestors + [node])
 
     for node in starting_nodes(parts):
         depth_search(node)
@@ -688,8 +725,9 @@ def _nodes_reaching_end(parts: dict[str, NodeIR]) -> set[str]:
     for name, part in parts.items():
         for variant in part.variants:
             for choice in all_choices(variant):
-                if choice.target in parts:
-                    reverse[choice.target].append(name)
+                for target in choice_edges(choice):
+                    if target in parts:
+                        reverse[target].append(name)
 
     reachable = {name for name, part in parts.items() if part.is_end}
     stack = list(reachable)
@@ -751,7 +789,11 @@ def abnormal_paths(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
         this_part = parts[node.pathname]
 
         has_valid_choices = any(
-            any(choice.target in parts for choice in all_choices(variant))
+            any(
+                target in parts
+                for choice in all_choices(variant)
+                for target in choice_edges(choice)
+            )
             for variant in this_part.variants
         )
 
@@ -761,15 +803,16 @@ def abnormal_paths(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
 
         for variant in this_part.variants:
             for choice in all_choices(variant):
-                if choice.target not in parts:
-                    continue
+                for target in choice_edges(choice):
+                    if target not in parts:
+                        continue
 
-                # skip if we're not revisitin
-                if choice.target in pathnames and not parts[choice.target].revisit:
-                    continue
+                    # skip if we're not revisitin
+                    if target in pathnames and not parts[target].revisit:
+                        continue
 
-                for next_variant in parts[choice.target].variants:
-                    traverse(next_variant, new_path)
+                    for next_variant in parts[target].variants:
+                        traverse(next_variant, new_path)
 
     for start in starting_nodes(parts):
         traverse(start)
@@ -1189,8 +1232,9 @@ def tunnel_no_end(parts: dict[str, NodeIR]) -> list[VariantIR]:
             forward[name].add(node.next)
         for variant in node.variants:
             for choice in all_choices(variant):
-                if choice.target in parts:
-                    forward[name].add(choice.target)
+                for target in choice_edges(choice):
+                    if target in parts:
+                        forward[name].add(target)
 
     # the tunnel pops at an end: node or at a return choice (design 1.9)
     can_pop = {

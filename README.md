@@ -94,6 +94,7 @@ The text of the node goes here.
 | `next:` | node id to continue to automatically; see Automatic continuation below |
 | `if` (with `next`) | condition for the continuation; when false the page falls through to its choices |
 | `revisit: false` | the node cannot be re-entered through a loop; default is `true` |
+| `chapter:` | sticky label for the bottom bar until another node sets one; see Configuration below |
 | `pace:` | default pace for the whole node, see `/pace` below |
 | `colour:` | default colour for the whole node, see `/colour` below |
 | `effect:` | default effect for the whole node, see the effects below |
@@ -149,7 +150,7 @@ if: has_key and (skill >= 5 or not alarmed)
 Expressions combine flag names, `not`, comparisons (`>`, `>=`, `<`, `<=`, `==`, `!=`),
 `and` / `or`, parentheses, and visit counters (`visited(node_id)`, `visits(node_id) >= 2`).
 
-Six optional keys on a choice shape how it behaves:
+Eight optional keys on a choice shape how it behaves:
 
 - `effects:` - a list of effects run the moment the choice is picked, before the story moves on,
   written the same way as front matter effects (`coins +1`, `took_coin`, `player = "Skye"`)
@@ -165,9 +166,16 @@ Six optional keys on a choice shape how it behaves:
 - `return: true` - leave a tunnel early: run the choice's `effects`, pop one level and resume
   the caller; `to:` may be omitted, and on an empty stack the choice does nothing
   (`orphan_return` warns at build)
+- `timeout: 5` - front matter only: a thin bar above the choices counts five seconds down, and
+  when it empties this choice fires exactly as if clicked; at most one per page
+  (`duplicate_timeout` is a build error), and the Timed choices switch in Settings stops
+  clocks entirely
+- `timeoutTo: buried` - with `timeout:`, expiry enters this node instead of taking the choice
+  (the choice's `effects` still run); it cannot combine with `call`, `return`, `at` or a
+  `chance` below 100
 
-See `story/effects-test.md` for `effects` + `once` and `story/chance-test.md` for `chance` +
-`fallback`.
+See `story/effects-test.md` for `effects` + `once`, `story/chance-test.md` for `chance` +
+`fallback` and `story/timed-demo.md` for `timeout` + `timeoutTo`.
 
 ### Shared menus
 
@@ -315,6 +323,11 @@ if: saw_truth
 A live `next` wins over choices completely: even a page that lists a full menu shows none of
 it. `end:` nodes never continue - they have no choices and no `next`.
 
+Turn on **Auto reading** in Settings and the same flow goes hands-off: `next` chains, lone
+choices, fallback picks and tunnel pops all advance on their own after `autoAdvance` ms - or
+one second when that is `0` - while any real branching point still waits for you, so the mode
+never guesses a pick.
+
 Within a run, flags come from the `sets:` of the nodes visited so far - `clear:` is the one
 way a name comes back down again - so the browser Back button and the save slots restore
 exactly the flags that were live at that point. The validator warns when a node's choices are
@@ -453,6 +466,11 @@ choice is followed automatically once the delay elapses. It only ever fires when
 exactly one choice, so branching points are never guessed at, and any reader input cancels it.
 `0` (the default) disables it.
 
+`hud: [name, ...]` lists the vars the bottom bar shows beside the current chapter label; each
+renders as `name: value` once the story has set it (unset vars leave their slot out), and a
+node's `chapter:` front matter is the sticky label the bar keeps until another node changes
+it. The bar hides on the title screen and whenever it would be empty.
+
 The `theme:` block is the story's visual identity, applied before a reader ever touches
 Settings:
 
@@ -477,7 +495,10 @@ The toolbar at the top of the page gives you:
   you have already read; it stops at the first node you have not
 - **Save** - a Quicksave row plus three save slots in `localStorage`, with load and delete;
   each row records the node it was written on, your playtime and when you saved it
-- **Settings** - text speed, reduced motion, high contrast, volume, mute, restart
+- **Share** - copy a link that reopens exactly this moment (the same `?state=` blob Back and
+  loads already use); the address bar always holds it too
+- **Settings** - text speed, reduced motion, high contrast, auto reading, timed choices,
+  volume, mute, restart
 
 `Esc` closes any open panel.
 

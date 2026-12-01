@@ -35,6 +35,8 @@ def emit_variant(variant: VariantIR) -> dict[str, Any]:
                 "fallback": choice.fallback,
                 "call": choice.call,
                 "return": choice.return_,
+                "timeout": choice.timeout,
+                "timeoutTo": choice.timeoutTo,
             }
             | ({"if": choice.cond} if choice.cond else {})
             | ({"effects": choice.effects} if choice.effects else {})
@@ -78,6 +80,10 @@ def generate_json(parts: dict[str, NodeIR]) -> dict[str, Any]:
             for choice in variant.choices:
                 if choice.target:
                     (called if choice.call else plain_in).add(choice.target)
+                # a timeout exit is always a plain transition (4.5), so its
+                # target is a real ending when the node ends the story
+                if choice.timeoutTo:
+                    plain_in.add(choice.timeoutTo)
         if node.next:
             plain_in.add(node.next)
     endings = [i for i in ends if i not in called or i in plain_in]

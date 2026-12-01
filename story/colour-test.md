@@ -1,6 +1,7 @@
 ---
 start: true
 revisit: false
+chapter: The hub
 choices_from: _shared/menu
 pace: slow
 colour: red

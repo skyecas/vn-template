@@ -28,6 +28,7 @@ from compiler.checks import (
     dead_ends,
     duplicate_choices,
     duplicate_nodes,
+    duplicate_timeout,
     effect_markers,
     effect_metadata,
     empty_nodes,
@@ -154,6 +155,7 @@ def main() -> int:
         StoryCheck(revisit_variants, "parts are revisitable while others aren't"),
         StoryCheck(single_choice, "parts with a single choice", False),
         StoryCheck(duplicate_choices, "parts with duplicate choice paths", False),
+        StoryCheck(duplicate_timeout, "parts with more than one timed choice"),
         StoryCheck(unreachable_nodes, "parts that cannot be reached"),
         StoryCheck(escapable_looping_nodes, "parts with looping choices", False),
         StoryCheck(

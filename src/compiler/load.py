@@ -51,11 +51,13 @@ CHOICE_KEYS = {
     "fallback",
     "call",
     "return",
+    "timeout",
+    "timeoutTo",
 }
 
 
 def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR]:
-    """choices is a list of {label, to, if, effects, once, chance, fallback, call, return}"""
+    """choices is a list of {label, to, if, effects, once, chance, fallback, call, return, timeout, timeoutTo}"""
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -107,6 +109,26 @@ def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR
         ):
             raise ValueError(f"choice {i + 1} chance must be an int 0-100")
 
+        # clocks (design 4.5): frontmatter choices only, one shape per choice
+        timeout = entry.get("timeout")
+        if timeout is not None:
+            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+                raise ValueError(f"choice {i + 1} timeout must be a number of seconds")
+            if timeout <= 0:
+                raise ValueError(f"choice {i + 1} timeout must be greater than 0")
+            timeout = float(timeout)
+        timeout_to = entry.get("timeoutTo")
+        if timeout_to is not None and timeout is None:
+            raise ValueError(f"choice {i + 1} timeoutTo needs timeout")
+        if timeout_to is not None and (call or returns):
+            raise ValueError(
+                f"choice {i + 1} timeoutTo cannot combine with call or return"
+            )
+        if timeout_to is not None and entry.get("at"):
+            raise ValueError(f"choice {i + 1} timeoutTo cannot combine with at")
+        if timeout is not None and chance != 100:
+            raise ValueError(f"choice {i + 1} timeout cannot combine with chance")
+
         choices.append(
             ChoiceIR(
                 label=str(label),
@@ -120,6 +142,8 @@ def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR
                 call=call,
                 return_=returns,
                 at=str(entry.get("at")) if entry.get("at") else None,
+                timeout=timeout,
+                timeoutTo=str(timeout_to) if timeout_to else None,
             )
         )
 

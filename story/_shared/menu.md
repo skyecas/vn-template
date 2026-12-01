@@ -39,4 +39,6 @@ choices:
       to: not-done
     - label: What about when I end the story
       to: end
+    - label: How do timed choices work
+      to: timed-demo
 ---

@@ -29,8 +29,11 @@
         <button id="btn-history" type="button" aria-expanded="false" aria-controls="history-panel">History</button>
         <button id="btn-skip" type="button">Skip</button>
         <button id="btn-save" type="button" aria-expanded="false" aria-controls="save-panel">Save</button>
+        <button id="btn-share" type="button">Share</button>
         <button id="btn-settings" type="button" aria-expanded="false" aria-controls="settings-panel">Settings</button>
     </nav>
+
+    <div id="hud" hidden></div>
 
     <section id="history-panel" class="panel" aria-label="Story history" hidden>
         <div class="panel-head">
@@ -65,6 +68,14 @@
         <label class="setting">
             <input id="set-high-contrast" type="checkbox">
             High contrast text
+        </label>
+        <label class="setting">
+            <input id="set-auto-read" type="checkbox">
+            Auto reading (flows on its own, waits at branches)
+        </label>
+        <label class="setting">
+            <input id="set-timed-choices" type="checkbox">
+            Timed choices (let clocks run)
         </label>
         <label class="setting">
             Volume

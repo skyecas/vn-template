@@ -835,7 +835,12 @@ def apply_transition(
         if choice.get("call"):
             # the record keeps the caller's id and picked variant (design 1.9)
             nxt["call"].append({"id": node_id, "variant": nxt["variants"][-1]})
-        enter(choice["to"], choice.get("at"))
+        # a clock's expiry (action.timeout) enters timeoutTo with the same
+        # effects and bookkeeping; no at lands there (design 4.5)
+        if action.get("timeout") and choice.get("timeoutTo"):
+            enter(choice["timeoutTo"])
+        else:
+            enter(choice["to"], choice.get("at"))
         return nxt, steps
 
     if kind == "inline":
@@ -977,8 +982,23 @@ def compute_step_states(target: dict[str, Any]) -> list[dict[str, Any]]:
                 ),
                 -1,
             )
+            timed = False
+            if index < 0:
+                # a clock's expiry recorded timeoutTo as the next step (4.5)
+                index = next(
+                    (
+                        position
+                        for position, (_, choice) in enumerate(visible)
+                        if choice.get("timeoutTo") == target["path"][i]
+                    ),
+                    -1,
+                )
+                timed = index >= 0
             if index >= 0:
-                result = apply_transition(current, {"type": "choice", "index": index})
+                action: dict[str, Any] = {"type": "choice", "index": index}
+                if timed:
+                    action["timeout"] = True
+                result = apply_transition(current, action)
             else:
                 # a return choice pops to the caller without naming a target
                 ret = next(
@@ -1257,11 +1277,14 @@ def simulate(walks: int, max_steps: int = 300) -> dict[str, Any]:
                 break
             elif real:
                 # buttons: every visible choice (fallbacks show while any
-                # non-fallback does); pick one at random
+                # non-fallback does); pick one at random, and a timed choice
+                # may expire under a slow reader instead (design 4.5)
                 index = rng.randrange(len(visible))
                 _, choice = visible[index]
                 heat[(node_id, choice["label"])] += 1
                 action = {"type": "choice", "index": index}
+                if choice.get("timeoutTo") and rng.random() < 0.5:
+                    action["timeout"] = True
             else:
                 action = {"type": "advance"}  # only fallbacks: first is taken
             state, steps = apply_transition(state, action)

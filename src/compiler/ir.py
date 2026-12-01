@@ -24,6 +24,8 @@ class ChoiceIR:
     call: bool = False
     return_: bool = False
     at: str | None = None  # anchor name to land at in the target (design 1.3)
+    timeout: float | None = None  # seconds until this choice auto-fires (4.5)
+    timeoutTo: str | None = None  # expiry target when it should not take the choice
 
 
 @dataclass

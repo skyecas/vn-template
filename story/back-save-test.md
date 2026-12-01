@@ -1,6 +1,7 @@
 ---
 revisit: true
 title: Back, history and saves
+chapter: Saves and history
 choices:
     - label: Step forward, then press Back
       to: back-step-1
@@ -42,5 +43,7 @@ Open History and click an earlier line to jump back to the start of that step; e
 Skip fast-forwards the page you are on, then keeps going only through pages you have already read, stopping at the first one you have not - read this page once and skip will fly past it on your next run
 
 Ctrl+S quicksaves into the Quicksave row of the Save panel and Ctrl+Shift+S loads it back; every row also names the node it was written on, how long you had played and when you saved it
+
+Share copies a link that reopens exactly this moment, and the title screen's welcome-back line follows your route: which chapters you passed, and whether the last run finished or stopped
 
 ## Back to the menu
