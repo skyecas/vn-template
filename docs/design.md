@@ -403,7 +403,7 @@ Choice keys gain `at` (anchor name or `null`); frontmatter and inline choices em
 - `visits` auto-tracked (sequences, `visited()`, recap); `used` = once-only choices; `rng` = seeded (saves reproduce; Python sim and JS can be diff-tested on one seed); `call` = tunnel stack
 - `inline` is an array **parallel to `path`** (like `resume`): entry `i` lists the inline picks fired during step `i` in order (`null`/`[]` when none); each record is `{b, c}` = the block's position in the token stream and the chosen index within it - enough for replay to find the exact choice and its effects. A continue-flavor pick appends to the current step's list (no path entry); an exit-flavor pick also appends a path entry for its target, so its record sits on the step it left. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay as before
 - `anchors` is an array **parallel to `path`** (like `resume`): entry `i` is the `/anchor` name step `i`'s display starts at (`null` = from the top); only a choice's `at:` sets it on the entry it leads to, every other entry clears it. State effects never depend on where display starts (2.3 step 4) - only the visible text does
-- Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores
+- Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores. A history entry also names the step it was drawn in, so clicking one selects `stepStates[i]` (4.4)
 - `sanitizeState` validates every field; string values length-capped (URL bloat guard); `v` must equal 2 or the state is refused
 
 ### 2.3 Transition sequence
@@ -588,6 +588,67 @@ grants meta, so a shared link cannot hand over the sharer's badges:
   date plus gallery/achievement counts, shown when `lastRun` exists)
 - skip-read (skip stops at first node not in `read`), NG+ unlocks (later)
 
+### 4.4 Reading surface - history jump, skip, saves (P3-B)
+
+The three reader-facing pieces of P3 after the gallery all work on the same
+blob as Back and the save slots (2.2): none of them gets its own snapshot
+format or its own restore path.
+
+#### History jump-to-step
+
+- Every line pushed onto `storyHistory` also records `step`, the path index it
+  was drawn in; the entry's snapshot is `stepStates[step]`, the very object
+  Back restores, so a jump is one `restoreState()` call - same blob, same
+  replay, same URL
+- Activating an entry (click, or Enter/Space: it is a `role="button"` list
+  item) restores that snapshot: the URL is pushed, the path truncates to that
+  step, the page replays from the top of that node and every later history
+  entry is rebuilt from the replay. Entries of the step the reader is already
+  on are inert (`history-current`): that is where they are
+- The panel stays open across a jump and repaints once the replay finishes,
+  so jumps can be chained; because the jump pushes state, browser Back walks
+  back through it like any choice
+- A jump is a replay (4.3): it recomputes effects but grants no meta, and it
+  never removes anything from `read` - rewinding does not un-read a node
+
+#### Skip-read
+
+- `meta.read` gains a node id when its text fully reveals on the live path
+  (`renderText` returning without a mid-node stop). A resume step (1.9) draws
+  no text and never marks its caller, and replay - Back, load, jump, shared
+  link, reload - never writes `read`
+- A mid-node exit-flavor pick takes the id back out if an earlier run put it
+  there: the rest of that node never showed, so skip must stop there next run
+- Skip itself is unchanged: it fast-forwards the current node whatever its
+  read state (the reader asked for it - a click during a reveal does the
+  same). P3-B adds the stop rule: the moment a transition adds a fresh path
+  entry whose node is not in `read`, `skipMode` clears *before* that node
+  draws. Skip therefore runs through reread content and stops at the first
+  new node; `clearView` still clears it
+- A node that finishes revealing while skip is on still counts as read - the
+  text did show, all at once
+
+#### Quicksave hotkeys
+
+- `Ctrl+S` / `Cmd+S` quicksaves, `Ctrl+Shift+S` / `Cmd+Shift+S` loads it
+  back; both are swallowed with `preventDefault()` so the browser's own save
+  dialog never opens, and both are ignored while a form control has focus,
+  like every other key
+- Slot 0 is the Save panel's first row, labelled `Quicksave`, with the same
+  Save/Load/Delete buttons as the numbered slots; the keys do nothing with no
+  story on screen, and a confirmed save or load reports itself in the toast
+  bottom-right
+
+#### Save metadata
+
+- A slot stores `{...state, savedAt, title, playtime}`: `title` is the last
+  path entry's `title` (1.2: frontmatter, else the first text line) or its
+  id, `playtime` is `meta.playtime` seconds at the moment of the save,
+  `savedAt` is epoch ms
+- The row reads `Slot i - <title>` over a second line
+  `<n> steps - played <h:mm:ss> - saved <locale date time>`; a slot written
+  by an older build shows the step count alone
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -617,7 +678,7 @@ grants meta, so a shared link cannot hand over the sharer's badges:
 
 - Endings gallery + achievements + persistent meta (localStorage)
 - Inline choices (`/choices`...`/endchoices`, exit and continue flavors) + anchors (`/anchor` + `at:`) with `state.inline` replay
-- History jump-to-step (snapshots), skip-read, quicksave hotkeys, save metadata (node title, playtime, timestamp)
+- History jump-to-step (snapshots), skip-read, quicksave hotkeys, save metadata (node title, playtime, timestamp) - specified in 4.4
 - Timed choices (`timeout:` / `timeoutTo:` per choice; pause while a panel is open; settings kill-switch)
 - Auto reading mode (generalizes `autoAdvance`; stops at multi-choice nodes like Ren'Py)
 - Share-the-exact-run permalink, route-aware recap, chapter label + HUD caption (`hud: [gold, day]` in config)
