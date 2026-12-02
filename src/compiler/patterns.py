@@ -212,6 +212,9 @@ ANCHOR_PATTERN = re.compile(r"^/anchor ([\w-]+)$", re.IGNORECASE)
 CHOICES_PATTERN = re.compile(r"^/choices$", re.IGNORECASE)
 ENDCHOICES_PATTERN = re.compile(r"^/endchoices$", re.IGNORECASE)
 
+# inline text entry (design 4.6): the whole line asks for one string var
+INPUT_PATTERN = re.compile(r"^/input ([\w-]+)$", re.IGNORECASE)
+
 # line-only effect markers (design 1.6): the whole line is one effect
 EFFECT_LINE_PREFIXES = ("/set ", "/clear ", "/roll ")
 EFFECT_LINE_STRIP = re.compile(

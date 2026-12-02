@@ -23,6 +23,7 @@ from .patterns import (
     ENDCHOICES_PATTERN,
     ENDIF_PATTERN,
     IF_PATTERN,
+    INPUT_PATTERN,
     MESSAGE_LINE_PATTERN,
     MESSAGE_TITLE_PATTERN,
     MESSAGE_UNSENT_PATTERN,
@@ -162,6 +163,9 @@ def lex_line(text: str) -> list[dict] | None:
     if match := ANCHOR_PATTERN.match(stripped):
         # invisible landing point for a choice's `at` (design 1.3/1.6)
         return [_mk("anchor", match.group(1))]
+    if match := INPUT_PATTERN.match(stripped):
+        # inline text entry: its own token type, not a marker (design 4.6)
+        return [{"t": "input", "var": match.group(1)}]
 
     # effect lines (design 1.6): /set, /clear and /roll run at entry
     for prefix in EFFECT_LINE_PREFIXES:

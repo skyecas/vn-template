@@ -25,6 +25,7 @@ from .patterns import (
     EFFECT_PATTERN,
     ENDCHOICES_PATTERN,
     HEX_COLOURS,
+    INPUT_PATTERN,
     MESSAGE_PATTERN,
     MESSAGE_TITLE_PATTERN,
     META_COLOUR_PATTERN,
@@ -140,6 +141,20 @@ def iter_fx(lines: list) -> Iterator[dict]:
                     yield from iter_fx(branch)
 
 
+def iter_inputs(lines: list) -> Iterator[dict]:
+    """every /input token: block ifs, inline ifs, alt branches"""
+    for line in lines:
+        for token in line:
+            if token["t"] == "input":
+                yield token
+            elif token["t"] == "if":
+                yield from iter_inputs(token["then"])
+                yield from iter_inputs(token["else"])
+            elif token["t"] == "alt":
+                for branch in token["branches"]:
+                    yield from iter_inputs(branch)
+
+
 def iter_var_names(lines: list) -> Iterator[str]:
     """every {name} substitution site in a token line-list"""
     for line in lines:
@@ -168,6 +183,8 @@ def _effect_writes(parts: dict[str, NodeIR]) -> set[str]:
                     names.add(effect["name"])
                 elif effect.get("op") == "roll":
                     names.add(effect["var"])
+            # an /input line writes its var too, from the reader (design 4.6)
+            names |= {token["var"] for token in iter_inputs(part.lines)}
     return names
 
 
@@ -216,6 +233,7 @@ STRIPPABLE_MARKERS = [
     ANCHOR_PATTERN,
     CHOICES_PATTERN,
     ENDCHOICES_PATTERN,
+    INPUT_PATTERN,
 ]
 
 
@@ -351,6 +369,7 @@ def _part_writes(part: VariantIR) -> set[str]:
             names.add(effect["name"])
         elif effect.get("op") == "roll":
             names.add(effect["var"])
+    names |= {token["var"] for token in iter_inputs(part.lines)}
     return names
 
 
@@ -431,6 +450,10 @@ def _set_sites(parts: dict[str, NodeIR]) -> list[tuple[str, list[dict]]]:
             for token in line:
                 if token["t"] == "fx":
                     take(token, guards)
+                elif token["t"] == "input":
+                    # a reader may type anything, so the var can be truthy
+                    # (design 4.6); an empty answer only makes it false
+                    sites.append((token["var"], guards))
                 elif token["t"] == "if":
                     walk(token["then"], guards + [token["cond"]])
                     walk(

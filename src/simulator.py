@@ -358,6 +358,10 @@ def walk_tokens(
             on_token(token)
         elif kind == "fx":
             apply_effect(token, state)
+        elif kind == "input":
+            # fixed placeholder so conditions and substitutions stay
+            # exerciseable (design 4.6); the live path asks the reader
+            state["vars"].setdefault(token["var"], "traveller")
         elif kind == "if":
             branch = token["then"] if eval_cond(token["cond"], state) else token["else"]
             for entry in branch:
@@ -1083,6 +1087,12 @@ def display_lines(
                         if name in state["vars"]
                         else "{" + name + "}"
                     )
+                elif kind == "input":
+                    # walk_tokens already wrote the placeholder (4.6), so a
+                    # terminal pass reads exactly like a replayed blob
+                    name = token["var"]
+                    if name in state["vars"]:
+                        text += js_string(state["vars"][name])
                 elif kind == "if":
                     collect(
                         token["then"]

@@ -392,6 +392,20 @@ Strings live in the same `vars` map: quote them in the front matter (`home: "Ald
 write them with an effect (`player = "Skye"`), compare with `==` / `!=` only, and substitute
 them anywhere with `{player}`. See `story/string-test.md`.
 
+## Text input
+
+`/input <var>` on a line of its own stops the reveal and drops a single-line field into the
+story column; Enter or Confirm submits it and the reveal continues. The answer is trimmed,
+capped at 64 characters, and an empty submit is allowed - the var simply becomes `""`. It is
+ordinary state from then on: `{name}` substitutions, `/if` conditions, choices and the HUD all
+read it, and it travels with the save, the URL and Back.
+
+A run that already holds the value never prompts again: a reload, a shared link or a jump back
+into the node prints the stored answer as plain text instead. Skip stops at an unanswered
+field the way it stops at an unread node, and Auto reading waits at one like a branching
+point; the field also holds a running choice countdown until it is answered. See
+`story/input-test.md`.
+
 ## Achievements and the endings gallery
 
 Achievements are persistent badges stored in `localStorage`, outside the state blob, so they
@@ -432,8 +446,8 @@ Demo: `story/achievements-test.md` (claim a badge through a tunnel, then reach a
 Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
 
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
-`/effect reset`, `/weather`, `/sfx` and `/message-title`. Everything else is inline and can sit
-anywhere in the text, with the marker itself stripped out.
+`/effect reset`, `/weather`, `/sfx`, `/message-title` and `/input`. Everything else is inline
+and can sit anywhere in the text, with the marker itself stripped out.
 
 | marker | effect |
 | --- | --- |
@@ -497,8 +511,8 @@ The toolbar at the top of the page gives you:
   each row records the node it was written on, your playtime and when you saved it
 - **Share** - copy a link that reopens exactly this moment (the same `?state=` blob Back and
   loads already use); the address bar always holds it too
-- **Settings** - text speed, reduced motion, high contrast, auto reading, timed choices,
-  volume, mute, restart
+- **Settings** - text speed, font size, reduced motion, high contrast, auto reading, timed
+  choices, volume, mute, restart
 
 `Esc` closes any open panel.
 

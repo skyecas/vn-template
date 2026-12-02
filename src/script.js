@@ -813,9 +813,63 @@ function computeStepStates(target) {
                 states[last] = current;
             }
         }
+        graftInputVars(states, target);
         return states;
     } finally {
         replayingMeta = false;
+    }
+}
+
+// ---- text input state (design 4.6) ----------------------------------------
+// only a reader ever sets an input var, so a replay cannot recompute it: it
+// is carried across a rebuild, from the first node in the route that asks
+function linesAskInput(entries, name) {
+    for (const entry of entries || []) {
+        if (!Array.isArray(entry)) continue;
+        for (const token of entry) {
+            if (token.t === "input" && token.var === name) return true;
+            if (token.t === "if" && (linesAskInput(token.then, name) || linesAskInput(token.else, name))) return true;
+            if (token.t === "alt" && (token.branches || []).some(branch => linesAskInput(branch, name))) return true;
+        }
+    }
+    return false;
+}
+
+function inputVarNames() {
+    if (inputVarCache) return inputVarCache;
+    const names = new Set();
+    const nodes = storyData ? Object.values(storyData.nodes) : [];
+    for (const node of nodes) {
+        for (const variant of node.variants || []) {
+            for (const entry of variant.lines || []) {
+                if (!Array.isArray(entry)) continue;
+                for (const token of entry) if (token.t === "input") names.add(token.var);
+            }
+        }
+    }
+    inputVarCache = names;
+    return names;
+}
+let inputVarCache = null;
+
+// the first step whose node can ask for `name`; everything before it replays
+// exactly as the original run did, with the var still unset
+function inputFloor(path, name) {
+    for (let i = 0; i < path.length; i++) {
+        const node = storyData && storyData.nodes[path[i]];
+        if (node && (node.variants || []).some(variant => linesAskInput(variant.lines, name))) return i;
+    }
+    return -1;
+}
+
+function graftInputVars(states, target) {
+    for (const name of inputVarNames()) {
+        if (!(name in target.vars)) continue;
+        const floor = inputFloor(target.path, name);
+        if (floor < 0) continue;
+        for (let i = floor; i < states.length; i++) {
+            if (states[i] && !(name in states[i].vars)) states[i].vars[name] = target.vars[name];
+        }
     }
 }
 
@@ -902,6 +956,7 @@ function wait(ms) {
 }
 
 function triggerSkip() {
+    if (pendingInput) return; // an unprompted input holds the story (4.6)
     skipMode = true;
     // a running clock drains instantly: skipping never waits (4.5)
     if (countdown) {
@@ -1011,6 +1066,7 @@ function pauseCountdown() {
 
 function resumeCountdown() {
     if (!countdown || !countdown.paused) return;
+    if (pendingInput) return; // the prompt holds the clock like a panel (4.6)
     if (!settings.timedChoices) {
         cancelCountdown(); // the kill-switch outranks a paused clock
         return;
@@ -1492,6 +1548,114 @@ function collectTokens(entries, ctx, lineIndex, marks) {
     }
 }
 
+// ---- inline text input (design 4.6) ---------------------------------------
+// the reveal parks on an /input line until the reader answers; a value the
+// blob already holds prints as plain text and never asks a second time
+let pendingInput = null;
+
+function cancelPendingInput() {
+    if (!pendingInput) return;
+    const { resolve } = pendingInput;
+    pendingInput = null;
+    resolve(null);
+}
+
+// the answer, drawn like any other line so a replay and a live pass leave
+// the same text in the same place
+async function drawInputValue(value, ctx) {
+    if (!value || ctx.generation !== renderGeneration) return;
+    const storyLine = document.createElement("div");
+    storyLine.className = "story-line";
+    storyLine.textContent = value;
+    storyHistory.push({ html: storyLine.innerHTML, pov: ctx.partpov, step: ctx.stepIndex });
+    ctx.messagescontainer = null;
+    ctx.lastmessageobj = null;
+    ctx.lastmessagepov = null;
+    ctx.messagetitle = null;
+    ctx.lastpovcontainer = addNewLine(
+        ctx.partpovcontainer || ctx.storyPart,
+        storyLine,
+        ctx.partpov,
+        ctx.lastpov,
+        ctx.lastpovcontainer,
+        ctx.partpov,
+        ctx.state
+    );
+    ctx.lastpov = ctx.partpov;
+    storyLine.dataset.speed = ctx.partPace * config.textSpeed;
+    await fadeText(storyLine);
+}
+
+async function renderInputEntry(token, ctx) {
+    const name = token.var;
+    if (Object.prototype.hasOwnProperty.call(ctx.state.vars, name)) {
+        // replay, Back, load, shared link: the blob already answered (4.6)
+        await drawInputValue(String(ctx.state.vars[name]), ctx);
+        return;
+    }
+    // skip has nothing to wait out here and no value to invent (4.6)
+    skipMode = false;
+    cancelAutoAdvance();
+    pauseCountdown();
+
+    const wrap = document.createElement("div");
+    wrap.className = "input-prompt";
+    const field = document.createElement("input");
+    field.type = "text";
+    field.className = "input-field";
+    field.maxLength = 64;
+    field.autocomplete = "off";
+    field.spellcheck = false;
+    field.setAttribute("aria-label", "Your answer");
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.className = "input-confirm";
+    confirm.textContent = "Confirm";
+    wrap.append(field, confirm);
+    (ctx.partpovcontainer || ctx.storyPart).appendChild(wrap);
+    field.focus();
+    keepView();
+
+    const wasRevealing = textRevealing;
+    textRevealing = false; // the wait is over: clicks must reach the field
+    const answer = await new Promise(resolve => {
+        pendingInput = { resolve, field };
+        const settle = () => {
+            if (!pendingInput) return;
+            pendingInput = null;
+            wrap.remove();
+            resolve(field.value);
+        };
+        confirm.addEventListener("click", settle);
+        field.addEventListener("keydown", e => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            settle();
+        });
+    });
+    // a wipe while the field was up owns the reveal state now (4.6)
+    if (ctx.generation === renderGeneration) textRevealing = wasRevealing;
+    if (answer === null || ctx.generation !== renderGeneration) return;
+
+    const value = answer.trim().slice(0, 64);
+    // the live state drives the next transition; the snapshots from this step
+    // on are what a jump or a Back restores - both keep the answer
+    currentState.vars[name] = value;
+    ctx.state.vars[name] = value;
+    for (let i = ctx.stepIndex; i < stepStates.length; i++) {
+        if (stepStates[i]) stepStates[i].vars[name] = value;
+    }
+    // rewrite the current entry so a refresh keeps the answer without
+    // adding a Back stop of its own
+    const url = new URL(window.location);
+    url.searchParams.set("state", encodeState(currentState));
+    window.history.replaceState(null, "", url);
+    if (ctx.generation === renderGeneration && !document.querySelector(".panel:not([hidden])")) {
+        resumeCountdown(); // a panel that stayed open keeps holding the clock
+    }
+    await drawInputValue(value, ctx);
+}
+
 async function renderLineTokens(entry, ctx, lineIndex) {
     // a whole-line marker runs its command and emits no text
     if (entry.length === 1 && entry[0].t === "mk" && EXCLUSIVE_MARKERS.has(entry[0].k)) {
@@ -1500,6 +1664,11 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     }
     // line effects already ran at entry; they never draw
     if (entry.length === 1 && entry[0].t === "fx") return;
+    // design 4.6: the /input line asks, or prints the answer the blob holds
+    if (entry.length === 1 && entry[0].t === "input") {
+        await renderInputEntry(entry[0], ctx);
+        return;
+    }
 
     const marks = newMarks();
     collectTokens([entry], ctx, lineIndex, marks);
@@ -1867,6 +2036,12 @@ function activeChoiceButtons() {
 // an unconditional `next`
 function advanceOrReveal() {
     cancelAutoAdvance();
+    if (pendingInput) {
+        // design 4.6: an unprompted input holds the story until it is
+        // answered, so put the reader back in the field
+        pendingInput.field.focus();
+        return;
+    }
     if (textRevealing) {
         triggerSkip();
         return;
@@ -2134,6 +2309,8 @@ function clearView() {
     cancelCountdown(); // the wiped page's clock dies with it (4.5)
     // a parked mid-node pick belongs to the wiped page: let its walk stop
     if (pendingInlinePick) pendingInlinePick.cancel("stop");
+    // an unanswered /input belongs to the wiped page too (design 4.6)
+    cancelPendingInput();
     stepStates = [];
     currentState = emptyState();
     appliedImage = null;
@@ -2437,11 +2614,19 @@ function loadSettings() {
     settings.muted = stored.muted === true;
     settings.autoRead = stored.autoRead === true;
     settings.timedChoices = stored.timedChoices !== false;
+    // design 4.6: 80-160% in steps of 5, whatever an older store held
+    const font = Number.isFinite(stored.fontSize) ? stored.fontSize : 100;
+    settings.fontSize = Math.min(160, Math.max(80, Math.round(font / 5) * 5));
+}
+
+function applyFontScale() {
+    document.documentElement.style.setProperty("--story-font-scale", String(settings.fontSize / 100));
 }
 
 function applySettings() {
     if (settings.textSpeed !== null) config.textSpeed = settings.textSpeed;
     document.body.classList.toggle("high-contrast", settings.highContrast);
+    applyFontScale();
     for (const track of bgmTracks) track.volume = musicVolume();
 }
 
@@ -2775,6 +2960,17 @@ function initControls() {
         writeStore(SETTINGS_KEY, settings);
     });
 
+    const fontInput = document.getElementById("set-font-size");
+    const fontOut = document.getElementById("set-font-size-out");
+    fontInput.value = settings.fontSize;
+    fontOut.textContent = `${settings.fontSize}%`;
+    fontInput.addEventListener("input", () => {
+        settings.fontSize = Number(fontInput.value);
+        fontOut.textContent = `${settings.fontSize}%`;
+        applyFontScale(); // design 4.6: the prose resizes as it is dragged
+        writeStore(SETTINGS_KEY, settings);
+    });
+
     const motionInput = document.getElementById("set-reduced-motion");
     motionInput.checked = settings.reduceMotion;
     motionInput.addEventListener("change", () => {
@@ -2834,6 +3030,7 @@ const settings = {
     muted: false,
     autoRead: false, // Auto reading mode (design 4.5)
     timedChoices: true, // countdown kill-switch, on unless turned off (4.5)
+    fontSize: 100, // story text as a percent of its base size (design 4.6)
 };
 
 // Start the rendering of the story plz

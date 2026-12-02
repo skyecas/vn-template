@@ -41,4 +41,6 @@ choices:
       to: end
     - label: How do timed choices work
       to: timed-demo
+    - label: How do I ask the reader for text
+      to: input-test
 ---

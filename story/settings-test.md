@@ -7,9 +7,11 @@ Settings live behind the Settings button in the toolbar, and everything in them 
 
 /pause 1s
 
-The panel gives you story speed, reduced motion, high contrast text, volume, mute, and Restart story
+The panel gives you story speed, font size, reduced motion, high contrast text, volume, mute, and Restart story
 
 The story speed slider changes how fast the story text appears, and you can move it at any time, even mid-page
+
+The font size slider scales the story text itself from 80% to 160% in steps of 5, while the toolbar and panels keep their own sizes
 
 While a choice is on screen the story waits for you, so a slow setting never rushes you past anything
 
@@ -21,7 +23,7 @@ The look of the story itself, fonts and colours, is the author's side of setting
 
 # Reader settings
 
-Story speed, reduced motion, high contrast, volume, mute and restart, all persisted per reader
+Story speed, font size, reduced motion, high contrast, volume, mute and restart, all persisted per reader
 
 ## Author settings
 
