@@ -237,6 +237,9 @@ Assignment vs delta is never encoded as string punctuation (`"+n"` at node level
 | `/clear <name>` | remove a var/flag |
 | `/roll <var> <dice>` | seeded roll into a var |
 | `/input <var>` | P3: inline text entry written to a string var (length-capped) |
+| `/show <name>[@<pos>]` | P4: reveal a sprite in the `left`/`center`/`right` slot (4.7) |
+| `/expr <name>[@<expr>]` | P4: change a sprite's expression, or back to its default face (4.7) |
+| `/hide <name>` / `/hide all` | P4: take one sprite, or the whole stage, off screen (4.7) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers |
 
@@ -503,6 +506,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `unlock_unknown` | error | `unlock <id>` effect ids not declared in `config.yaml` `achievements:` (4.3) |
 | `anchor_unknown` | error | choice `at:` naming a `/anchor` the target node lacks, or `at:` without `to:` |
 | `anchor_duplicate` | error | two `/anchor <name>` markers with the same name in one node |
+| `missing_sprites` | error | `/show` or `/expr` naming a sprite with no file in `src/sprites/`, or a value that tries to leave the folder (4.7) |
 | `choices_from_clash` (extended) | error | duplicate labels after merging, now across frontmatter, `choices_from`, and every inline block in the node |
 
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
@@ -778,6 +782,74 @@ the exact run to someone else, and what the screen always tells you.
   grows - toolbar, panels and HUD keep their UI sizes
 - Takes effect immediately on change (no reload), same as text speed
 
+### 4.7 Sprites (P4-A)
+
+#### Assets
+
+- Sprites live in `src/sprites/` and are addressed by **name only** - no path,
+  no extension: `/show guide@left` looks for `guide` in that folder
+- A name resolves to `<name>.<ext>` and an expression to `<name>-<expr>.<ext>`,
+  trying these extensions in order: `png`, `webp`, `svg`, `gif`, `jpg`, `jpeg`,
+  `avif`. The first file that exists wins, and the **resolved file name is
+  compiled into the token** (`"file": "guide-happy.svg"`), so the runtime never
+  probes for files and a rename fails the build instead of blanking the stage
+- Names and expressions match `[\w-]+`; a value containing `/`, `\` or `..` is
+  refused, so the layer never escapes `src/sprites/`
+
+#### Markers (whole line, exclusive - the 1.6 family)
+
+| marker | effect |
+|---|---|
+| `/show <name>[@<pos>]` | reveal the sprite in slot `<pos>`: `left`, `center` or `right`, default `center`. Already on stage: it moves to the new slot without fading out first |
+| `/expr <name>[@<expr>]` | swap the picture to that expression; with no `@expr` it returns to the default face (`<name>.<ext>`). Already on stage: the new picture crossfades in place |
+| `/hide <name>` | take one sprite off the stage |
+| `/hide all` | clear the stage |
+
+- One marker per line and the whole line is the marker. A marker written into
+  a sentence, two markers on one line, or a misspelt position (`@midle`)
+  matches no pattern, so it reaches `unknown_markers` as a build error instead
+  of printing literal markup at the reader
+- The markers are **display commands**, the same family as `/weather` and
+  `/sfx`: they write no state, join no graph, and cost no reveal time (an
+  exclusive marker draws nothing). They need no slot in the state blob because
+  every render either appends to the view an earlier render already set up, or
+  - Back, load, share link, jump-to-step, restart - replays from step 0 after
+  `clearView()` has emptied the layer. The stage is therefore always a pure
+  function of the path
+- `/if` guards them like any other line, so a sprite can appear only on the
+  branch that earned it
+- Skip and Auto reading pass straight through: there is nothing to wait out
+
+#### Stage
+
+- `<div id="sprite-layer" aria-hidden="true">` sits directly after
+  `#scene-image` and paints **above the prose** (`z-index: 2`, under the
+  weather canvas). The story's scrim would otherwise wash a bottom-aligned
+  sprite out, and the layer is `pointer-events: none`, so a click still
+  advances the story exactly as it does over the text column
+- Each sprite is an `<img>` bottom-aligned in its slot (`flex-start`, `center`,
+  `flex-end`), capped at `72vh` tall and `40vw` wide so a portrait figure never
+  swallows the column
+- Entering and leaving fade over `config.fadeDuration`; `motionReduced()` takes
+  the instant path, the same contract as `updateImage()`. A picture that fails
+  to load keeps the one already showing rather than flashing a broken image
+- `clearView()` empties the layer, so a restart or a reload never inherits a
+  sprite from the wiped run
+
+#### Checks and tooling
+
+| check | severity | catches |
+|---|---|---|
+| `missing_sprites` | error | a name or expression with no matching file in `src/sprites/`, and any value that tries to leave the folder |
+
+- The three sprite patterns join `STRIPPABLE_MARKERS`, which is what keeps a
+  *valid* sprite line out of `unknown_markers`; the patterns themselves are
+  strict, so an unknown position never matches in the first place
+- `simulator.EXCLUSIVE_MARKERS` gains `show`, `expr` and `hide` alongside
+  `script.js`, so `--sim`, `--report` and `play.py` print nothing for a sprite
+  line and no walk changes
+- No new graph check: the stage is presentation and nothing reads it back
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -815,8 +887,8 @@ the exact run to someone else, and what the screen always tells you.
 
 ### P4 - presentation
 
-- Sprites (`src/sprites/`, `/show name@left`, `/expr`, `/hide`, `missing_sprites` check)
-- Typewriter reveal (blip pipeline exists), node transitions, `/voice`
+- Sprites (`src/sprites/`, `/show name@left`, `/expr`, `/hide`, `missing_sprites` check) - specified in 4.7
+- Typewriter reveal (blip pipeline exists), node transitions, `/voice` (P4-B/C)
 
 ### Later / deferred
 
