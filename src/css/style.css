@@ -445,6 +445,41 @@ p {
     transition: opacity 0.4s ease;
 }
 
+/* sprite stage (design 4.7): above the prose so the story's scrim cannot wash
+   a bottom-aligned figure out, under the weather canvas; click-through, so a
+   click still advances the story */
+#sprite-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+}
+
+#sprite-layer .sprite {
+    position: absolute;
+    bottom: 0;
+    height: auto;
+    width: auto;
+    max-height: 72vh;
+    max-width: 40vw;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+    user-select: none;
+}
+
+#sprite-layer .sprite.left {
+    left: 4%;
+}
+
+#sprite-layer .sprite.center {
+    left: 50%;
+    transform: translateX(-50%);
+}
+
+#sprite-layer .sprite.right {
+    right: 4%;
+}
+
 /* readers who ask for reduced motion get none of the decorative animation;
    text pacing is handled in script.js so the story still reads in order */
 @media (prefers-reduced-motion: reduce) {

@@ -39,6 +39,9 @@ EXCLUSIVE_MARKERS = {
     "sfx",
     "messageTitle",
     "anchor",
+    "show",
+    "expr",
+    "hide",
 }
 
 

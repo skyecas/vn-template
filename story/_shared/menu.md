@@ -43,4 +43,6 @@ choices:
       to: timed-demo
     - label: How do I ask the reader for text
       to: input-test
+    - label: How do I put characters on the screen
+      to: sprites-test
 ---

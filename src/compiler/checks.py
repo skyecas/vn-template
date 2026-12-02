@@ -24,7 +24,9 @@ from .patterns import (
     EFFECT_LINE_STRIP,
     EFFECT_PATTERN,
     ENDCHOICES_PATTERN,
+    EXPR_PATTERN,
     HEX_COLOURS,
+    HIDE_PATTERN,
     INPUT_PATTERN,
     MESSAGE_PATTERN,
     MESSAGE_TITLE_PATTERN,
@@ -39,7 +41,9 @@ from .patterns import (
     PAUSE_PATTERN,
     POV_PATTERN,
     SFX_PATTERN,
+    SHOW_PATTERN,
     WEATHER_PATTERN,
+    sprite_file,
 )
 from .report import debug
 
@@ -234,6 +238,9 @@ STRIPPABLE_MARKERS = [
     CHOICES_PATTERN,
     ENDCHOICES_PATTERN,
     INPUT_PATTERN,
+    SHOW_PATTERN,
+    EXPR_PATTERN,
+    HIDE_PATTERN,
 ]
 
 
@@ -1181,6 +1188,25 @@ def missing_sfx(parts: dict[str, NodeIR]) -> list[VariantIR]:
                     if _asset_missing(name, "audio"):
                         nodes.append(part)
                         break
+    return nodes
+
+
+def missing_sprites(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """a sprite name or expression with no file behind it (design 4.7)"""
+    nodes = []
+    for path in parts.values():
+        for part in path.variants:
+            for line in part.text.splitlines():
+                stripped = line.strip()
+                if match := SHOW_PATTERN.match(stripped):
+                    found = sprite_file(match.group(1))
+                elif match := EXPR_PATTERN.match(stripped):
+                    found = sprite_file(match.group(1), match.group(2))
+                else:
+                    continue
+                if found is None:
+                    nodes.append(part)
+                    break
     return nodes
 
 

@@ -406,6 +406,22 @@ field the way it stops at an unread node, and Auto reading waits at one like a b
 point; the field also holds a running choice countdown until it is answered. See
 `story/input-test.md`.
 
+## Sprites
+
+`/show name@left` puts a picture from `src/sprites/` on the stage, bottom-aligned in one of three
+slots (`left`, `center` or `right`, `center` by default). `/expr name@happy` swaps that sprite's
+picture for `name-happy.ext` - a name resolves to `name.ext` and an expression to
+`name-happy.ext`, taking the first of `png`, `webp`, `svg`, `gif`, `jpg`, `jpeg`, `avif` that
+exists - and `/expr name` alone returns to the default face. `/hide name` takes one sprite off,
+`/hide all` clears the stage.
+
+The three are display commands like `/weather`: they write no state, so Back, a reload, a shared
+link and jump-to-step all replay them from step zero and land on the same picture. They sit above
+the prose in their own click-through layer (`#sprite-layer`), fade in and out the way a background
+image does, and give way to reduced motion. The build refuses a name with no file behind it
+(`missing_sprites`), and a misspelt slot never matches a pattern, so it fails as an unknown
+marker instead of printing markup at the reader. See `story/sprites-test.md`.
+
 ## Achievements and the endings gallery
 
 Achievements are persistent badges stored in `localStorage`, outside the state blob, so they
@@ -446,8 +462,8 @@ Demo: `story/achievements-test.md` (claim a badge through a tunnel, then reach a
 Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
 
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
-`/effect reset`, `/weather`, `/sfx`, `/message-title` and `/input`. Everything else is inline
-and can sit anywhere in the text, with the marker itself stripped out.
+`/effect reset`, `/weather`, `/sfx`, `/message-title`, `/input`, `/show`, `/expr` and `/hide`.
+Everything else is inline and can sit anywhere in the text, with the marker itself stripped out.
 
 | marker | effect |
 | --- | --- |
@@ -465,6 +481,9 @@ and can sit anywhere in the text, with the marker itself stripped out.
 | `/bounce` `/blink` `/glow` `/wave` | animation applied to the line; several can be combined |
 | `/rain` `/snow` `/fog` `/fireflies` `/sunny` | weather effect; `/clear` or `/none` stops it |
 | `/sfx name` | plays `src/audio/name` once; line must contain nothing else |
+| `/show name@left` | puts a sprite from `src/sprites/` on the stage; slot is `left`, `center` or `right` |
+| `/expr name@happy` | changes that sprite's picture to `name-happy.ext`; no `@expr` returns to `name.ext` |
+| `/hide name` / `/hide all` | takes a sprite, or the whole stage, off screen |
 
 `fastest`, `faster`, `fast`, `slow`, `slower`, `slowest` are the named paces; their multipliers
 come from `paceMultipliers` in `config.yaml`.
@@ -530,8 +549,9 @@ While reading you can also:
 
 # Media
 
-Drop files into `src/images/` (backgrounds) and `src/audio/` (music and sound effects), then
-reference them by filename from frontmatter (`image:`, `music:`) or a `/sfx` marker. The
+Drop files into `src/images/` (backgrounds), `src/audio/` (music and sound effects) and
+`src/sprites/` (character pictures), then reference them by filename from frontmatter
+(`image:`, `music:`) or a `/sfx`, `/show` or `/expr` marker. The
 validator fails generation if a referenced file is missing. Music loops and crossfades between
 nodes; the volume and mute controls in Settings apply to music and sfx alike.
 
@@ -541,7 +561,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 55 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 59 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 plus `ruff check` and `ruff format --check`, on every push and pull request, and deploys to
 GitHub Pages from `main`.

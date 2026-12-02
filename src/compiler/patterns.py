@@ -215,6 +215,40 @@ ENDCHOICES_PATTERN = re.compile(r"^/endchoices$", re.IGNORECASE)
 # inline text entry (design 4.6): the whole line asks for one string var
 INPUT_PATTERN = re.compile(r"^/input ([\w-]+)$", re.IGNORECASE)
 
+# sprite stage markers (design 4.7): whole line, and the position is strict so
+# a misspelt slot never matches and falls through to unknown_markers
+SPRITE_POSITIONS = ("left", "center", "right")
+SPRITE_EXTENSIONS = ("png", "webp", "svg", "gif", "jpg", "jpeg", "avif")
+SHOW_PATTERN = re.compile(
+    rf"^/show ([\w-]+)(?:@({'|'.join(SPRITE_POSITIONS)}))?$", re.IGNORECASE
+)
+EXPR_PATTERN = re.compile(r"^/expr ([\w-]+)(?:@([\w-]+))?$", re.IGNORECASE)
+HIDE_PATTERN = re.compile(r"^/hide ([\w-]+)$", re.IGNORECASE)
+
+_sprite_files: dict[str, str | None] = {}
+
+
+def sprite_file(name: str, expr: str | None = None) -> str | None:
+    """the file a sprite name resolves to, or None when it ships no picture
+
+    A name is `<name>.<ext>` and an expression `<name>-<expr>.<ext>`, first
+    extension in SPRITE_EXTENSIONS that exists wins; the answer is cached for
+    the build (the watcher rebuilds in a fresh process).
+    """
+    stem = f"{name}-{expr}" if expr else name
+    if stem not in _sprite_files:
+        folder = Path("src/sprites")
+        _sprite_files[stem] = next(
+            (
+                f"{stem}.{ext}"
+                for ext in SPRITE_EXTENSIONS
+                if (folder / f"{stem}.{ext}").is_file()
+            ),
+            None,
+        )
+    return _sprite_files[stem]
+
+
 # line-only effect markers (design 1.6): the whole line is one effect
 EFFECT_LINE_PREFIXES = ("/set ", "/clear ", "/roll ")
 EFFECT_LINE_STRIP = re.compile(

@@ -1361,6 +1361,69 @@ function updateImage(image) {
     }, wait);
 }
 
+// ---- sprite stage (design 4.7) --------------------------------------------
+// display commands only: every render either appends to the view an earlier
+// render built or replays from step 0 after clearView() empties the layer, so
+// the stage is a pure function of the path and the state blob carries none of it
+const spriteLayer = document.getElementById("sprite-layer");
+const SPRITE_SLOTS = ["left", "center", "right"];
+// name -> { img, file }; the entry survives a /hide so a re-show keeps the
+// face it last had
+const stageSprites = new Map();
+
+function ensureSprite(name) {
+    let entry = stageSprites.get(name);
+    if (!entry) {
+        const img = document.createElement("img");
+        img.className = "sprite";
+        img.alt = "";
+        img.setAttribute("aria-hidden", "true");
+        spriteLayer.appendChild(img);
+        entry = { img, file: null };
+        stageSprites.set(name, entry);
+    }
+    return entry;
+}
+
+// the last picture-bearing marker wins; /show only supplies the default face
+// when the sprite has never had one. A picture that fails to load keeps the
+// one already showing rather than flashing a broken image
+function setSpritePicture(entry, file) {
+    if (!file || file === entry.file) return;
+    entry.file = file;
+    const apply = () => {
+        if (entry.file === file) entry.img.src = `sprites/${file}`;
+    };
+    if (entry.img.getAttribute("src")) {
+        const probe = new Image();
+        probe.onload = apply;
+        probe.src = `sprites/${file}`;
+        return;
+    }
+    apply();
+}
+
+function showSprite(token) {
+    const entry = ensureSprite(token.v);
+    const slot = SPRITE_SLOTS.includes(token.pos) ? token.pos : "center";
+    if (entry.img.className !== `sprite ${slot}`) entry.img.className = `sprite ${slot}`;
+    setSpritePicture(entry, entry.file || token.file);
+    entry.img.style.opacity = "1";
+}
+
+function exprSprite(token) {
+    setSpritePicture(ensureSprite(token.v), token.file);
+}
+
+function hideSprite(name) {
+    if (name === "all") {
+        for (const entry of stageSprites.values()) entry.img.style.opacity = "0";
+        return;
+    }
+    const entry = stageSprites.get(name);
+    if (entry) entry.img.style.opacity = "0";
+}
+
 // ---- audio --------------------------------------------------------------
 // two elements so a track change can crossfade instead of cutting
 const bgmTracks = [new Audio(), new Audio()];
@@ -1461,7 +1524,7 @@ function updateEffect(effectType, value) {
 // whole-line markers the lexer keeps exclusive: they never emit text
 const EXCLUSIVE_MARKERS = new Set([
     "pause", "focus", "effectReset", "background", "weather", "sfx", "messageTitle",
-    "anchor",
+    "anchor", "show", "expr", "hide",
 ]);
 
 async function runMarker(token, ctx) {
@@ -1486,6 +1549,15 @@ async function runMarker(token, ctx) {
             break;
         case "sfx":
             playSfx(token.v);
+            break;
+        case "show":
+            showSprite(token);
+            break;
+        case "expr":
+            exprSprite(token);
+            break;
+        case "hide":
+            hideSprite(token.v);
             break;
     }
 }
@@ -2316,6 +2388,9 @@ function clearView() {
     appliedImage = null;
     sceneImage.style.opacity = 0;
     sceneImage.style.backgroundImage = "";
+    // the stage belongs to the wiped run too (design 4.7)
+    stageSprites.clear();
+    spriteLayer.replaceChildren();
     for (const entry of [...pendingWaits]) entry.finish();
 
     storyContainer.innerHTML = "";

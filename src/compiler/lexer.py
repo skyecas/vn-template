@@ -22,6 +22,8 @@ from .patterns import (
     ELSE_PATTERN,
     ENDCHOICES_PATTERN,
     ENDIF_PATTERN,
+    EXPR_PATTERN,
+    HIDE_PATTERN,
     IF_PATTERN,
     INPUT_PATTERN,
     MESSAGE_LINE_PATTERN,
@@ -31,7 +33,9 @@ from .patterns import (
     PAUSE_PATTERN,
     POV_PATTERN,
     SFX_PATTERN,
+    SHOW_PATTERN,
     WEATHER_PATTERN,
+    sprite_file,
 )
 
 # ---------------------------------------------------------------------------
@@ -166,6 +170,28 @@ def lex_line(text: str) -> list[dict] | None:
     if match := INPUT_PATTERN.match(stripped):
         # inline text entry: its own token type, not a marker (design 4.6)
         return [{"t": "input", "var": match.group(1)}]
+    if match := SHOW_PATTERN.match(stripped):
+        # design 4.7: the build resolves the file, the runtime only draws it
+        return [
+            {
+                "t": "mk",
+                "k": "show",
+                "v": match.group(1),
+                "pos": match.group(2) or "center",
+                "file": sprite_file(match.group(1)),
+            }
+        ]
+    if match := EXPR_PATTERN.match(stripped):
+        return [
+            {
+                "t": "mk",
+                "k": "expr",
+                "v": match.group(1),
+                "file": sprite_file(match.group(1), match.group(2)),
+            }
+        ]
+    if match := HIDE_PATTERN.match(stripped):
+        return [_mk("hide", match.group(1))]
 
     # effect lines (design 1.6): /set, /clear and /roll run at entry
     for prefix in EFFECT_LINE_PREFIXES:
