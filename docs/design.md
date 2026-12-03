@@ -216,6 +216,7 @@ gold = 10            # assign (number, bool, string)
 gold -5 / gold +1    # delta
 player = "Ash"       # string assign
 roll sneaky 1d20     # seeded RNG write (dice: NdM with optional +/- K)
+trust %+ 10 / trust %- 5   # fairmath: delta clamped into 0..100 (4.10)
 unlock gallery_gate  # achievement unlock (4.3)
 ```
 
@@ -223,9 +224,9 @@ unlock gallery_gate  # achievement unlock (4.3)
 |---|---|
 | Node frontmatter | `sets:` / `clear:` / `vars:` (structured YAML; desugars to the same EffectIR) |
 | Choice / anywhere in a list | `effects:` - one entry per line, grammar above |
-| Text line | `/set gold -5`, `/clear paid_toll`, `/roll sneaky 1d20` |
+| Text line | `/set gold -5`, `/clear paid_toll`, `/roll sneaky 1d20`, `/set trust %+ 10` |
 
-Assignment vs delta is never encoded as string punctuation (`"+n"` at node level is YAML sugar that desugars to `add`; the choice/line spellings are always explicit).
+Assignment vs delta is never encoded as string punctuation (`"+n"` and `"%+n"` at node level are YAML sugar that desugar to `add` and `fair`; the choice/line spellings are always explicit).
 
 ### 1.6 Text markup
 
@@ -385,7 +386,7 @@ He finds nothing.
 
 Token types: `lit`, `mk` (marker record, incl. `anchor`), `var`, `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`, `choices` (inline block: the block's choice list, one entry at its text position; `/anchor` lines collapse to an `mk` token so `at` can resolve the line index).
 Condition AST ops: `truth`, `not`, `and`, `or`, `cmp`, `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded).
-Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `unlock`.
+Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `unlock`.
 Choice keys gain `at` (anchor name or `null`), `timeout` (seconds or `null`) and
 `timeoutTo` (node id or `null`); frontmatter and inline choices emit as the same
 ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
@@ -1003,6 +1004,57 @@ the exact run to someone else, and what the screen always tells you.
   ships none
 - Demo: `story/translations-test.md` with `src/translations/fr.po`
 
+### 4.10 Fairmath (P6)
+
+ChoiceScript's fairmath: a stat that is always a number in `0..100`. Two ops in
+the effect grammar (1.5) move it, and the clamp is what separates them from
+`add`:
+
+```
+trust %+ 10   # add 10, never above 100
+trust %- 25   # subtract 25, never below 0
+```
+
+- The base reads exactly like `add` (`Number(x) || 0`: an unset name starts at
+  0, a flag coerces to `1`), then the result is clamped into `0..100`. A delta
+  may be any size and may be fractional - `%- 500` from 3 is `0`, not `-497` -
+  so the clamp, not the delta, is what bounds the stat
+- Frontmatter spells the same op as YAML sugar, mirroring `"+n"`:
+  `vars: {trust: "%+10"}` desugars to `fair`; a plain number still assigns the
+  starting value, so `vars: {trust: 50}` stays the normal opening
+- All three spellings work (1.5): `sets:`/`vars:` in frontmatter, `effects:`
+  lists, and the line marker (`/set trust %+ 10`); `clear:` still deletes the
+  name, and a later `fair` write starts it over from 0
+- The clamp lives in both appliers - `script.js::applyEffect` and
+  `simulator.py::apply_effect` - so a live run, a replay from a snapshot and
+  the `--sim` walk agree; `{trust}`, `hud:` and conditions then read the
+  clamped number like any other var
+
+#### The checks
+
+| severity | catches |
+|---|---|
+| error | `fair_bounds`: a condition a bounded stat can never satisfy (`trust > 100`, `trust < 0`, `trust == 150`) |
+| warning | `fair_mixed`: a name `fair` also writes unbounded (`add`, `roll`, an out-of-range or non-numeric `assign`, `/input`), so the `0..100` bound does not hold |
+
+- A name is **fair-bounded** when it has at least one `fair` write and *every*
+  write to it stays inside the bound: another `fair`, an `assign` of a number
+  literal in `0..100`, or a `set`/`clear` (a flag coerces to `1` and a cleared
+  name reads as `undefined`; both stay inside every claim below). Anything else
+  can leave `0..100`, so `fair_bounds` skips that name and `fair_mixed`
+  reports the write instead
+- `fair_bounds` calls a condition impossible only when the bound alone proves
+  it: a capped name against a literal number (`>100`, `>=101`, `<0`, `<=-1`,
+  `==150`), then `and` (one impossible child), `or` (all impossible) and
+  `count` (too few possible children for `min`). `not`, a second name, a string
+  literal and `visits()` stay "maybe" - a name read before any write is
+  `undefined`, so nothing is reported unless the range rules it out on its own
+- `fair` writes carry the name under the `name` key, so `unknown_names` and
+  `set_but_never_read` see them with no change
+- 63 checks total (61 + `fair_bounds` + `fair_mixed`); a story that ships no
+  fairmath passes both untouched, since a bounded name needs a `fair` write
+- Demo: `story/fairmath-test.md`
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -1048,9 +1100,15 @@ the exact run to someone else, and what the screen always tells you.
 - Extract (`--translations`) + `--check-translations` + `story.json.i18n` and
   the runtime lookup, `?lang=` and the Settings language row - specified in 4.9
 
+### P6 - fairmath
+
+- Bounded `0..100` stats: `name %+ n` / `name %- n` in the effect grammar,
+  `vars:` `"%+n"` sugar, clamp in both appliers - specified in 4.10
+- New checks: `fair_bounds` (error), `fair_mixed` (warning)
+
 ### Later / deferred
 
-- ink lists, threads, return values, fairmath (ChoiceScript), `<<script>>`-style moddable JS, storylets, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it), build-diff, auto-screenshot gallery thumbnails
+- ink lists, threads, return values, `<<script>>`-style moddable JS, storylets, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it), build-diff, auto-screenshot gallery thumbnails
 
 ## 6. Migration (old stories -> v2)
 
