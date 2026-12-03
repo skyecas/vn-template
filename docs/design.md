@@ -450,13 +450,14 @@ story/*.md
   -> 3. build typed IR (dataclasses)
   -> 4. validate IR                       <- all checks live here
   -> 5. emit story.json                   <- serialization only
-  optional: --sim N | --dot | --report | --watch | --github
+  optional: --sim N | --dot | --report | --watch | --github | --translations | --check-translations
 ```
 
 Code layout mirrors the stages: `src/generate_story.py` is the thin entry (argv, check registry,
 runner); `src/compiler/` holds one module per stage or concept - `patterns`, `conditions`,
 `effects`, `frontmatter`, `lexer`, `expand`, `ir`, `load`, `checks`, `emit`, `report`, `tools`
-(graph/HTML/watch outputs for the 4.2 analysis tools).
+(graph/HTML/watch outputs for the 4.2 analysis tools), `translate` (message extract, `.po`
+parse and the translation check, 4.9).
 
 ### 3.2 IR sketch
 
@@ -542,6 +543,8 @@ Final count lands in the README at implementation time.
 | `play.py` | interactive terminal player over the same artifact: numbered choices, `back`, `state`, `save`/`load`; shares the simulator with `--sim` |
 | `--watch` | file watcher -> rebuild -> live-reload: a small built-in server serves `src/` with an injected reload socket, so the open browser refreshes on every change |
 | `--github` | `::error file=...,line=...::` / `::warning ...::` annotations for inline PR display (one per failing part) |
+| `--translations` | `src/translations/messages.pot`: every translatable string with a `#:` reference to its source line (4.9) |
+| `--check-translations` | per-language report over `src/translations/*.po`: entries, translated, untranslated, and every error with file and line (4.9) |
 | `?debug` (runtime) | overlay: current node/variant, full state dump, per-choice condition results **with the reason a hidden choice failed** |
 
 Tool notes:
@@ -558,6 +561,10 @@ Tool notes:
 - `--github` runs with the checks and prints one annotation per failing part,
   `::error` for required checks and `::warning` otherwise, keyed to the IR
   `(file, line)`; results with only a node id resolve the line through that node
+- `--translations` writes the template and never a `.po`, so re-extracting
+  cannot lose a translation; `--check-translations` checks against the live
+  extract rather than the stored `.pot`, so a stale template cannot hide an
+  error. Both run over the parts a normal build already loaded
 - `--watch` rebuilds on changes to `story/`, `config.yaml` or
   `src/named_colours`, serves `src/` (default port 8000), pushes a live-reload
   event over SSE, and shows build errors in a page overlay until a rebuild
@@ -929,6 +936,73 @@ the exact run to someone else, and what the screen always tells you.
   reveal are presentation
 - Demo: `story/voice-test.md`
 
+### 4.9 Translations (P5)
+
+#### What is translatable
+
+- The build walks the IR and collects every string a reader sees: a body
+  line's visible text, a choice label, a node's `title:` (or the first line
+  the emitter derives one from), its `chapter:`, a message title from
+  `/message-title` or frontmatter, and an ending's title in the gallery
+- Marker values that are names rather than prose are not translatable: `/pov`,
+  `/weather`, sprite, flag and variable names, and everything in `config.yaml`.
+  The story reads those back, so a translation would break the read
+- One msgid per *possible rendering* of a line: line-wide markers are stripped,
+  `{name}` stays literal, and every branch of an inline construct
+  (`{cond: a|b}`, `{a|b}`, `{&a|b}`, `{~a|b}`) becomes its own msgid, so a
+  translator never has to guess which branch a string belongs to. A line that
+  expands past 64 renderings fails the build - it is too clever to translate,
+  and splitting it is the fix
+
+#### Files
+
+| file | written by |
+|---|---|
+| `src/translations/messages.pot` | `--translations`, regenerated whenever the story changes |
+| `src/translations/<lang>.po` | the translator: Poedit, Weblate or a text editor |
+
+- gettext `.pot`/`.po`, the format every translation tool already speaks. The
+  file's stem is the language's code everywhere (`?lang=fr`), and every
+  message carries a `#:` reference (`story/voice-test.md:12`) back to its
+  source line
+- `--translations` only ever writes the template: it never touches a `.po`, so
+  re-extracting cannot lose a translation
+
+#### The check
+
+| severity | catches |
+|---|---|
+| error | a `.po` that will not parse, a duplicated msgid, a msgid the story no longer has, a `{name}` set that differs between msgid and msgstr |
+| not checked | a message with no translation - it falls back to the source language, which is what an unfinished translation should do |
+
+- `translation_errors` joins the registry as check 61 and reads
+  `src/translations/*.po` the way `missing_sfx` reads `src/audio/`: no folder,
+  nothing to report, so a story that ships no translations builds exactly as
+  before. A broken `.po` stops the build the way a missing image does, so CI
+  needs no extra step
+- `--check-translations` prints the author's report - per language: entries,
+  translated, untranslated, and every error with its file and line - and exits
+  non-zero on an error
+- 61 checks total (60 + `translation_errors`); the warning count does not move
+
+#### Applying it
+
+- `story.json` gains `i18n: {<lang>: {msgid: msgstr}}`, built on every run.
+  Language is presentation: it never enters the state blob, the graph or a
+  check, so two readers on different languages share one save and one link
+- The renderer keeps a line's source form beside its substituted one
+  (`marks.key`, `{name}` literal), looks *that* up, and runs the translation
+  through the same `{name}` substitution the source line would have had. `t()`
+  does the same one-string lookup for choice labels, titles, chapter labels,
+  message titles and the gallery
+- The language is `?lang=<code>` (a shareable link) over the Settings choice
+  over the source language. Switching redraws the current run from its
+  snapshots - no state moves, so Back, saves and jump-to-step are unaffected -
+  and writes the code into the query string with `replaceState`
+- The Settings row lists the languages the story ships and is hidden when it
+  ships none
+- Demo: `story/translations-test.md` with `src/translations/fr.po`
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -969,9 +1043,13 @@ the exact run to someone else, and what the screen always tells you.
 - Sprites (`src/sprites/`, `/show name@left`, `/expr`, `/hide`, `missing_sprites` check) - specified in 4.7
 - Typewriter reveal, node transitions, `/voice <file>` blips - specified in 4.8 (P4-B/C)
 
+### P5 - translations
+
+- Extract (`--translations`) + `--check-translations` + `story.json.i18n` and
+  the runtime lookup, `?lang=` and the Settings language row - specified in 4.9
+
 ### Later / deferred
 
-- Translation extract + `--check-translations`
 - ink lists, threads, return values, fairmath (ChoiceScript), `<<script>>`-style moddable JS, storylets, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it), build-diff, auto-screenshot gallery thumbnails
 
 ## 6. Migration (old stories -> v2)
