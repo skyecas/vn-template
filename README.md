@@ -422,6 +422,26 @@ image does, and give way to reduced motion. The build refuses a name with no fil
 (`missing_sprites`), and a misspelt slot never matches a pattern, so it fails as an unknown
 marker instead of printing markup at the reader. See `story/sprites-test.md`.
 
+## Typewriter and voice
+
+With `typewriter: true` in `config.yaml`, a line's characters arrive one at a time instead of
+the whole line fading in, and they spend exactly the window the fade used - so pacing, Auto
+reading and Skip keep their timings. The reveal is a class flip per character, so the layout
+never shifts, and the line is plain text again the moment it finishes. Reduced motion (the
+Settings toggle or the OS setting) does no wrapping and keeps the pacing, and
+`typewriter: false` returns to the line fade.
+
+`/voice <file>` names the blip - `src/audio/`, the same rules as `/sfx` - that lines tap while
+they type, at most once per `blipInterval` (60 ms by default). `/voice none` turns it off.
+It is display state like `/weather`: nothing enters the state blob, nothing joins the graph,
+`clearView` wipes it so a reload or a shared link rebuilds it from step zero, while a live run
+carries it across nodes. Skip and reduced motion reveal instantly, so neither blips. A file
+that is not there fails the build (`missing_voice`).
+
+Every node that draws also enters with a short fade and rise (`nodeTransitionTime`, 400 ms by
+default, `0` disables), unless the reader asked for reduced motion or the draw is a skip. See
+`story/voice-test.md`.
+
 ## Achievements and the endings gallery
 
 Achievements are persistent badges stored in `localStorage`, outside the state blob, so they
@@ -462,8 +482,9 @@ Demo: `story/achievements-test.md` (claim a badge through a tunnel, then reach a
 Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
 
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
-`/effect reset`, `/weather`, `/sfx`, `/message-title`, `/input`, `/show`, `/expr` and `/hide`.
-Everything else is inline and can sit anywhere in the text, with the marker itself stripped out.
+`/effect reset`, `/weather`, `/sfx`, `/voice`, `/message-title`, `/input`, `/show`, `/expr` and
+`/hide`. Everything else is inline and can sit anywhere in the text, with the marker itself
+stripped out.
 
 | marker | effect |
 | --- | --- |
@@ -484,6 +505,7 @@ Everything else is inline and can sit anywhere in the text, with the marker itse
 | `/show name@left` | puts a sprite from `src/sprites/` on the stage; slot is `left`, `center` or `right` |
 | `/expr name@happy` | changes that sprite's picture to `name-happy.ext`; no `@expr` returns to `name.ext` |
 | `/hide name` / `/hide all` | takes a sprite, or the whole stage, off screen |
+| `/voice file` / `/voice none` | sets the blip later lines tap while they type; `none` stops it |
 
 `fastest`, `faster`, `fast`, `slow`, `slower`, `slowest` are the named paces; their multipliers
 come from `paceMultipliers` in `config.yaml`.
@@ -498,6 +520,11 @@ reload; the deploy workflow copies it next to `src/` before generating.
 choice is followed automatically once the delay elapses. It only ever fires when a node has
 exactly one choice, so branching points are never guessed at, and any reader input cancels it.
 `0` (the default) disables it.
+
+`typewriter: false` swaps the character-by-character reveal for the plain line fade, and
+`blipInterval` (ms) is how often a line taps its `/voice` blip while it types.
+`nodeTransitionTime` (ms) is how long a node takes to fade and rise in when it draws; `0`
+disables the entrance.
 
 `hud: [name, ...]` lists the vars the bottom bar shows beside the current chapter label; each
 renders as `name: value` once the story has set it (unset vars leave their slot out), and a
@@ -551,7 +578,7 @@ While reading you can also:
 
 Drop files into `src/images/` (backgrounds), `src/audio/` (music and sound effects) and
 `src/sprites/` (character pictures), then reference them by filename from frontmatter
-(`image:`, `music:`) or a `/sfx`, `/show` or `/expr` marker. The
+(`image:`, `music:`) or a `/sfx`, `/voice`, `/show` or `/expr` marker. The
 validator fails generation if a referenced file is missing. Music loops and crossfades between
 nodes; the volume and mute controls in Settings apply to music and sfx alike.
 
@@ -561,7 +588,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 59 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 60 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 plus `ruff check` and `ruff format --check`, on every push and pull request, and deploys to
 GitHub Pages from `main`.

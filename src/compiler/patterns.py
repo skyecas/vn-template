@@ -202,6 +202,9 @@ META_WEATHER_PATTERN = re.compile(rf"^({WEATHER_TYPES})$", re.IGNORECASE)
 
 SFX_PATTERN = re.compile(r"^/sfx ([\w.-]+)$", re.IGNORECASE)
 
+# the typewriter blip the following lines tap while they type (design 4.8)
+VOICE_PATTERN = re.compile(r"^/voice ([\w.-]+)$", re.IGNORECASE)
+
 # line-only structural markers for /if blocks
 IF_PATTERN = re.compile(r"^/if\s+(.+)$", re.IGNORECASE)
 ELSE_PATTERN = re.compile(r"^/else$", re.IGNORECASE)

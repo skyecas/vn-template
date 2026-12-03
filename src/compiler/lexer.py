@@ -34,6 +34,7 @@ from .patterns import (
     POV_PATTERN,
     SFX_PATTERN,
     SHOW_PATTERN,
+    VOICE_PATTERN,
     WEATHER_PATTERN,
     sprite_file,
 )
@@ -162,6 +163,9 @@ def lex_line(text: str) -> list[dict] | None:
         return [_mk("weather", match.group(1))]
     if match := SFX_PATTERN.match(stripped):
         return [_mk("sfx", match.group(1))]
+    if match := VOICE_PATTERN.match(stripped):
+        # design 4.8: display state, the reader's current typewriter blip
+        return [_mk("voice", match.group(1))]
     if match := MESSAGE_TITLE_PATTERN.match(stripped):
         return [_mk("messageTitle", match.group(1))]
     if match := ANCHOR_PATTERN.match(stripped):

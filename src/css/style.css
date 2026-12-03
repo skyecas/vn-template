@@ -117,6 +117,21 @@ p {
     position: relative;
     color: inherit;
 }
+/* a node draws in with a short fade and rise (design 4.8); the reader's
+   reduced-motion setting keeps script.js from adding the class at all */
+.story-node.node-enter {
+    animation: node-enter var(--node-enter-dur, 400ms) ease both;
+}
+@keyframes node-enter {
+    from {
+        opacity: 0;
+        transform: translateY(0.6rem);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
 .story-part {
     position: relative;
     color: inherit;
@@ -126,6 +141,14 @@ p {
     transition: opacity 0.4s ease;
     margin-bottom: 0.45rem;
     color: inherit;
+}
+/* the typewriter reveal (design 4.8): the line's own opacity is already at
+   its final value, these spans are what come up one character at a time */
+.tw-char {
+    opacity: 0;
+}
+.tw-char.shown {
+    opacity: 1;
 }
 
 .story-choices {

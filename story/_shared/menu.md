@@ -45,4 +45,6 @@ choices:
       to: input-test
     - label: How do I put characters on the screen
       to: sprites-test
+    - label: How do I make the text type itself
+      to: voice-test
 ---

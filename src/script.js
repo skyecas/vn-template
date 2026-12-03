@@ -919,6 +919,10 @@ function applyTheme() {
     if (theme.font) root.setProperty("--font", theme.font);
     if (theme.uiFont) root.setProperty("--ui-font", theme.uiFont);
     if (theme.cornerRadius) root.setProperty("--radius", theme.cornerRadius);
+
+    // design 4.8: the node entrance reads its duration from the config
+    const nodeEnter = Number(config.nodeTransitionTime);
+    root.setProperty("--node-enter-dur", `${Number.isFinite(nodeEnter) ? nodeEnter : 400}ms`);
 }
 
 // the named colour list feeds pov assignment; marker matching now happens at
@@ -1123,6 +1127,73 @@ async function fadeText(element) {
 
     requestAnimationFrame(() => element.style.opacity = computedOpacity);
     await wait(Math.max(speed, fadeDuration));
+}
+
+// ---- typewriter reveal (design 4.8) ---------------------------------------
+// every character of a line gets its own span, so the reveal is a class flip
+// per step: layout and the accessibility tree stay exactly as they were
+function wrapChars(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const targets = [];
+    while (walker.nextNode()) targets.push(walker.currentNode);
+    for (const node of targets) {
+        if (!node.nodeValue) continue;
+        const frag = document.createDocumentFragment();
+        for (const ch of node.nodeValue) {
+            const span = document.createElement("span");
+            span.className = "tw-char";
+            span.textContent = ch;
+            frag.appendChild(span);
+        }
+        node.parentNode.replaceChild(frag, node);
+    }
+}
+
+// the line ends up holding plain text again, so history, copy and the
+// screen reader see the markup the line was built with
+function unwrapChars(root) {
+    for (const span of [...root.querySelectorAll(".tw-char")]) {
+        span.parentNode.replaceChild(document.createTextNode(span.textContent), span);
+    }
+    root.normalize();
+}
+
+async function revealLine(element) {
+    const speed = parseFloat(element.dataset.speed);
+    // the author's switch, reduced motion, or a skip already running: the
+    // old fade keeps the pacing and drops the animation
+    if (config.typewriter === false || motionReduced() || skipMode) {
+        await fadeText(element);
+        return;
+    }
+
+    keepView();
+    const fadeDuration = parseFloat(config.fadeDuration) * (speed / config.textSpeed);
+    element.style.transition = "none";
+    element.style.opacity = parseFloat(getComputedStyle(element).opacity) || 1;
+    wrapChars(element);
+
+    const spans = [...element.querySelectorAll(".tw-char")];
+    // the window the fade would have used, spent one character at a time
+    const perChar = spans.length ? Math.max(speed, fadeDuration) / spans.length : 0;
+    const blipEvery = Number(config.blipInterval) || 60;
+    let shown = 0;
+    let lastBlip = 0;
+    while (shown < spans.length && !skipMode) {
+        // nested timers clamp to about 4ms, so a step carries that long's
+        // worth of characters and every step still adds up to the window
+        const take = Math.max(1, Math.ceil(4 / perChar));
+        const end = Math.min(spans.length, shown + take);
+        await wait(take * perChar);
+        if (skipMode) break;
+        if (voiceName && Date.now() - lastBlip >= blipEvery) {
+            playSfx(voiceName);
+            lastBlip = Date.now();
+        }
+        for (; shown < end; shown++) spans[shown].classList.add("shown");
+    }
+    // a skip that landed mid-line unwraps straight to the finished text
+    unwrapChars(element);
 }
 
 function toMillis(speed) {
@@ -1431,6 +1502,12 @@ let bgmIndex = 0;
 let musicName = null;
 const sfxCache = new Map();
 
+// values that mean "turn it off" rather than naming a file (patterns.CLEAR_VALUES)
+const CLEAR_VALUES = new Set(["none", "reset", "clear"]);
+// design 4.8: the blip the lines tap while they type; display state, so a
+// clearView wipe drops it and the markers rebuild it from step zero
+let voiceName = null;
+
 for (const track of bgmTracks) track.loop = true;
 
 // setInterval rather than rAF: the story flow never waits on this, and a
@@ -1524,7 +1601,7 @@ function updateEffect(effectType, value) {
 // whole-line markers the lexer keeps exclusive: they never emit text
 const EXCLUSIVE_MARKERS = new Set([
     "pause", "focus", "effectReset", "background", "weather", "sfx", "messageTitle",
-    "anchor", "show", "expr", "hide",
+    "anchor", "show", "expr", "hide", "voice",
 ]);
 
 async function runMarker(token, ctx) {
@@ -1549,6 +1626,10 @@ async function runMarker(token, ctx) {
             break;
         case "sfx":
             playSfx(token.v);
+            break;
+        case "voice":
+            // "none" (and its synonyms) turn the blip off again
+            voiceName = CLEAR_VALUES.has(token.v.toLowerCase()) ? null : token.v;
             break;
         case "show":
             showSprite(token);
@@ -1799,7 +1880,7 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // ensure we wait the right amount of time between lines of text
     const speed = parsePaceMultiplier(marks.pace) * ctx.partPace * config.textSpeed;
     storyLine.dataset.speed = speed;
-    await fadeText(storyLine);
+    await revealLine(storyLine);
 }
 
 // landingIn: whether this line list reaches the anchor without mutating
@@ -2297,6 +2378,11 @@ async function renderNode(state, storyIndex, node) {
     // create the node container
     const nodeContainer = document.createElement("div");
     nodeContainer.className = "story-node";
+    // design 4.8: a fresh node fades and rises in, unless the reader asked
+    // for reduced motion or the draw is a skip - both draw instantly
+    if (!motionReduced() && !skipMode && Number(config.nodeTransitionTime) > 0) {
+        nodeContainer.classList.add("node-enter");
+    }
     storyContainer.appendChild(nodeContainer);
 
     const isCurrent = storyIndex >= stepStates.length - 1;
@@ -2391,6 +2477,7 @@ function clearView() {
     // the stage belongs to the wiped run too (design 4.7)
     stageSprites.clear();
     spriteLayer.replaceChildren();
+    voiceName = null; // the wiped run's blip dies with its markers (4.8)
     for (const entry of [...pendingWaits]) entry.finish();
 
     storyContainer.innerHTML = "";

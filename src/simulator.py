@@ -42,6 +42,7 @@ EXCLUSIVE_MARKERS = {
     "show",
     "expr",
     "hide",
+    "voice",
 }
 
 

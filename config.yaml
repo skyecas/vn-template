@@ -2,6 +2,9 @@
 textSpeed: 300                     # ms per story line
 choiceSpeed: 300                   # ms per choice fade
 fadeDuration: 400                  # fade-in duration in ms
+typewriter: true                   # reveal a line character by character (design 4.8)
+blipInterval: 60                   # ms between /voice blips while a line types
+nodeTransitionTime: 400            # ms a new node takes to fade and rise in; 0 disables
 effectTransitionTime: 2000         # ms when fading in and out weather and back/foreground effects
 backgroundTransitionTime: 2000     # ms when fading between background colour states
 

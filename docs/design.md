@@ -967,7 +967,7 @@ the exact run to someone else, and what the screen always tells you.
 ### P4 - presentation
 
 - Sprites (`src/sprites/`, `/show name@left`, `/expr`, `/hide`, `missing_sprites` check) - specified in 4.7
-- Typewriter reveal (blip pipeline exists), node transitions, `/voice` (P4-B/C)
+- Typewriter reveal, node transitions, `/voice <file>` blips - specified in 4.8 (P4-B/C)
 
 ### Later / deferred
 
