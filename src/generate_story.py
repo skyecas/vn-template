@@ -34,6 +34,8 @@ from compiler.checks import (
     empty_nodes,
     ending_nodes,
     escapable_looping_nodes,
+    fair_bounds,
+    fair_mixed,
     fully_conditional,
     include_missing,
     inescapable_looping_nodes,
@@ -233,6 +235,12 @@ def main() -> int:
         StoryCheck(tunnel_no_end, "parts calling a tunnel that can never pop"),
         StoryCheck(orphan_return, "parts with a return no call reaches", False),
         StoryCheck(translation_errors, "translations with errors", True),
+        StoryCheck(
+            fair_bounds, "parts with conditions a bounded stat can never satisfy"
+        ),
+        StoryCheck(
+            fair_mixed, "fairmath names a write outside 0..100 also moves", False
+        ),
     ]
 
     func_pad = 0

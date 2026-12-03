@@ -49,4 +49,6 @@ choices:
       to: voice-test
     - label: How do I translate the story
       to: translations-test
+    - label: How do I keep a stat between 0 and 100
+      to: fairmath-test
 ---

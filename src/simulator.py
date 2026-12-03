@@ -250,6 +250,15 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         if isinstance(total, float) and total.is_integer():
             total = int(total)
         state["vars"][effect["name"]] = total
+    elif op == "fair":
+        # bounded stat: same base as add, then clamped into 0..100 (design 4.10)
+        current = js_number(state["vars"].get(effect["name"]))
+        if current is None or current == 0:
+            current = 0
+        total = max(0, min(100, current + effect["val"]))
+        if isinstance(total, float) and total.is_integer():
+            total = int(total)
+        state["vars"][effect["name"]] = total
     elif op == "roll":
         count, sides, modifier = effect["dice"]
         total = modifier

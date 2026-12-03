@@ -235,6 +235,10 @@ def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
                     "val": int(val) if val.is_integer() else val,
                 }
             )
+        elif re.fullmatch(r"%\s*[+-]\s*\d+(?:\.\d+)?", vvalue.strip()):
+            # fairmath sugar over the effect grammar (design 4.10); the guard
+            # matches what parse_effect accepts, so it cannot fail here
+            effects.append(parse_effect(f"{vname} {vvalue}"))
         else:
             effects.append({"op": "assign", "name": vname, "val": vvalue})
     return effects

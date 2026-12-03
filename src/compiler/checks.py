@@ -522,6 +522,164 @@ def satisfiability(parts: dict[str, NodeIR]) -> list[VariantIR]:
     return nodes
 
 
+def _in_range(value: Any) -> bool:
+    """a number literal that already sits inside the fairmath bound (4.10)"""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and 0 <= value <= 100
+    )
+
+
+def _fair_writes(parts: dict[str, NodeIR]) -> dict[str, list[tuple[str, VariantIR]]]:
+    """how every write site treats a name, grouped by name (design 4.10)
+
+    "fair" is the bounded op itself, "range" keeps a name inside 0..100 (an
+    in-range literal assign, or a set/clear, which coerce to 1 and undefined)
+    and "break" is anything that can leave the bound
+    """
+    sites: dict[str, list[tuple[str, VariantIR]]] = {}
+
+    def take(effect: dict, part: VariantIR) -> None:
+        if "name" in effect:
+            name = effect["name"]
+        elif effect.get("op") == "roll":
+            name = effect["var"]
+        else:
+            return
+        op = effect.get("op")
+        if op == "fair":
+            kind = "fair"
+        elif op in {"set", "clear"} or (
+            op == "assign" and _in_range(effect.get("val"))
+        ):
+            kind = "range"
+        else:
+            kind = "break"
+        sites.setdefault(name, []).append((kind, part))
+
+    for path in parts.values():
+        for part in path.variants:
+            for effect in part.effects:
+                take(effect, part)
+            for choice in all_choices(part):
+                for effect in choice.effects:
+                    take(effect, part)
+            for token in iter_fx(part.lines):
+                take(token, part)
+            for token in iter_inputs(part.lines):
+                sites.setdefault(token["var"], []).append(("break", part))
+    return sites
+
+
+def _fair_cmp_impossible(num: float, op: str) -> bool:
+    """whether a stat in 0..100 can never satisfy `stat op num` (4.10)"""
+    if op == ">":
+        return num >= 100
+    if op == ">=":
+        return num > 100
+    if op == "<":
+        return num <= 0
+    if op == "<=":
+        return num < 0
+    if op == "==":
+        return num < 0 or num > 100
+    return False  # != needs a single-valued range, which a bound is not
+
+
+def _fair_side(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("str") or value.get("id") or "?")
+    return str(value)
+
+
+def _fair_impossible(cond: dict | None, bounded: set[str]) -> dict | None:
+    """the node a fair-bounded name rules out, or None (design 4.10)
+
+    two-valued on purpose: "never" has to follow from the bound alone, so
+    `not` and every shape the range cannot decide stay None
+    """
+    if not cond:
+        return None
+    op = cond.get("op")
+    if op == "and":
+        for arg in cond.get("args", []):
+            if hit := _fair_impossible(arg, bounded):
+                return hit
+        return None
+    if op == "or":
+        hits = [_fair_impossible(arg, bounded) for arg in cond.get("args", [])]
+        return hits[0] if hits and all(hits) else None
+    if op == "count":
+        args = cond.get("args", [])
+        possible = sum(1 for arg in args if not _fair_impossible(arg, bounded))
+        return cond if possible < cond.get("min", 0) else None
+    if op != "cmp":
+        return None
+    lhs, rhs, cmp = cond.get("lhs"), cond.get("rhs"), cond.get("cmp")
+    for name_side, num_side, flip in ((lhs, rhs, False), (rhs, lhs, True)):
+        if not (isinstance(name_side, str) and name_side in bounded):
+            continue
+        if isinstance(num_side, bool) or not isinstance(num_side, (int, float)):
+            continue
+        if flip:
+            cmp = {"<": ">", ">": "<", "<=": ">=", ">=": "<="}.get(cmp, cmp)
+        if _fair_cmp_impossible(num_side, cmp):
+            return cond
+    return None
+
+
+def fair_bounds(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """conditions a 0..100 stat can never satisfy (design 4.10)"""
+    sites = _fair_writes(parts)
+    bounded = {
+        name
+        for name, writes in sites.items()
+        if any(kind == "fair" for kind, _ in writes)
+        and all(kind != "break" for kind, _ in writes)
+    }
+    if not bounded:
+        return []
+    nodes = []
+    for path in parts.values():
+        node_conds = [path.next_if] if path.next_if else []
+        for part in path.variants:
+            for cond in [*node_conds, *variant_conds(part)]:
+                if not _cmp_reads(cond) & bounded:
+                    continue
+                if hit := _fair_impossible(cond, bounded):
+                    debug(
+                        f"{part.pathname}: never true on a 0..100 stat: "
+                        + " ".join(
+                            _fair_side(hit.get(key)) for key in ("lhs", "cmp", "rhs")
+                        )
+                    )
+                    nodes.append(part)
+                    break
+    return nodes
+
+
+def fair_mixed(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """fairmath names a write outside 0..100 can still move (design 4.10)"""
+    sites = _fair_writes(parts)
+    mixed = {
+        name
+        for name, writes in sites.items()
+        if any(kind == "fair" for kind, _ in writes)
+        and any(kind == "break" for kind, _ in writes)
+    }
+    nodes: list[VariantIR] = []
+    seen: set[int] = set()
+    for name in sorted(mixed):
+        for kind, part in sites[name]:
+            if kind != "break" or id(part) in seen:
+                continue
+            seen.add(id(part))
+            debug(f"{part.pathname}: {name} is also written outside 0..100")
+            nodes.append(part)
+    return nodes
+
+
 def chance_only_exit(parts: dict[str, NodeIR]) -> list[VariantIR]:
     """chance on the only statically visible exit (design 4.1)"""
     nodes = []

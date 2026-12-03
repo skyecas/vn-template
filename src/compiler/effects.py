@@ -14,6 +14,7 @@ _EFFECT_ROLL = re.compile(r"^roll\s+([\w-]+)\s+(\d+)d(\d+)([+-]\d+)?$")
 _EFFECT_UNLOCK = re.compile(r"^unlock\s+([\w-]+)$")
 _EFFECT_ASSIGN = re.compile(r"^([\w-]+)\s*=\s*(.+)$")
 _EFFECT_ADD = re.compile(r"^([\w-]+)\s*([+-]\s*\d+(?:\.\d+)?)$")
+_EFFECT_FAIR = re.compile(r"^([\w-]+)\s*%\s*([+-])\s*(\d+(?:\.\d+)?)$")
 _EFFECT_SET = re.compile(r"^([\w-]+)$")
 
 
@@ -42,6 +43,14 @@ def parse_effect(text: str) -> dict:
             "op": "add",
             "name": match.group(1),
             "val": int(val) if val.is_integer() else val,
+        }
+    if match := _EFFECT_FAIR.match(raw):
+        amount = float(match.group(3))
+        val = int(amount) if amount.is_integer() else amount
+        return {
+            "op": "fair",
+            "name": match.group(1),
+            "val": val if match.group(2) == "+" else -val,
         }
     if match := _EFFECT_SET.match(raw):
         return {"op": "set", "name": match.group(1)}

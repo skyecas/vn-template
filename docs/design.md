@@ -1053,7 +1053,9 @@ trust %- 25   # subtract 25, never below 0
   `set_but_never_read` see them with no change
 - 63 checks total (61 + `fair_bounds` + `fair_mixed`); a story that ships no
   fairmath passes both untouched, since a bounded name needs a `fair` write
-- Demo: `story/fairmath-test.md`
+- Demo: `story/fairmath-test.md` (intro, frontmatter sugar), `fairmath-room.md`
+  (ceiling + gated choice), `fairmath-pit.md` (floor), `fairmath-help.md`
+  (`/set` line on entry)
 
 ## 5. Feature phases
 

@@ -419,6 +419,12 @@ function applyEffect(effect, state) {
         case "add":
             state.vars[effect.name] = (Number(state.vars[effect.name]) || 0) + effect.val;
             break;
+        case "fair": {
+            // bounded stat: same base as add, then clamped into 0..100 (4.10)
+            const total = (Number(state.vars[effect.name]) || 0) + effect.val;
+            state.vars[effect.name] = Math.max(0, Math.min(100, total));
+            break;
+        }
         case "roll": {
             const [count, sides, modifier] = effect.dice;
             let total = modifier;

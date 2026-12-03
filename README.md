@@ -394,6 +394,27 @@ Strings live in the same `vars` map: quote them in the front matter (`home: "Ald
 write them with an effect (`player = "Skye"`), compare with `==` / `!=` only, and substitute
 them anywhere with `{player}`. See `story/string-test.md`.
 
+## Fairmath
+
+A stat that must never leave `0..100` uses the fairmath ops instead of a plain delta: `trust %+ 10`
+adds 10 but stops at the ceiling, `trust %- 25` subtracts 25 but stops at the floor. The base reads
+like any other delta - an unset name starts at 0 - and then the result is clamped, so a huge step
+saturates rather than overshoots.
+
+They work everywhere an effect does: `effects:` on a choice, a `/set` line in the prose, and the front
+matter has its own spelling over the same op, mirroring `"+1"`:
+
+```yaml
+vars:
+    trust: 50       # opening value, assigned on every entry
+    grit: "%+30"    # starts at 30, climbs 30 per visit, clamped at 100
+```
+
+A clamped stat is an ordinary variable from there on: `{trust}` prints it, `if: trust >= 80` gates a
+choice, and `hud: [trust]` in `config.yaml` shows it in the bottom bar. Two checks watch the bound -
+`fair_bounds` rejects a condition the range can never satisfy (`trust > 100`), and `fair_mixed` warns
+when something else writes the same name unbounded. See `story/fairmath-test.md`.
+
 ## Text input
 
 `/input <var>` on a line of its own stops the reveal and drops a single-line field into the
