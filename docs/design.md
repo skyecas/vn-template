@@ -240,6 +240,7 @@ Assignment vs delta is never encoded as string punctuation (`"+n"` at node level
 | `/show <name>[@<pos>]` | P4: reveal a sprite in the `left`/`center`/`right` slot (4.7) |
 | `/expr <name>[@<expr>]` | P4: change a sprite's expression, or back to its default face (4.7) |
 | `/hide <name>` / `/hide all` | P4: take one sprite, or the whole stage, off screen (4.7) |
+| `/voice <file>` / `/voice none` | P4: set the typewriter blip for the lines that follow (4.8) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers |
 
@@ -849,6 +850,84 @@ the exact run to someone else, and what the screen always tells you.
   `script.js`, so `--sim`, `--report` and `play.py` print nothing for a sprite
   line and no walk changes
 - No new graph check: the stage is presentation and nothing reads it back
+
+### 4.8 Typewriter reveal, `/voice` and node transitions (P4-B/C)
+
+#### Typewriter reveal
+
+- `config.yaml` gains `typewriter: true`. While it is on, a story line's
+  characters reveal one at a time instead of the whole line fading in; `false`
+  restores the old line fade
+- Mechanics: once the line's HTML is built (and `storyHistory` has snapshotted
+  it, so the history panel keeps clean markup), every text node's characters
+  are wrapped in `<span class="tw-char">` spans. The line's own opacity goes
+  straight to its final value - the spans control visibility, so layout and
+  the accessibility tree never change as the line types
+- The reveal occupies exactly the window the fade used (`max(speed, scaled
+  fadeDuration)`; `speed` under reduced motion), so pacing, `autoAdvance` and
+  every driver timing stay put. Steps wait through `wait()` in groups of at
+  least ~4 ms (the browser's nested-timer clamp), revealing
+  `ceil(4ms / perChar)` characters per step, so a fast pace or a long line
+  keeps its total instead of inflating one timeout at a time
+- Skip and click-to-finish keep their contract: the steps run through
+  `pendingWaits`, so `triggerSkip` drains the current one and the loop then
+  sees `skipMode` and reveals the rest of the line at once, silently
+- Reduced motion (the Settings toggle or the OS setting) does no wrapping at
+  all: the line appears at once and waits `speed` - "keep the pacing, drop
+  the animation", same as the fade it replaced
+
+#### `/voice` (whole line, exclusive - the 1.6 family)
+
+| marker | effect |
+|---|---|
+| `/voice <file>` | set the blip that later lines tap while they type: `src/audio/<file>`, exact name like `/sfx` |
+| `/voice none` | stop the blip (`reset` and `clear` clear it too) |
+
+- The voice is **display state**, the same family as `/weather`: a
+  module-level "current voice" that `clearView()` wipes, so Back, a load, a
+  shared link or jump-to-step replay the markers from step zero and land on
+  the same voice, while a live forward render carries it across node
+  boundaries without re-running earlier markers. Nothing enters the state
+  blob and nothing joins the graph
+- The blip reuses the `/sfx` pipeline (`playSfx`, the sfx cache, the volume
+  slider and mute) and fires only while a line is *typing* with a voice set,
+  at most once per `blipInterval` ms (`config.yaml`, default 60) - the first
+  step of a line always taps once. Skip reveals instantly, so it blips
+  nothing; reduced motion has no reveal, so it blips nothing either
+- `/if` guards it like any other line, so a voice can start only on the
+  branch that earned it; the marker itself costs no reveal time
+
+#### Node transitions
+
+- `config.yaml` gains `nodeTransitionTime: 400` (ms; `0` disables). When
+  `renderNode` appends a `.story-node`, it enters with a short fade-and-rise
+  over that duration, published as `--node-enter-dur` on `:root` at config
+  load
+- The `node-enter` class is only added when `!motionReduced()` and skip is
+  off, which covers both the Settings toggle and the OS setting (the CSS
+  media rule alone cannot see the in-page toggle) and keeps a skip drawing
+  everything instantly; the keyframes leave no transform behind once they
+  finish
+- Every node drawn animates, so a replay or a Back re-runs the entrance as
+  the page redraws - the page is being drawn fresh, exactly as its text
+  re-types
+
+#### Checks and tooling
+
+| check | severity | catches |
+|---|---|---|
+| `missing_voice` | error | a `/voice` naming no file in `src/audio/`, and any value that tries to leave the folder |
+
+- `VOICE_PATTERN` joins `STRIPPABLE_MARKERS`, which keeps a *valid* voice
+  line out of `unknown_markers`; the pattern is strict, so a malformed line
+  (`/voice blip.wav extra`) never matches and reaches `unknown_markers`
+  anyway rather than printing markup at the reader
+- `simulator.EXCLUSIVE_MARKERS` gains `voice` alongside `script.js`, so
+  `--sim`, `--report` and `play.py` print nothing for a voice line and no
+  walk changes
+- 60 checks total (59 + `missing_voice`); no new graph check - voice and the
+  reveal are presentation
+- Demo: `story/voice-test.md`
 
 ## 5. Feature phases
 
