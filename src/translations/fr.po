@@ -1,0 +1,41 @@
+# French translations for the vn-template demo (design 4.9).
+# Copy of src/translations/messages.pot; only the messages below are filled
+# in, the rest stay in the source language, which is what an unfinished
+# translation should do.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: fr\n"
+
+#: story/translations-test.md:8
+msgid "# Translations"
+msgstr "# Traductions"
+
+#: story/translations-test.md:10
+msgid "`--translations` writes `src/translations/messages.pot`: one entry for every string a reader sees, each carrying the line it came from"
+msgstr "`--translations` écrit `src/translations/messages.pot` : une entrée par chaîne que le lecteur voit, chacune portant la ligne d'où elle vient"
+
+#: story/translations-test.md:12
+msgid "Copy that file to `src/translations/fr.po`, fill in the `msgstr` values, and every build folds them into `story.json.i18n` without ever rewriting the template"
+msgstr "Copiez ce fichier vers `src/translations/fr.po`, remplissez les valeurs `msgstr`, et chaque build les range dans `story.json.i18n` sans jamais réécrire le modèle"
+
+#: story/translations-test.md:14
+msgid "The reader picks a language in Settings or follows `?lang=fr`; no state moves, so Back, saves and jump-to-step all keep working"
+msgstr "Le lecteur choisit une langue dans les réglages ou suit `?lang=fr` ; aucun état ne bouge, donc Retour, sauvegardes et retour à une étape continuent de fonctionner"
+
+#: story/translations-test.md:16
+msgid "Your name is {name}, and a translation gets the same {name} substitution the source line would have had"
+msgstr "Ton nom est {name}, et une traduction reçoit la même substitution {name} que la ligne d'origine"
+
+#: story/translations-test.md:18
+msgid "## Back to the menu"
+msgstr "## Retour au menu"
+
+#: story/_shared/menu.md:1
+msgid "How do I translate the story"
+msgstr "Comment traduire une histoire"
+
+#: story/translations-test.md:8
+msgid "Translations"
+msgstr "Traductions"

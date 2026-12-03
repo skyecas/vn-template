@@ -85,6 +85,13 @@ from compiler.report import (
     warning,
 )
 from compiler.tools import run_watch, write_graphs, write_report
+from compiler.translate import (
+    build_i18n,
+    collect_messages,
+    report_translations,
+    translation_errors,
+    write_pot,
+)
 
 
 def main() -> int:
@@ -92,6 +99,8 @@ def main() -> int:
     github = "--github" in sys.argv
     dot = "--dot" in sys.argv
     report = "--report" in sys.argv
+    translations = "--translations" in sys.argv
+    check_translations = "--check-translations" in sys.argv
     if "--watch" in sys.argv:
         # the watcher owns the build: it runs this same argv minus --watch
         # as a subprocess, so a failing build still serves with an overlay
@@ -134,6 +143,21 @@ def main() -> int:
         )
 
     print("Validating story pathways\n")
+
+    # the extract every build needs for story.json.i18n; a line too clever to
+    # translate fails here, before any check runs (design 4.9)
+    try:
+        messages = collect_messages(parts)
+    except ValueError as e:
+        failure(str(e))
+        return 1
+
+    if translations:
+        print(f"Wrote {write_pot(messages)} ({len(messages)} messages)\n")
+
+    translation_rc = 0
+    if check_translations:
+        translation_rc = report_translations(parts)
 
     checks = [
         StoryCheck(starting_nodes, "at least one starting part", raise_on_empty=True),
@@ -208,6 +232,7 @@ def main() -> int:
         StoryCheck(macro_recursion, "parts with a macro cycle or deep nesting"),
         StoryCheck(tunnel_no_end, "parts calling a tunnel that can never pop"),
         StoryCheck(orphan_return, "parts with a return no call reaches", False),
+        StoryCheck(translation_errors, "translations with errors", True),
     ]
 
     func_pad = 0
@@ -247,12 +272,12 @@ def main() -> int:
         else:
             success(text)
 
-    if failures:
+    if failures or translation_rc:
         return 1
 
     print("\nStory has passed all required steps")
 
-    json = generate_json(parts)
+    json = generate_json(parts, build_i18n(parts))
     story_path = Path("src/story.json")
     story_path.write_text(dumps(json, indent=2))
     if dot:

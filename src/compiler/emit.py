@@ -52,7 +52,9 @@ def emit_variant(variant: VariantIR) -> dict[str, Any]:
     return out
 
 
-def generate_json(parts: dict[str, NodeIR]) -> dict[str, Any]:
+def generate_json(
+    parts: dict[str, NodeIR], i18n: dict[str, dict[str, str]] | None = None
+) -> dict[str, Any]:
     nodes: dict[str, Any] = {}
     for node_id, node in parts.items():
         entry: dict[str, Any] = {
@@ -95,4 +97,7 @@ def generate_json(parts: dict[str, NodeIR]) -> dict[str, Any]:
         "meta": {
             "endings": [{"id": i, "title": node_title(parts[i])} for i in endings]
         },
+        # language is presentation: it never enters the state blob or the graph
+        # (design 4.9), so a story that ships none leaves the key out entirely
+        **({"i18n": i18n} if i18n else {}),
     }

@@ -14,6 +14,123 @@ let storyData;
 let currentState;
 let stepStates = [];
 
+// ---- language (design 4.9) ------------------------------------------------
+// presentation only: the code never enters the state blob, the graph or a
+// check, so two readers on different languages share one save and one link
+let lang = null;
+
+function shippedLangs() {
+    return storyData && storyData.i18n ? Object.keys(storyData.i18n) : [];
+}
+
+// the same {name} substitution the source line would have had (design 4.9)
+function substVars(text, vars) {
+    return String(text).replace(/\{(\w+)\}/g, (whole, name) =>
+        name in vars ? String(vars[name]) : whole
+    );
+}
+
+function lookup(key) {
+    if (!lang || !storyData || !storyData.i18n) return null;
+    const table = storyData.i18n[lang];
+    if (!table) return null;
+    return table[key] || null;
+}
+
+// one-string lookup for choice labels, titles, chapters and message titles
+function t(str) {
+    if (!str) return str;
+    const hit = lookup(str);
+    if (hit === null) return str;
+    const vars = (currentState && currentState.vars) || {};
+    return substVars(hit, vars);
+}
+
+// the source form of a line: markers stripped, {name} left literal, only the
+// branches actually taken - the key the translation table is looked up by
+function keyToken(token, ctx, lineIndex) {
+    switch (token.t) {
+        case "lit": return token.v;
+        case "var": return `{${token.name}}`;
+        case "if": {
+            const branch = evalCond(token.cond, ctx.state) ? token.then : token.else;
+            return keyTokens(branch, ctx, lineIndex);
+        }
+        case "alt": {
+            const branch = pickAltBranch(token, ctx.state, ctx.nodeId, ctx.visitNumber, lineIndex);
+            return keyTokens(branch, ctx, lineIndex);
+        }
+        default: return ""; // markers, effects and input emit no visible text
+    }
+}
+
+function keyTokens(entries, ctx, lineIndex) {
+    let key = "";
+    for (const entry of entries || []) {
+        if (entry.length === 1 && entry[0].t === "if") {
+            const branch = evalCond(entry[0].cond, ctx.state) ? entry[0].then : entry[0].else;
+            key += keyTokens(branch, ctx, lineIndex);
+            continue;
+        }
+        for (const token of entry) key += keyToken(token, ctx, lineIndex);
+    }
+    return key;
+}
+
+// ?lang= is a shareable link over the reader's stored choice (design 4.9)
+function pickLanguage() {
+    const langs = shippedLangs();
+    if (!langs.length) return null;
+    const wanted = new URLSearchParams(window.location.search).get("lang");
+    if (wanted && langs.includes(wanted)) return wanted;
+    return langs.includes(settings.lang) ? settings.lang : null;
+}
+
+function langName(code) {
+    try {
+        const names = new Intl.DisplayNames([navigator.language || "en"], { type: "language" });
+        return names.of(code) || code;
+    } catch {
+        return code;
+    }
+}
+
+function setLang(code) {
+    const next = code || null;
+    if (next === lang) return;
+    lang = next;
+    settings.lang = lang;
+    writeStore(SETTINGS_KEY, settings);
+    const url = new URL(window.location);
+    if (lang) url.searchParams.set("lang", lang);
+    else url.searchParams.delete("lang");
+    window.history.replaceState(null, "", url);
+    redrawForLanguage();
+}
+
+// a language switch repaints the run from its snapshots: no state moves, so
+// Back, saves and jump-to-step keep working exactly as they did (design 4.9)
+function redrawForLanguage() {
+    const state = currentState;
+    clearView();
+    if (!state || !state.path.length) {
+        showTitle();
+        refreshHistoryList();
+        renderExtras();
+        return;
+    }
+    liveRender = true; // this is still the reader's own run, not a replay
+    stepStates = computeStepStates(state);
+    currentState = stepStates[stepStates.length - 1] || state;
+    updateBackButton();
+    renderForward(0)
+        .then(() => {
+            refreshHistoryList();
+            renderExtras();
+        })
+        .catch(e => error(e.message));
+}
+
 // ---- state blob (design 2.2) ---------------------------------------------
 const MAX_STRING = 500; // URL bloat guard for string vars
 
@@ -1826,6 +1943,11 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     const marks = newMarks();
     collectTokens([entry], ctx, lineIndex, marks);
 
+    // the same line's source form, so the translation table can be read by
+    // what the author wrote rather than by what the state substituted in (4.9)
+    const hit = lookup(keyTokens([entry], ctx, lineIndex).trim());
+    if (hit !== null) marks.text = substVars(hit, ctx.state.vars);
+
     const storyLine = document.createElement("div");
     storyLine.className = "story-line";
 
@@ -1855,7 +1977,7 @@ async function renderLineTokens(entry, ctx, lineIndex) {
             ctx.lastmessagepov,
             ctx.partmessagepov,
             marks.unsent,
-            ctx.messagetitle || ctx.messageparttitle,
+            t(ctx.messagetitle || ctx.messageparttitle),
             ctx.state
         );
         ctx.lastpovcontainer = null;
@@ -2055,7 +2177,7 @@ async function renderInlineButtons(block, visible, ctx, mode, onPick) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "story-choice";
-        button.textContent = block.choices[c].label;
+        button.textContent = t(block.choices[c].label);
         button.disabled = true; // not clickable until every choice is on screen
         if (mode.selected !== null && mode.selected !== undefined) {
             button.classList.add(c === mode.selected ? "selected" : "unselected");
@@ -2280,7 +2402,7 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
             const choiceButton = document.createElement("button");
             choiceButton.type = "button";
             choiceButton.className = "story-choice";
-            choiceButton.textContent = choice.label;
+            choiceButton.textContent = t(choice.label);
             // not clickable until every choice has finished fading in
             choiceButton.disabled = true;
 
@@ -2645,7 +2767,7 @@ function renderExtras() {
         for (const entry of endings) {
             const li = document.createElement("li");
             li.className = reached(entry.id) ? "done" : "locked";
-            li.textContent = reached(entry.id) ? entry.title : "???";
+            li.textContent = reached(entry.id) ? t(entry.title) : "???";
             list.appendChild(li);
         }
     }
@@ -2680,9 +2802,9 @@ function updateRecap() {
     const lastNode = lastId && storyData ? storyData.nodes[lastId] : null;
     const verb = lastNode && lastNode.end ? "finished" : "stopped at";
     const chapters = chaptersOf(path);
-    const route = chapters.length ? ` Route: ${chapters.join(" > ")}.` : "";
+    const route = chapters.length ? ` Route: ${chapters.map(t).join(" > ")}.` : "";
     recap.textContent =
-        `Welcome back - your last run ${verb} "${meta.lastRun.title}" on ${when}.` +
+        `Welcome back - your last run ${verb} "${t(meta.lastRun.title)}" on ${when}.` +
         route +
         ` Endings ${got}/${endings.length}, achievements ${meta.achievements.length}`;
     recap.hidden = false;
@@ -2722,7 +2844,7 @@ function renderHud() {
         if (chapter) {
             const label = document.createElement("span");
             label.className = "hud-chapter";
-            label.textContent = chapter;
+            label.textContent = t(chapter);
             hud.appendChild(label);
         }
         const names = Array.isArray(config.hud) ? config.hud : [];
@@ -2776,6 +2898,8 @@ function loadSettings() {
     settings.muted = stored.muted === true;
     settings.autoRead = stored.autoRead === true;
     settings.timedChoices = stored.timedChoices !== false;
+    // design 4.9: only a code the story actually ships can come back
+    settings.lang = typeof stored.lang === "string" ? stored.lang : null;
     // design 4.6: 80-160% in steps of 5, whatever an older store held
     const font = Number.isFinite(stored.fontSize) ? stored.fontSize : 100;
     settings.fontSize = Math.min(160, Math.max(80, Math.round(font / 5) * 5));
@@ -2926,7 +3050,7 @@ function renderSaveSlots() {
 
         const title = document.createElement("span");
         title.className = "save-title";
-        if (data && data.title) title.textContent = `${label} - ${data.title}`;
+        if (data && data.title) title.textContent = `${label} - ${t(data.title)}`;
         else if (data) title.textContent = label;
         else title.textContent = `${label} - empty`;
         info.appendChild(title);
@@ -3182,6 +3306,29 @@ function initControls() {
         // the kill-switch cancels a clock already running (design 4.5)
         if (!settings.timedChoices) cancelCountdown();
     });
+
+    // design 4.9: the row exists only for a story that ships translations
+    const langRow = document.getElementById("set-lang-row");
+    const langSelect = document.getElementById("set-lang");
+    const langs = shippedLangs();
+    if (langRow && langSelect) {
+        langRow.hidden = !langs.length;
+        if (langs.length) {
+            langSelect.replaceChildren();
+            const original = document.createElement("option");
+            original.value = "";
+            original.textContent = "Original";
+            langSelect.appendChild(original);
+            for (const code of langs) {
+                const option = document.createElement("option");
+                option.value = code;
+                option.textContent = langName(code);
+                langSelect.appendChild(option);
+            }
+            langSelect.value = lang || "";
+            langSelect.addEventListener("change", () => setLang(langSelect.value));
+        }
+    }
 }
 
 const settings = {
@@ -3193,6 +3340,7 @@ const settings = {
     autoRead: false, // Auto reading mode (design 4.5)
     timedChoices: true, // countdown kill-switch, on unless turned off (4.5)
     fontSize: 100, // story text as a percent of its base size (design 4.6)
+    lang: null, // the reader's language choice, source language when null (4.9)
 };
 
 // Start the rendering of the story plz
@@ -3316,6 +3464,7 @@ async function initStory() {
         initDebug();
 
         loadSettings();
+        lang = pickLanguage(); // design 4.9: ?lang= over the stored choice
         applySettings();
         initControls();
 

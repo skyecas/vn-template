@@ -47,4 +47,6 @@ choices:
       to: sprites-test
     - label: How do I make the text type itself
       to: voice-test
+    - label: How do I translate the story
+      to: translations-test
 ---

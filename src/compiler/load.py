@@ -297,6 +297,7 @@ def find_parts() -> dict[str, NodeIR]:
             pathname=pathname,
             line=body_start_line(content),
             src=expanded,
+            origins=origins,
             lines=lexed.lines,
             block_error=lexed.block_error,
             choices=choices,

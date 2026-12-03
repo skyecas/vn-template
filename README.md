@@ -20,6 +20,8 @@ python3 src/generate_story.py --dot       # write src/story.dot and src/story.mm
 python3 src/generate_story.py --report    # write src/report.html (runs a 200-walk sim)
 python3 src/generate_story.py --github    # emit ::error/::warning annotations for CI
 python3 src/generate_story.py --watch     # rebuild + live-reload dev server
+python3 src/generate_story.py --translations       # write src/translations/messages.pot
+python3 src/generate_story.py --check-translations # per-language report, non-zero on error
 python3 src/play.py                       # play it in the terminal
 ```
 
@@ -442,6 +444,31 @@ Every node that draws also enters with a short fade and rise (`nodeTransitionTim
 default, `0` disables), unless the reader asked for reduced motion or the draw is a skip. See
 `story/voice-test.md`.
 
+## Translations
+
+`python3 src/generate_story.py --translations` writes `src/translations/messages.pot`: one
+entry for every string a reader sees - body lines, choice labels, node titles, `chapter:`,
+`/message-title` and the gallery - each carrying the `#:` reference of the line it came from.
+Line-wide markers are stripped, `{name}` stays literal, and every branch of an inline construct
+becomes its own entry, so a translator never has to guess which branch a string belongs to; a
+line that multiplies past 64 renderings fails the build until you split it. Only the template
+is ever written, never a `.po`, so re-extracting cannot lose a translation.
+
+Copy it to `src/translations/<lang>.po` - Poedit, Weblate or a text editor - and fill in the
+`msgstr` values; an empty one falls back to the source language, which is what an unfinished
+translation should do. Every build folds the finished files into `story.json.i18n` and runs
+`translation_errors` (check 61): a file that will not parse, a duplicated msgid, a msgid the
+story no longer has, or a `{name}` set that differs between msgid and msgstr all stop the
+build the way a missing image does, so CI needs no extra step. `--check-translations` prints
+the author's report - per language: entries, translated, untranslated, and every error with
+its file and line - and exits non-zero on an error.
+
+Language is presentation: it never enters the state blob, the graph or a check, so two readers
+on different languages share one save and one link. The reader picks it in Settings - the row
+appears only for a story that ships translations - or follows `?lang=<code>`, which overrides
+the stored choice; a switch redraws the current run from its snapshots, so Back, saves and
+jump-to-step all keep working. See `story/translations-test.md`.
+
 ## Achievements and the endings gallery
 
 Achievements are persistent badges stored in `localStorage`, outside the state blob, so they
@@ -558,7 +585,7 @@ The toolbar at the top of the page gives you:
 - **Share** - copy a link that reopens exactly this moment (the same `?state=` blob Back and
   loads already use); the address bar always holds it too
 - **Settings** - text speed, font size, reduced motion, high contrast, auto reading, timed
-  choices, volume, mute, restart
+  choices, volume, mute, language (when the story ships translations), restart
 
 `Esc` closes any open panel.
 
@@ -588,7 +615,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 60 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 61 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 plus `ruff check` and `ruff format --check`, on every push and pull request, and deploys to
 GitHub Pages from `main`.
