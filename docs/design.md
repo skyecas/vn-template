@@ -36,6 +36,8 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `next` | node id | **new** | unconditional continuation (structural edge for the validator) |
 | `if` (alongside `next`) | cond | **new** | conditional fall-through; false = fall through to choices; accepts all 4 levels |
 | `choices_from` | path | **new** | merge `choices:` from a `story/_` file (1.8) |
+| `storylets` | list | **new** | pool of storylet ids this node surfaces (1.10) |
+| `storylet` | map | **new** | makes the node storylet content: `when`, `weight`, `label` (1.10) |
 | `pace` `colour` `effect` `pov` `message-pov` `message-title` `background` `weather` `image` `music` | | keep | unchanged |
 
 Unknown node or choice keys are a **build error** (`unknown_keys`), not silently ignored.
@@ -354,6 +356,60 @@ He finds nothing.
 | Parameterized scene | choice `effects:` sets vars, then `call:`; vars are the arguments |
 | Return values | deferred; vars cover it |
 
+### 1.10 Storylets
+
+Content that offers itself instead of being hand-wired: a node carrying a
+`storylet:` block is storylet content, and a node listing ids in `storylets:`
+is a pool that surfaces them.
+
+```yaml
+# storylet-guard.md - the offer travels with the content
+---
+title: The side gate
+storylet:
+    when: gold >= 5
+    weight: 30
+    label: Bribe the guard
+next: storylet-hub
+---
+
+# storylet-hub.md - the pool decides what this node offers
+---
+revisit: true
+storylets: [storylet-vendor, storylet-guard, storylet-sky]
+---
+```
+
+- `storylet.when` - condition, all 4 levels (1.4); omitted = always offered.
+  False hides the generated choice exactly like a choice `if`
+- `storylet.weight` - integer, default 10; available storylets sort
+  descending, ties keep pool order. Static: the compiler sorts at build time,
+  urgency never reorders at runtime
+- `storylet.label` - the generated choice's text; defaults to the target's
+  `title:`
+- Unknown keys inside the block are `unknown_keys` errors like every other
+  frontmatter key; a non-int `weight` or non-list `storylets:` is a build
+  error at load
+- **Expansion is compile-time:** after every file loads, each pool appends one
+  generated choice per entry (`label`, `to`, `if: when`, `once: true`) at the
+  FRONT of the node's choice list - above authored and `choices_from` choices,
+  so urgency sits at the top and the shared menu stays at the bottom.
+  `story.json`, the renderer and the simulator see ordinary choices: saves,
+  replay, `?debug`, `--dot` and `--sim` need no storylet awareness
+- **Once by construction:** generated choices are `once: true`, recorded in
+  `state.used` under the generated index; a consumed storylet never re-offers
+  (Back restores the older snapshot, like any `once`). A node's pool is the
+  union of its variants' `storylets:` lists in file order; a target's block is
+  the first declaration across its variants
+- Checks: `invalid_links` also reports pool entries pointing at missing
+  nodes; `storylet_pool` (error) pools a node that exists but carries no
+  `storylet:` block; `storylet_orphan` (warning) flags a `storylet:` node no
+  pool lists. A generated label colliding with an existing choice label fails
+  the build like any label clash (1.3)
+- Demo: `story/storylet-hub.md` pools `storylet-vendor.md` (gated on a stat),
+  `storylet-guard.md` (weight 30, flips the flag and the stat) and
+  `storylet-sky.md` (weight 50, gated on the flag)
+
 ## 2. Artifact and runtime
 
 ### 2.1 `story.json` v2
@@ -479,8 +535,10 @@ parse and the translation check, 4.9).
 
 ```
 NodeIR    : id, flags(start/end/revisit), title, chapter, next(+cond),
-            choices_from, effects[EffectIR], presentation, variants[VariantIR]
-VariantIR : lines[list[TokenIR]], choices[ChoiceIR], effects[EffectIR]
+            choices_from, storylet(when,weight,label)|None, effects[EffectIR],
+            presentation, variants[VariantIR]
+VariantIR : lines[list[TokenIR]], choices[ChoiceIR], effects[EffectIR],
+            storylets[ids]        # the pool this variant declares (1.10)
 TokenIR   : Lit | Var | Marker(k,v) | If(cond, then, else) | Alt(mode, branches) | Fx(op,...)
            | Choices(block[ChoiceIR], pos)     # inline block at its text position (1.3)
            # Marker carries `anchor` (k="anchor"); then/else/branches = arrays of
@@ -490,6 +548,9 @@ ChoiceIR  : label, to(+at), cond(CondAST|None), effects, once, chance, fallback,
 CondAST   : Truth | Not | And/Or(args) | Cmp(lhs,cmp,rhs) | Visits(id) | Count(min,max,args)
 EffectIR  : Set | Clear | Assign | Add | Roll | Unlock
 ```
+
+Pools expand into generated `ChoiceIR` at the end of load (1.10): storylet
+choices prepend the variant's list, weight-sorted, `once: true`.
 
 Every IR node carries `(file, line)`.
 
@@ -1225,9 +1286,16 @@ scalar, so it gets its own reads and writes and one type check.
   headless, 640x400) with the gallery rendering them - specified in 4.2 / 4.3
 - `?meta=` testing hook so headless checks can see a reached gallery
 
+### P9 - storylets
+
+- `storylet:` block (`when` / `weight` / `label`) + `storylets:` pools,
+  expanded into generated choices at compile time - specified in 1.10
+- New checks: `storylet_pool` (error), `storylet_orphan` (warning);
+  `invalid_links` covers pool entries
+
 ### Later / deferred
 
-- threads, return values, `<<script>>`-style moddable JS, storylets, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it)
+- threads, return values, `<<script>>`-style moddable JS, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it)
 
 ## 6. Migration (old stories -> v2)
 
