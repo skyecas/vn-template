@@ -204,11 +204,19 @@ def _cmp_reads(cond: dict | None) -> set[str]:
     """names read through comparisons (the old unknown_vars domain)"""
     names: set[str] = set()
     for node in walk_cond(cond):
-        if node.get("op") != "cmp":
-            continue
-        for side in (node.get("lhs"), node.get("rhs")):
-            if isinstance(side, str):
-                names.add(side)
+        op = node.get("op")
+        if op == "size":
+            names.add(node.get("name", ""))
+        elif op == "cmp":
+            sides = (node.get("lhs"),)
+            if node.get("cmp") not in {"has", "hasnt"}:
+                # the atom side of has/hasnt is a literal, never a name
+                sides = (node.get("lhs"), node.get("rhs"))
+            for side in sides:
+                if isinstance(side, str):
+                    names.add(side)
+                elif isinstance(side, dict) and side.get("op") == "size":
+                    names.add(side.get("name", ""))
     return names
 
 
@@ -406,7 +414,7 @@ def set_but_never_read(parts: dict[str, NodeIR]) -> list[VariantIR]:
 
 def _cond_numeric(cond: dict | None) -> bool:
     """whether a cond reads through comparisons or visits(): flag domain only"""
-    return any(node.get("op") in {"cmp", "visits"} for node in walk_cond(cond))
+    return any(node.get("op") in {"cmp", "visits", "size"} for node in walk_cond(cond))
 
 
 def _eval_flag_cond(cond: dict, assignment: dict[str, bool]) -> bool:
@@ -677,6 +685,129 @@ def fair_mixed(parts: dict[str, NodeIR]) -> list[VariantIR]:
             seen.add(id(part))
             debug(f"{part.pathname}: {name} is also written outside 0..100")
             nodes.append(part)
+    return nodes
+
+
+def _list_sites(parts: dict[str, NodeIR]) -> dict[str, list[tuple[str, VariantIR]]]:
+    """how every write site treats a name: "list" or "scalar" (design 4.11)
+
+    `clear` is neutral - it deletes whatever the name held
+    """
+    sites: dict[str, list[tuple[str, VariantIR]]] = {}
+
+    def take(effect: dict, part: VariantIR) -> None:
+        if effect.get("op") == "roll":
+            name = effect["var"]
+        elif "name" in effect:
+            name = effect["name"]
+        else:
+            return
+        op = effect.get("op")
+        if op == "clear":
+            return
+        kind = (
+            "list"
+            if op in {"append", "remove"}
+            or (op == "assign" and isinstance(effect.get("val"), list))
+            else "scalar"
+        )
+        sites.setdefault(name, []).append((kind, part))
+
+    for path in parts.values():
+        for part in path.variants:
+            for effect in part.effects:
+                take(effect, part)
+            for choice in all_choices(part):
+                for effect in choice.effects:
+                    take(effect, part)
+            for token in iter_fx(part.lines):
+                take(token, part)
+            for token in iter_inputs(part.lines):
+                sites.setdefault(token["var"], []).append(("scalar", part))
+    return sites
+
+
+_LIST_CMP = {"==", "!=", "<", "<=", ">", ">="}
+_LIST_READ = {"has", "hasnt"}
+
+
+def _list_cond_hits(cond: dict | None, list_names: set[str]) -> list[tuple[str, str]]:
+    """(name, kind) per list-flavoured read: "has"/"size"/"rel" (4.11)"""
+    hits: list[tuple[str, str]] = []
+    for node in walk_cond(cond):
+        op = node.get("op")
+        if op == "size":
+            if name := node.get("name", ""):
+                hits.append((name, "size"))
+        elif op == "cmp":
+            cmp = node.get("cmp")
+            lhs, rhs = node.get("lhs"), node.get("rhs")
+            if cmp in _LIST_READ:
+                if isinstance(lhs, str) and lhs:
+                    hits.append((lhs, "has"))
+            elif cmp in _LIST_CMP:
+                for side in (lhs, rhs):
+                    if isinstance(side, str) and side in list_names:
+                        hits.append((side, "rel"))
+    return hits
+
+
+def list_types(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """list names mixed with scalars, compared, or read but never written
+    as a list (design 4.11)"""
+    sites = _list_sites(parts)
+    written_lists = {
+        name
+        for name, writes in sites.items()
+        if any(kind == "list" for kind, _ in writes)
+    }
+    mixed = {
+        name
+        for name, writes in sites.items()
+        if any(kind == "list" for kind, _ in writes)
+        and any(kind == "scalar" for kind, _ in writes)
+    }
+    part_kinds: dict[int, dict[str, set[str]]] = {}
+    for name, writes in sites.items():
+        for kind, part in writes:
+            part_kinds.setdefault(id(part), {}).setdefault(name, set()).add(kind)
+
+    # pass one: every name a list read touches, wherever it appears
+    # (no list_names yet, so only has/size hits come back)
+    read_lists: set[str] = set()
+    for path in parts.values():
+        node_conds = [path.next_if] if path.next_if else []
+        for part in path.variants:
+            for cond in [*node_conds, *variant_conds(part)]:
+                read_lists |= {name for name, _ in _list_cond_hits(cond, set())}
+    orphan_reads = read_lists - written_lists
+
+    nodes: list[VariantIR] = []
+    seen: set[int] = set()
+    for path in parts.values():
+        node_conds = [path.next_if] if path.next_if else []
+        for part in path.variants:
+            if id(part) in seen:
+                continue
+            problem = None
+            here = part_kinds.get(id(part), {})
+            if mixed_here := sorted(name for name in mixed if name in here):
+                # first message that fits: mixed writes, then the reads
+                problem = f"{mixed_here[0]} is written as both a list and a scalar"
+            else:
+                hits: list[tuple[str, str]] = []
+                for cond in [*node_conds, *variant_conds(part)]:
+                    hits += _list_cond_hits(cond, written_lists | read_lists)
+                if rel := next((n for n, k in hits if k == "rel"), None):
+                    problem = f"{rel} is a list but read through a comparison"
+                elif orphan := next(
+                    (n for n, k in hits if k != "rel" and n in orphan_reads), None
+                ):
+                    problem = f"{orphan} is read as a list but never written as one"
+            if problem:
+                seen.add(id(part))
+                debug(f"{part.pathname}: {problem}")
+                nodes.append(part)
     return nodes
 
 

@@ -415,6 +415,30 @@ choice, and `hud: [trust]` in `config.yaml` shows it in the bottom bar. Two chec
 `fair_bounds` rejects a condition the range can never satisfy (`trust > 100`), and `fair_mixed` warns
 when something else writes the same name unbounded. See `story/fairmath-test.md`.
 
+## Lists
+
+A list is an ordered set of items in one variable - an inventory, a party, a set of keys. Assign the
+opening contents with a YAML list, then grow and shrink it with a sign before an atom:
+
+```yaml
+vars:
+    pack: [rope, lantern]   # opening contents; [] starts empty
+```
+
+`pack + bread` appends (idempotently, so one item never lands twice), `pack - rope` removes every
+occurrence, `pack = [rope]` replaces the whole list and `clear pack` deletes it. The same spellings
+work in a choice's `effects:` and as a `/set pack + bread` line in the prose.
+
+Read it three ways: `pack has bread` and `pack hasnt bread` test membership, `count(pack)` is the
+item count as an ordinary number (`count(pack) >= 2`), and `if: pack` is true only while the list
+holds something - an empty list is false, unlike bare JavaScript. `{pack}` prints the items joined
+with commas, or `nothing` when the list is empty.
+
+Two lists never compare: `==`, `!=`, `<` and `>` on a list name are a build error, so no array ever
+reaches a relational operator. The `list_types` check rejects a name written both as a list and as
+a scalar, a list read through a comparison, and a `has`/`count()` read nothing ever writes as one.
+See `story/list-test.md`.
+
 ## Text input
 
 `/input <var>` on a line of its own stops the reveal and drops a single-line field into the
@@ -636,7 +660,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 61 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 64 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 plus `ruff check` and `ruff format --check`, on every push and pull request, and deploys to
 GitHub Pages from `main`.
@@ -645,4 +669,5 @@ Among the warnings is `contrast`: every authored colour pair (a `/colour` marker
 `colour:` against a `/background` marker, frontmatter `background:` or the theme) has to reach
 WCAG AA's 4.5:1 against the background actually in effect, and the pair is reported with its
 file and line. The template keeps one deliberate failure as the live demo - `story/colour-test.md`
-puts `/green` on the theme background at 3.75:1, so a fresh clone warns four times.
+puts `/green` on the theme background at 3.75:1. A fresh clone warns three times in all: that
+`contrast` hit plus `invalid_links` and `escapable_looping_nodes`.

@@ -386,6 +386,16 @@ def _numeric_wishes(cond: dict | None) -> dict[str, Any]:
         if op != "cmp":
             return
         raw_cmp = str(node.get("cmp", ""))
+        if raw_cmp in {"has", "hasnt"}:
+            # membership: wish the item in (or out of) the list; an absent
+            # name already holds nothing, so a negated has needs no wish
+            name, atom = node.get("lhs"), node.get("rhs")
+            if isinstance(atom, dict):
+                atom = atom.get("str")
+            needs = (raw_cmp == "has") != neg
+            if needs and isinstance(name, str) and isinstance(atom, str):
+                wishes[name] = [atom]
+            return
         direction = negated_cmp.get(raw_cmp, raw_cmp) if neg else raw_cmp
         lhs, rhs = node.get("lhs"), node.get("rhs")
         visits_lhs = isinstance(lhs, dict) and lhs.get("op") == "visits"
@@ -479,6 +489,8 @@ def _cond_source(cond: dict | None) -> str:
         return f"count: {want} of ({args})"
     if op == "visits":
         return f"visits({cond.get('id', '')})"
+    if op == "size":
+        return f"count({cond.get('name', '')})"
     if op == "cmp":
         return (
             f"{_cond_side(cond.get('lhs'))} {cond.get('cmp', '')} "

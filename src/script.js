@@ -23,10 +23,17 @@ function shippedLangs() {
     return storyData && storyData.i18n ? Object.keys(storyData.i18n) : [];
 }
 
+// one formatter for a var's displayed value: lists join, an empty list reads
+// "nothing" (4.11) - shared by text substitution and the HUD
+function formatVar(value) {
+    if (Array.isArray(value)) return value.length ? value.join(", ") : "nothing";
+    return String(value);
+}
+
 // the same {name} substitution the source line would have had (design 4.9)
 function substVars(text, vars) {
     return String(text).replace(/\{(\w+)\}/g, (whole, name) =>
-        name in vars ? String(vars[name]) : whole
+        name in vars ? formatVar(vars[name]) : whole
     );
 }
 
@@ -176,6 +183,20 @@ function sanitizeState(state) {
             if (typeof value === "number" && isFinite(value)) vars[key] = value;
             else if (typeof value === "boolean") vars[key] = value;
             else if (typeof value === "string") vars[key] = value.slice(0, MAX_STRING);
+            else if (Array.isArray(value)) {
+                // a list survives only as flat string/number atoms (4.11)
+                if (
+                    value.every(
+                        item =>
+                            typeof item === "string" ||
+                            (typeof item === "number" && isFinite(item))
+                    )
+                ) {
+                    vars[key] = value.map(item =>
+                        typeof item === "number" ? String(item) : item.slice(0, MAX_STRING)
+                    );
+                }
+            }
         }
     }
 
@@ -363,8 +384,11 @@ function shuffleOrder(seed, nodeId, lineIndex, length) {
 function evalCond(cond, state) {
     if (!cond) return true;
     switch (cond.op) {
-        case "truth":
-            return Boolean(state.vars[cond.name]);
+        case "truth": {
+            const value = state.vars[cond.name];
+            // an empty list is false, unlike bare JS (4.11)
+            return Array.isArray(value) ? value.length > 0 : Boolean(value);
+        }
         case "not":
             return !evalCond(cond.arg, state);
         case "and":
@@ -372,6 +396,16 @@ function evalCond(cond, state) {
         case "or":
             return cond.args.some(arg => evalCond(arg, state));
         case "cmp": {
+            if (cond.cmp === "has" || cond.cmp === "hasnt") {
+                // the atom side is a literal; an unset/non-list name holds nothing
+                const raw = typeof cond.lhs === "string" ? state.vars[cond.lhs] : null;
+                const list = Array.isArray(raw) ? raw : [];
+                const item = cond.rhs && typeof cond.rhs === "object" && "str" in cond.rhs
+                    ? cond.rhs.str
+                    : cond.rhs;
+                const hit = typeof item === "string" && list.includes(item);
+                return cond.cmp === "has" ? hit : !hit;
+            }
             const lhs = condSide(cond.lhs, state);
             const rhs = condSide(cond.rhs, state);
             switch (cond.cmp) {
@@ -383,6 +417,10 @@ function evalCond(cond, state) {
                 case "!=": return lhs !== rhs;
             }
             return false;
+        }
+        case "size": {
+            const value = state.vars[cond.name];
+            return Array.isArray(value) ? value.length : 0;
         }
         case "visits":
             return state.visits[cond.id] || 0;
@@ -414,8 +452,21 @@ function applyEffect(effect, state) {
             delete state.vars[effect.name];
             break;
         case "assign":
-            state.vars[effect.name] = effect.val;
+            // a list val is copied: story.json must never be mutated in place
+            state.vars[effect.name] = Array.isArray(effect.val) ? effect.val.slice() : effect.val;
             break;
+        case "append": {
+            const base = Array.isArray(state.vars[effect.name]) ? state.vars[effect.name] : [];
+            const list = base.slice();
+            if (!list.includes(effect.item)) list.push(effect.item); // unique items
+            state.vars[effect.name] = list;
+            break;
+        }
+        case "remove": {
+            const base = Array.isArray(state.vars[effect.name]) ? state.vars[effect.name] : [];
+            state.vars[effect.name] = base.filter(item => item !== effect.item);
+            break;
+        }
         case "add":
             state.vars[effect.name] = (Number(state.vars[effect.name]) || 0) + effect.val;
             break;
@@ -1788,7 +1839,7 @@ function collectToken(token, ctx, lineIndex, marks) {
         case "var":
             // unknown names stay visible as {name}, the old renderer's contract
             marks.text += token.name in ctx.state.vars
-                ? String(ctx.state.vars[token.name])
+                ? formatVar(ctx.state.vars[token.name])
                 : `{${token.name}}`;
             break;
         case "if": {
@@ -2860,7 +2911,8 @@ function renderHud() {
             const entry = document.createElement("span");
             entry.className = "hud-var";
             entry.textContent =
-                `${name}: ` + (typeof value === "boolean" ? (value ? "yes" : "no") : value);
+                `${name}: ` +
+                (typeof value === "boolean" ? (value ? "yes" : "no") : formatVar(value));
             hud.appendChild(entry);
         }
     }
@@ -3379,6 +3431,7 @@ function condWhy(cond, state) {
         case "or":
             return cond.args.map(arg => condWhy(arg, state)).filter(Boolean).join(" or ") || "or";
         case "count": return `count ${cond.min}..${cond.max}`;
+        case "size": return `count(${cond.name})`;
         case "visits": return `visits(${cond.id})`;
         default: return "condition";
     }

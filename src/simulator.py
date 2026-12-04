@@ -218,11 +218,23 @@ def eval_cond(cond: Any, state: dict[str, Any]) -> Any:
     if op == "or":
         return any(eval_cond(arg, state) for arg in cond["args"])
     if op == "cmp":
+        cmp = cond["cmp"]
+        if cmp in {"has", "hasnt"}:
+            # the atom side is a literal; an unset/non-list name holds nothing
+            value = cond_side(cond["lhs"], state)
+            item = cond["rhs"]
+            if isinstance(item, dict) and "str" in item:
+                item = item["str"]
+            hit = isinstance(item, str) and isinstance(value, list) and item in value
+            return hit if cmp == "has" else not hit
         return js_compare(
-            cond["cmp"],
+            cmp,
             cond_side(cond["lhs"], state),
             cond_side(cond["rhs"], state),
         )
+    if op == "size":
+        value = state["vars"].get(cond["name"])
+        return len(value) if isinstance(value, list) else 0
     if op == "visits":
         return state["visits"].get(cond["id"], 0)
     if op == "count":
@@ -241,7 +253,19 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
     elif op == "clear":
         state["vars"].pop(effect["name"], None)
     elif op == "assign":
-        state["vars"][effect["name"]] = effect["val"]
+        val = effect["val"]
+        # a list val is copied: the IR must never be mutated in place
+        state["vars"][effect["name"]] = list(val) if isinstance(val, list) else val
+    elif op == "append":
+        base = state["vars"].get(effect["name"])
+        items = list(base) if isinstance(base, list) else []
+        if effect["item"] not in items:
+            items.append(effect["item"])  # unique items
+        state["vars"][effect["name"]] = items
+    elif op == "remove":
+        base = state["vars"].get(effect["name"])
+        items = base if isinstance(base, list) else []
+        state["vars"][effect["name"]] = [x for x in items if x != effect["item"]]
     elif op == "add":
         current = js_number(state["vars"].get(effect["name"]))
         if current is None or current == 0:

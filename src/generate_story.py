@@ -40,6 +40,7 @@ from compiler.checks import (
     include_missing,
     inescapable_looping_nodes,
     invalid_links,
+    list_types,
     macro_params,
     macro_recursion,
     message_markers,
@@ -241,6 +242,7 @@ def main() -> int:
         StoryCheck(
             fair_mixed, "fairmath names a write outside 0..100 also moves", False
         ),
+        StoryCheck(list_types, "parts mixing list and scalar uses of a name"),
     ]
 
     func_pad = 0

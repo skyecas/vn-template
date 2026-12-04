@@ -219,9 +219,22 @@ def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
     if not isinstance(raw_vars, dict) or not all(isinstance(k, str) for k in raw_vars):
         raise ValueError(f"{filepath}: vars must be a mapping of name: value")
     for vname, vvalue in raw_vars.items():
+        if isinstance(vvalue, list):
+            # a list assigns the opening items; atoms are strings, numbers
+            # become their text (design 4.11)
+            items: list[str] = []
+            for item in vvalue:
+                if isinstance(item, bool) or not isinstance(item, (str, int, float)):
+                    raise TypeError(
+                        f"{filepath}: vars.{vname} list items must be strings "
+                        f"or numbers"
+                    )
+                items.append(str(item))
+            effects.append({"op": "assign", "name": vname, "val": items})
+            continue
         if isinstance(vvalue, bool) or not isinstance(vvalue, (int, float, str)):
             raise TypeError(
-                f"{filepath}: vars.{vname} must be a number, a string "
+                f"{filepath}: vars.{vname} must be a number, a string, a list "
                 f'or a "+n"/"-n" string'
             )
         if isinstance(vvalue, (int, float)):

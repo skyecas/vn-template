@@ -15,6 +15,12 @@ _EFFECT_UNLOCK = re.compile(r"^unlock\s+([\w-]+)$")
 _EFFECT_ASSIGN = re.compile(r"^([\w-]+)\s*=\s*(.+)$")
 _EFFECT_ADD = re.compile(r"^([\w-]+)\s*([+-]\s*\d+(?:\.\d+)?)$")
 _EFFECT_FAIR = re.compile(r"^([\w-]+)\s*%\s*([+-])\s*(\d+(?:\.\d+)?)$")
+# a sign before an atom is a list op, a sign before a number stays a delta;
+# the minus needs whitespace on its left or a bare hyphenated name like
+# `flags-demo-seen` would parse as `remove flags-demo seen` instead of a set
+_ATOM = r"(?:\"[^\"]*\"|'[^']*'|[\w-]+)"
+_EFFECT_APPEND = re.compile(rf"^([\w-]+)\s*\+\s*({_ATOM})$")
+_EFFECT_REMOVE = re.compile(rf"^([\w-]+)\s+-\s*({_ATOM})$")
 _EFFECT_SET = re.compile(r"^([\w-]+)$")
 
 
@@ -52,13 +58,70 @@ def parse_effect(text: str) -> dict:
             "name": match.group(1),
             "val": val if match.group(2) == "+" else -val,
         }
+    if match := _EFFECT_APPEND.match(raw):
+        return {"op": "append", "name": match.group(1), "item": _atom(match.group(2))}
+    if match := _EFFECT_REMOVE.match(raw):
+        return {"op": "remove", "name": match.group(1), "item": _atom(match.group(2))}
     if match := _EFFECT_SET.match(raw):
         return {"op": "set", "name": match.group(1)}
     raise EffectError(f"cannot parse effect {text!r}")
 
 
+def _atom(text: str) -> str:
+    """an item spelling: a quoted string unquoted, an identifier as-is (4.11)"""
+    return text[1:-1] if text and text[0] in "\"'" else text
+
+
+def _split_items(text: str) -> list[str]:
+    """split `[a, "b, c"]` on the commas that sit outside quotes"""
+    items: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    for char in text:
+        if quote:
+            buf.append(char)
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+            buf.append(char)
+        elif char == ",":
+            items.append("".join(buf))
+            buf = []
+        else:
+            buf.append(char)
+    items.append("".join(buf))
+    return items
+
+
+def _list_value(text: str) -> list[str]:
+    """`[rope, "long sword", 2]` -> item atoms; numbers are their text (4.11)"""
+    inner = text[1:-1].strip()
+    if not inner:
+        return []
+    pieces = _split_items(inner)
+    if pieces and not pieces[-1].strip():
+        pieces.pop()  # a trailing comma is YAML's own spelling
+    items: list[str] = []
+    for piece in pieces:
+        piece = piece.strip()
+        if not piece:
+            raise EffectError(f"empty item in list {text!r}")
+        if piece[0] in "\"'":
+            if len(piece) < 2 or piece[-1] != piece[0]:
+                raise EffectError(f"unterminated string in list {text!r}")
+            items.append(piece[1:-1])
+            continue
+        if piece.lower() in {"true", "false"}:
+            raise EffectError(f"{piece!r} is not a list item in {text!r}")
+        items.append(piece)
+    return items
+
+
 def _effect_value(text: str) -> Any:
     value = text.strip()
+    if len(value) >= 2 and value[0] == "[" and value[-1] == "]":
+        return _list_value(value)
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         return value[1:-1]
     if value.lower() in {"true", "false"}:

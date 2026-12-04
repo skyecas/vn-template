@@ -26,6 +26,8 @@ _COND_TOKEN = re.compile(
     re.VERBOSE,
 )
 _CMP_TOKEN = re.compile(r"^(>=|<=|==|!=|>|<)$")
+# keywords an ident may become (4.11 adds the two membership operators)
+_KEYWORDS = {"and", "or", "not", "has", "hasnt"}
 
 
 def _cond_tokens(text: str) -> list[tuple[str, str]]:
@@ -40,7 +42,7 @@ def _cond_tokens(text: str) -> list[tuple[str, str]]:
         pos = match.end()
         kind = match.lastgroup or ""
         value = match.group(kind)
-        if kind == "ident" and value.lower() in {"and", "or", "not"}:
+        if kind == "ident" and value.lower() in _KEYWORDS:
             kind = value.lower()
         tokens.append((kind, value))
     return tokens
@@ -116,6 +118,16 @@ class _CondParser:
     def parse_comparison_or_truth(self) -> dict:
         lhs = self.parse_term()
         token = self.peek()
+        if token and token[0] in {"has", "hasnt"}:
+            op = self.take()[1].lower()
+            kind, value = self.take()
+            if kind == "ident":
+                atom = value
+            elif kind == "str":
+                atom = value[1:-1]
+            else:
+                raise CondError(f"expected a list item after {op} in {self.text!r}")
+            return {"op": "cmp", "lhs": lhs, "cmp": op, "rhs": atom}
         if token and token[0] == "cmp":
             op = self.take()[1]
             rhs = self.parse_term()
@@ -139,6 +151,16 @@ class _CondParser:
             if value == "visited":
                 return {"op": "cmp", "lhs": visits, "cmp": ">=", "rhs": 1}
             return visits
+        if (
+            kind == "ident"
+            and value == "count"
+            and (nxt := self.peek())
+            and nxt[0] == "lparen"
+        ):
+            self.take()
+            name = self.expect("ident")
+            self.expect("rparen")
+            return {"op": "size", "name": name}
         if kind == "ident":
             return value
         raise CondError(f"unexpected {value!r} in {self.text!r}")
@@ -246,11 +268,15 @@ def parse_condition_map(raw: dict) -> dict:
 
 
 def walk_cond(cond: dict | None) -> dict:
-    """yield every cond node in an AST (for checks)"""
+    """yield every cond node in an AST (for checks)
+
+    `lhs`/`rhs` recurse too: `count(pack) >= 2` and `visited(x)` hang their
+    own nodes off a comparison
+    """
     if not cond:
         return
     yield cond
-    for key in ("args", "arg"):
+    for key in ("args", "arg", "lhs", "rhs"):
         child = cond.get(key)
         if isinstance(child, dict):
             yield from walk_cond(child)
@@ -265,16 +291,22 @@ def cond_names(cond: dict | None) -> set[str]:
     names: set[str] = set()
     for node in walk_cond(cond):
         op = node.get("op")
-        if op in {"truth"}:
+        if op in {"truth", "size"}:
             names.add(node.get("name", ""))
         elif op == "visits":
             names.add(node.get("id", ""))
         elif op == "cmp":
-            for side in (node.get("lhs"), node.get("rhs")):
+            sides = (node.get("lhs"),)
+            if node.get("cmp") not in {"has", "hasnt"}:
+                # the atom side of has/hasnt is a literal, never a name
+                sides = (node.get("lhs"), node.get("rhs"))
+            for side in sides:
                 if isinstance(side, str):
                     names.add(side)
                 elif isinstance(side, dict) and side.get("op") == "visits":
                     names.add(side.get("id", ""))
+                elif isinstance(side, dict) and side.get("op") == "size":
+                    names.add(side.get("name", ""))
     return names - {""}
 
 
