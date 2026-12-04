@@ -32,7 +32,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `chapter` | str | **new** | sticky status-bar label until another `chapter:` is set (P3) |
 | `sets` | str/list | keep | sugar for effect `name` (set true) |
 | `clear` | str/list | **new** | sugar for effect `clear name` |
-| `vars` | map | keep | assign (`n`, `"str"`) or delta (`"+n"`/`"-n"`); strings now allowed |
+| `vars` | map | keep | assign (`n`, `"str"`, `[atom, ...]`) or delta (`"+n"`/`"-n"`); strings now allowed |
 | `next` | node id | **new** | unconditional continuation (structural edge for the validator) |
 | `if` (alongside `next`) | cond | **new** | conditional fall-through; false = fall through to choices; accepts all 4 levels |
 | `choices_from` | path | **new** | merge `choices:` from a `story/_` file (1.8) |
@@ -199,12 +199,20 @@ or       := and ("or" and)*
 and      := not ("and" not)*
 not      := "not" not | primary
 primary  := "(" expr ")" | comparison | truth | visited(id)
-comparison := term (==|!=|>|>=|<|<=) term
-term     := number | string | name | visits(id)
+comparison := term (==|!=|>|>=|<|<=) term | term (has|hasnt) atom
+term     := number | string | name | visits(id) | count(name)
+atom     := ident | string          # a list item (4.11), never a variable
 truth    := name                  # bare name = non-zero / non-empty / true
 ```
 
 - `visited(id)` desugars to `visits(id) >= 1`; `visits(id)` is a number term
+- `name has atom` / `name hasnt atom` test membership in a list (4.11). The atom
+  side is never a variable, so `pack has sword` means the literal item `sword`;
+  an unset or non-list name holds nothing, so `has` is false and `hasnt` true.
+  `has`/`hasnt` join `and`/`or`/`not` as keywords, so no var may carry one of
+  those names
+- `count(name)` is a number term: how many items the list holds (`0` when
+  unset), so `count(pack) >= 2` compares like any other number
 - `if:` accepts string | list (AND) | level-3 map at **every** frontmatter site (`choices[].if`, node `next`+`if`); line/brace sites accept level 4 strings only
 
 ### 1.5 Effects - one grammar, three spellings
@@ -217,6 +225,8 @@ gold -5 / gold +1    # delta
 player = "Ash"       # string assign
 roll sneaky 1d20     # seeded RNG write (dice: NdM with optional +/- K)
 trust %+ 10 / trust %- 5   # fairmath: delta clamped into 0..100 (4.10)
+pack + rope / pack - rope  # list: append / remove one atom (4.11)
+pack = [rope, lantern]     # list: assign a literal (items are atoms)
 unlock gallery_gate  # achievement unlock (4.3)
 ```
 
@@ -224,9 +234,14 @@ unlock gallery_gate  # achievement unlock (4.3)
 |---|---|
 | Node frontmatter | `sets:` / `clear:` / `vars:` (structured YAML; desugars to the same EffectIR) |
 | Choice / anywhere in a list | `effects:` - one entry per line, grammar above |
-| Text line | `/set gold -5`, `/clear paid_toll`, `/roll sneaky 1d20`, `/set trust %+ 10` |
+| Text line | `/set gold -5`, `/clear paid_toll`, `/roll sneaky 1d20`, `/set trust %+ 10`, `/set pack + rope` |
 
 Assignment vs delta is never encoded as string punctuation (`"+n"` and `"%+n"` at node level are YAML sugar that desugar to `add` and `fair`; the choice/line spellings are always explicit).
+
+A sign before a number is a delta, a sign before an atom is a list append or
+remove: the two never match the same regex, so `pack + 5` stays the numeric
+delta (and `list_types` rejects it on a list, 4.11) while `pack + rope` is the
+list op.
 
 ### 1.6 Text markup
 
@@ -385,8 +400,8 @@ He finds nothing.
 ```
 
 Token types: `lit`, `mk` (marker record, incl. `anchor`), `var`, `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`, `choices` (inline block: the block's choice list, one entry at its text position; `/anchor` lines collapse to an `mk` token so `at` can resolve the line index).
-Condition AST ops: `truth`, `not`, `and`, `or`, `cmp`, `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded).
-Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `unlock`.
+Condition AST ops: `truth`, `not`, `and`, `or`, `cmp` (including the `has`/`hasnt` arms, 4.11), `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded), `size` (the `count(name)` term, 4.11).
+Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `append`, `remove`, `unlock`.
 Choice keys gain `at` (anchor name or `null`), `timeout` (seconds or `null`) and
 `timeoutTo` (node id or `null`); frontmatter and inline choices emit as the same
 ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
@@ -409,12 +424,12 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
 }
 ```
 
-- **Flags and vars are unified:** one `vars` map holding bool/number/string. `sets:` is sugar for `name = true`; `if: paid_toll` is a truthy check; `not` works on anything; one unknown-name check, one satisfiability domain
+- **Flags and vars are unified:** one `vars` map holding bool/number/string/list (a list is an array of string atoms, 4.11). `sets:` is sugar for `name = true`; `if: paid_toll` is a truthy check; `not` works on anything; one unknown-name check, one satisfiability domain
 - `visits` auto-tracked (sequences, `visited()`, recap); `used` = once-only choices; `rng` = seeded (saves reproduce; Python sim and JS can be diff-tested on one seed); `call` = tunnel stack
 - `inline` is an array **parallel to `path`** (like `resume`): entry `i` lists the inline picks fired during step `i` in order (`null`/`[]` when none); each record is `{b, c}` = the block's position in the token stream and the chosen index within it - enough for replay to find the exact choice and its effects. A continue-flavor pick appends to the current step's list (no path entry); an exit-flavor pick also appends a path entry for its target, so its record sits on the step it left. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay as before
 - `anchors` is an array **parallel to `path`** (like `resume`): entry `i` is the `/anchor` name step `i`'s display starts at (`null` = from the top); only a choice's `at:` sets it on the entry it leads to, every other entry clears it. State effects never depend on where display starts (2.3 step 4) - only the visible text does
 - Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores. A history entry also names the step it was drawn in, so clicking one selects `stepStates[i]` (4.4)
-- `sanitizeState` validates every field; string values length-capped (URL bloat guard); `v` must equal 2 or the state is refused
+- `sanitizeState` validates every field; string values length-capped (URL bloat guard); a list var survives only when every entry is a string or a number (numbers become their text), anything else drops the var; `v` must equal 2 or the state is refused
 
 ### 2.3 Transition sequence
 
@@ -1057,6 +1072,78 @@ trust %- 25   # subtract 25, never below 0
   (ceiling + gated choice), `fairmath-pit.md` (floor), `fairmath-help.md`
   (`/set` line on entry)
 
+### 4.11 Lists (P7)
+
+A **list** is an ordered set of string atoms in one `vars` entry: an
+inventory, a party, a set of keys. It is the one `vars` value that is not a
+scalar, so it gets its own reads and writes and one type check.
+
+#### Spellings
+
+| Site | Spelling |
+|---|---|
+| Node frontmatter | `vars: {pack: [rope, lantern]}` - a YAML list assigns the opening items (`[]` starts empty) |
+| Choice / anywhere in a list | `effects: [pack + bread]`, `effects: [pack - rope]`, `effects: [clear pack]` |
+| Text line | `/set pack + bread`, `/set pack - rope`, `/clear pack` |
+| Assign a literal | `pack = [rope, lantern]` - everywhere an effect parses |
+
+- Atoms are identifiers or quoted strings (`pack + "long sword"`); a number
+  written as an item is its text (`pack = [1, 2]` holds `"1"`, `"2"`) and a
+  bool in `vars:` is a type error like any other bad `vars:` value
+- `pack + atom` appends and is **idempotent**: a name holds unique items, so
+  `count()` means "how many different things". `pack - atom` removes every
+  occurrence, `clear pack` deletes the var, `pack = [...]` replaces it
+- A base that is not a list starts from `[]` at runtime; a story that mixes
+  the two is rejected at build time (below), so that path never matters
+
+#### Reads
+
+| Form | Meaning |
+|---|---|
+| `pack has bread` | the item is in the list; false on an unset or non-list name |
+| `pack hasnt bread` | the negation; true on an unset name |
+| `count(pack) >= 2` | item count as a number term (`0` when unset) |
+| `if: pack` | a list is true when it holds at least one item (an empty list is **false**, unlike bare JS) |
+| `{pack}` | `rope, lantern`; an empty list prints `nothing` |
+
+- The atom side of `has`/`hasnt` is never a variable: `pack has sword` tests
+  the literal `sword`. Two lists never compare - `==`/`!=`/`<`/`>`/`<=`/`>=`
+  on a list name is a build error, so no array ever reaches a relational
+  operator and the numeric `cmp` arms stay scalar
+- `has`, `hasnt`, `count()` and truth are the whole read surface; membership
+  does not care about order
+
+#### Both appliers
+
+- `script.js::applyEffect` gains `append`/`remove`; `evalCond` gains the
+  `has`/`hasnt` arm of `cmp`, the `size` term and the empty-list truth rule;
+  `substVars` and the HUD share one formatter (`join(", ")`, `nothing` when
+  empty) so text and status bar agree
+- `simulator.py::apply_effect`/`eval_cond` mirror them, so a `--sim` walk, a
+  replay from a snapshot and a live run agree
+- `sanitizeState` keeps an array var only when every entry is a string or a
+  number (numbers become their text); anything else drops the var, so a
+  hand-edited share URL cannot smuggle a nested structure into `vars`
+- A list write is a `break` for `fair_mixed` (4.10), so a fairmath name that
+  turns into a list is reported there as well
+
+#### The checks
+
+| severity | catches |
+|---|---|
+| error | `list_types`: a name written both as a list and as a scalar (a list assign/append/remove next to a number delta, `fair`, `roll`, `set`, a non-list `assign` or `/input`), a list name read through `==`/`!=`/`<`/`<=`/`>`/`>=`, or a name read with `has`/`hasnt`/`count()` no list write ever touches |
+
+- A name is **list-typed** when any write assigns a list, appends or removes,
+  or any read uses `has`/`hasnt`/`count()`; `clear` is neutral (it deletes
+  whatever the name held) and a `{pack}` substitution reads neither kind
+- One report per offending part, first message that fits: mixed writes, then
+  the relational read, then "read as a list but never written as one"
+- 64 checks total (63 + `list_types`); a story with no list passes untouched,
+  since nothing is list-typed without a list write or a `has`/`count()` read
+- Demo: `story/list-test.md` (frontmatter list, `count` gate), `list-room.md`
+  (`/set pack + bread` on entry, choice `effects:` remove and clear, `has` gate),
+  `list-empty.md` (the empty substitution), `list-full.md` (both gates paid off)
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -1108,9 +1195,16 @@ trust %- 25   # subtract 25, never below 0
   `vars:` `"%+n"` sugar, clamp in both appliers - specified in 4.10
 - New checks: `fair_bounds` (error), `fair_mixed` (warning)
 
+### P7 - lists
+
+- List vars: `[a, b]` in `vars:`, `name + atom` / `name - atom`,
+  `has`/`hasnt`/`count(name)` reads, empty-list truth and `{name}`
+  substitution - specified in 4.11
+- New check: `list_types` (error)
+
 ### Later / deferred
 
-- ink lists, threads, return values, `<<script>>`-style moddable JS, storylets, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it), build-diff, auto-screenshot gallery thumbnails
+- threads, return values, `<<script>>`-style moddable JS, storylets, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it), build-diff, auto-screenshot gallery thumbnails
 
 ## 6. Migration (old stories -> v2)
 
