@@ -7,7 +7,7 @@ lives in src/compiler/, one module per docs/design.md section.
 from __future__ import annotations
 
 import sys
-from json import dumps
+from json import dumps, loads
 from pathlib import Path
 
 from compiler.checks import (
@@ -87,7 +87,7 @@ from compiler.report import (
     success,
     warning,
 )
-from compiler.tools import run_watch, write_graphs, write_report
+from compiler.tools import diff_stories, run_watch, write_graphs, write_report
 from compiler.translate import (
     build_i18n,
     collect_messages,
@@ -128,6 +128,26 @@ def main() -> int:
         if sim_walks < 1:
             failure("--sim needs a walk count of at least 1")
             return 1
+    # the baseline is loaded before the build so a bad path fails fast (4.2)
+    diff_pair: tuple[dict, str] | None = None
+    if "--diff" in sys.argv:
+        position = sys.argv.index("--diff")
+        if position + 1 >= len(sys.argv):
+            failure("--diff needs a path to an older story.json")
+            return 1
+        diff_path = Path(sys.argv[position + 1])
+        try:
+            old_story = loads(diff_path.read_text())
+        except OSError as e:
+            failure(f"--diff could not read {diff_path}: {e}")
+            return 1
+        except ValueError as e:
+            failure(f"--diff {diff_path} is not valid JSON: {e}")
+            return 1
+        if not isinstance(old_story, dict) or old_story.get("version") != 2:
+            failure(f"--diff {diff_path} is not a v2 story.json")
+            return 1
+        diff_pair = (old_story, str(diff_path))
 
     print("Searching for story parts")
     try:
@@ -290,6 +310,8 @@ def main() -> int:
     json = generate_json(parts, build_i18n(parts))
     story_path = Path("src/story.json")
     story_path.write_text(dumps(json, indent=2))
+    if diff_pair:
+        print(diff_stories(diff_pair[0], json, diff_pair[1]))
     if dot:
         for written in write_graphs(parts):
             print(f"Wrote {written}")

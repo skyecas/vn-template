@@ -8,6 +8,7 @@ import itertools
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -543,6 +544,130 @@ def _locked_rows(parts: dict[str, NodeIR]) -> list[list[str]]:
             rendered = str(example) if example is not None else "(no static example)"
             rows.append([where, raw, rendered])
     return rows
+
+
+# ---------------------------------------------------------------------------
+# --diff: story.json delta against an older build (design 4.2)
+# ---------------------------------------------------------------------------
+
+
+# what moved inside a changed node: aspect -> projection. `choices` is the
+# choice structure minus its condition and effects, which report under their
+# own aspect, `flags` the node-level booleans and titles; a difference no
+# projection catches (a future key) still reports as `structure`
+def _aspect_text(node: dict[str, Any]) -> list[Any]:
+    return [variant.get("lines") for variant in node.get("variants", [])]
+
+
+def _aspect_choices(node: dict[str, Any]) -> list[Any]:
+    return [
+        [
+            {k: v for k, v in choice.items() if k not in ("if", "effects")}
+            for choice in variant.get("choices", [])
+        ]
+        for variant in node.get("variants", [])
+    ]
+
+
+def _aspect_effects(node: dict[str, Any]) -> list[Any]:
+    return [variant.get("effects") for variant in node.get("variants", [])] + [
+        choice.get("effects")
+        for variant in node.get("variants", [])
+        for choice in variant.get("choices", [])
+    ]
+
+
+def _aspect_conditions(node: dict[str, Any]) -> list[Any]:
+    return [
+        choice.get("if")
+        for variant in node.get("variants", [])
+        for choice in variant.get("choices", [])
+    ]
+
+
+def _aspect_next(node: dict[str, Any]) -> list[Any]:
+    return [node.get("next"), node.get("nextIf")]
+
+
+def _aspect_markers(node: dict[str, Any]) -> list[Any]:
+    keys = ("colour", "image", "music", "pace", "pov", "messagepov")
+    return [{k: v.get(k) for k in keys} for v in node.get("variants", [])]
+
+
+def _aspect_flags(node: dict[str, Any]) -> list[Any]:
+    return [node.get(k) for k in ("start", "end", "revisit", "title", "chapter")]
+
+
+_DIFF_ASPECTS: list[tuple[str, Callable[[dict[str, Any]], list[Any]]]] = [
+    ("text", _aspect_text),
+    ("choices", _aspect_choices),
+    ("effects", _aspect_effects),
+    ("conditions", _aspect_conditions),
+    ("next", _aspect_next),
+    ("markers", _aspect_markers),
+    ("flags", _aspect_flags),
+]
+
+
+def diff_stories(old: dict[str, Any], new: dict[str, Any], source: str) -> str:
+    """Report what moved between two story.json dicts (design 4.2)"""
+
+    old_nodes = old.get("nodes", {})
+    new_nodes = new.get("nodes", {})
+    added = sorted(set(new_nodes) - set(old_nodes))
+    removed = sorted(set(old_nodes) - set(new_nodes))
+    changed: list[tuple[str, list[str]]] = []
+    for node_id in sorted(set(old_nodes) & set(new_nodes)):
+        before, after = old_nodes[node_id], new_nodes[node_id]
+        if before == after:
+            continue
+        aspects = [
+            name for name, project in _DIFF_ASPECTS if project(before) != project(after)
+        ]
+        changed.append((node_id, aspects or ["structure"]))
+
+    def endings(entry: dict[str, Any]) -> dict[str, str]:
+        catalogue = entry.get("meta", {}).get("endings", [])
+        return {e.get("id"): e.get("title", "") for e in catalogue}
+
+    old_ends, new_ends = endings(old), endings(new)
+    end_added = sorted(set(new_ends) - set(old_ends))
+    end_removed = sorted(set(old_ends) - set(new_ends))
+    end_retitle = [
+        (i, old_ends[i], new_ends[i])
+        for i in sorted(set(old_ends) & set(new_ends))
+        if old_ends[i] != new_ends[i]
+    ]
+
+    header = f"Diff against {source}"
+    if not (added or removed or changed or end_added or end_removed or end_retitle):
+        return (
+            f"{header}\n"
+            f"  no differences ({len(new_nodes)} nodes, {len(new_ends)} endings)"
+        )
+
+    lines = [
+        header,
+        (
+            f"  nodes {len(old_nodes)} -> {len(new_nodes)}, "
+            f"endings {len(old_ends)} -> {len(new_ends)}"
+        ),
+    ]
+    if added:
+        lines.append("  + nodes: " + ", ".join(added))
+    if removed:
+        lines.append("  - nodes: " + ", ".join(removed))
+    for node_id, aspects in changed:
+        lines.append(f"  ~ {node_id}: {', '.join(aspects)}")
+    if end_added:
+        lines.append(
+            "  + endings: " + ", ".join(f'{i} "{new_ends[i]}"' for i in end_added)
+        )
+    if end_removed:
+        lines.append("  - endings: " + ", ".join(end_removed))
+    for i, before, after in end_retitle:
+        lines.append(f'  ~ ending {i}: "{before}" -> "{after}"')
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------

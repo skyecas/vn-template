@@ -901,3 +901,20 @@ body:has(#hud:not([hidden])) #story-container {
 .extras-list li.locked {
     opacity: 0.55;
 }
+
+.extras-list li.done {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+/* gallery thumbnail (design 4.2/4.3): the 640x400 shots.py capture */
+.gallery-thumb {
+    width: 96px;
+    height: 60px;
+    object-fit: cover;
+    object-position: top;
+    border-radius: 4px;
+    border: 1px solid rgba(128, 128, 128, 0.5);
+    flex: none;
+}

@@ -2748,7 +2748,24 @@ let pendingUnlocks = [];
 let replayingMeta = false;
 
 function loadMeta() {
-    if (!metaCache) metaCache = { ...META_DEFAULTS, ...readStore(META_KEY, {}) };
+    if (!metaCache) {
+        let stored = readStore(META_KEY, {});
+        // testing hook (design 4.2): ?meta= seeds the badges for headless
+        // checks and gallery screenshots; never part of a shared link
+        const override = new URLSearchParams(window.location.search).get("meta");
+        if (override) {
+            try {
+                const parsed = decodeState(override);
+                stored =
+                    parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                        ? parsed
+                        : {};
+            } catch {
+                stored = {};
+            }
+        }
+        metaCache = { ...META_DEFAULTS, ...stored };
+    }
     return metaCache;
 }
 
@@ -2823,8 +2840,24 @@ function renderExtras() {
         list.innerHTML = endings.length ? "" : '<li class="locked">none yet</li>';
         for (const entry of endings) {
             const li = document.createElement("li");
-            li.className = reached(entry.id) ? "done" : "locked";
-            li.textContent = reached(entry.id) ? t(entry.title) : "???";
+            const got = reached(entry.id);
+            li.className = got ? "done" : "locked";
+            if (!got) {
+                li.textContent = "???";
+                list.appendChild(li);
+                continue;
+            }
+            // shots.py thumbnail (design 4.2/4.3): a missing file drops the
+            // tag on error and the title alone carries the row
+            const img = document.createElement("img");
+            img.className = "gallery-thumb";
+            img.src = `images/endings/${entry.id}.png`;
+            img.alt = "";
+            img.addEventListener("error", () => img.remove());
+            li.appendChild(img);
+            const title = document.createElement("span");
+            title.textContent = t(entry.title);
+            li.appendChild(title);
             list.appendChild(li);
         }
     }
@@ -3182,6 +3215,7 @@ const titleScreen = document.getElementById("title-screen");
 function showTitle() {
     titleScreen.hidden = false;
     updateRecap();
+    renderExtras(); // the hidden Extras panel is ready before it opens
     renderHud(); // the title screen carries no bar (design 4.5)
     document.getElementById("title-start").focus();
 }
@@ -3541,6 +3575,11 @@ async function initStory() {
         }
         updateBackButton();
         refreshDebug();
+        // testing hook (design 4.2): park the open Extras panel for a
+        // headless gallery screenshot
+        if (new URLSearchParams(window.location.search).get("extras") === "1") {
+            openPanel("title-extras");
+        }
     } catch (e) {
         console.error(e);
         showStatus(`Could not start the story: ${e.message}`, () => window.location.reload());

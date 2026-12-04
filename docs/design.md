@@ -561,10 +561,11 @@ Final count lands in the README at implementation time.
 | `--github` | `::error file=...,line=...::` / `::warning ...::` annotations for inline PR display (one per failing part) |
 | `--translations` | `src/translations/messages.pot`: every translatable string with a `#:` reference to its source line (4.9) |
 | `--check-translations` | per-language report over `src/translations/*.po`: entries, translated, untranslated, and every error with file and line (4.9) |
-| `--diff PATH` | stdout report of what changed between the build just run and an older `story.json`: nodes added / removed / changed (which of text, choices, effects, conditions, next) and endings added / removed / retitled |
+| `--diff PATH` | stdout report of what changed between the build just run and an older `story.json`: nodes added / removed / changed (which aspects moved: text, choices, effects, conditions, next, markers, flags) and endings added / removed / retitled |
 | `shots.py` | `src/images/endings/<id>.png` - one thumbnail per catalogue ending, rendered headless at 640x400 from a seeded `?state=` blob; the gallery shows it beside a reached title (4.3) |
 | `?debug` (runtime) | overlay: current node/variant, full state dump, per-choice condition results **with the reason a hidden choice failed** |
 | `?meta=` (testing) | base64 JSON meta override, decoded once at boot; a test hook in the `?debug` family for headless gallery checks and screenshots, never emitted into a shared link |
+| `?extras=` (testing) | `1` opens the Extras panel as soon as the title screen is up, so one headless capture shows the gallery |
 
 Tool notes:
 
@@ -592,10 +593,11 @@ Tool notes:
   against `PATH` (any older `story.json`); one section per kind of change, a
   `no differences` line when nothing moved, exit 0 - a report, never a build
   failure. A missing or non-v2 file fails the run
-- `shots.py` serves `src/` on a loopback port, loads each `meta.endings` id
-  with a `?state=` blob and screenshots it headless (`CHROME` env overrides
-  the browser binary); the thumbnails are committed, so rerun it after
-  retitling or rewriting an ending
+- `shots.py` serves the repo root on a loopback port (the page's
+  `../config.yaml` fallback resolves against it), loads each `meta.endings`
+  id with a `?state=` blob and screenshots it headless (`CHROME` env
+  overrides the browser binary); the thumbnails are committed, so rerun it
+  after retitling or rewriting an ending
 
 ### 4.3 Runtime meta (P3)
 

@@ -22,6 +22,8 @@ python3 src/generate_story.py --github    # emit ::error/::warning annotations f
 python3 src/generate_story.py --watch     # rebuild + live-reload dev server
 python3 src/generate_story.py --translations       # write src/translations/messages.pot
 python3 src/generate_story.py --check-translations # per-language report, non-zero on error
+python3 src/generate_story.py --diff old.json      # report changes since an older story.json
+python3 src/shots.py                     # re-screenshot the endings gallery
 python3 src/play.py                       # play it in the terminal
 ```
 
@@ -43,6 +45,15 @@ part keyed to the source file and line, so CI (and the GitHub files view) shows 
 each failure lives. `--watch [port]` (default 8000) serves `src/` with automatic rebuilds on
 changes to `story/`, `config.yaml` or `src/named_colours`, pushes a live reload over SSE when
 the build finishes, and shows the build errors in an overlay until the next build succeeds.
+
+`--diff old.json` compares the build it just wrote against any older `story.json` and prints what
+moved: nodes added, removed or changed - with the aspect that changed, such as text, choices or
+markers - plus endings added, removed or retitled; a clean comparison says `no differences`, and a
+bad path fails before the build runs. `shots.py` renders every catalogue ending headless at
+640x400 into `src/images/endings/<id>.png` (`CHROME` overrides the browser); the gallery shows
+that picture next to a reached ending's title and drops it, title intact, when the file is
+missing. Two testing hooks ride along: `?meta=<base64 json>` seeds the stored badges and
+`?extras=1` opens the Extras panel, both for headless checks and screenshots.
 
 Serve the site over HTTP - browsers block `fetch()` on `file://`:
 
@@ -541,7 +552,8 @@ An `unlock` naming an id the config never declared fails the build (`unlock_unkn
 
 Endings are `end: true` nodes reached with an empty call stack (a tunnel's terminator resumes
 its caller, so it does not count). Each ending you reach is recorded, and the title screen's
-**Extras** button opens a gallery: reached endings by title, unreached ones as `???`, plus a
+**Extras** button opens a gallery: reached endings by title beside their `shots.py` thumbnail,
+unreached ones as `???`, plus a
 ticked list of achievements (unseen ones also show `???`). The first grant pops a toast in
 the bottom-right for about four seconds, and the next visit greets you with a recap line -
 where the last run stopped, and your endings and achievement counts.
