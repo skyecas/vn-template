@@ -561,7 +561,10 @@ Final count lands in the README at implementation time.
 | `--github` | `::error file=...,line=...::` / `::warning ...::` annotations for inline PR display (one per failing part) |
 | `--translations` | `src/translations/messages.pot`: every translatable string with a `#:` reference to its source line (4.9) |
 | `--check-translations` | per-language report over `src/translations/*.po`: entries, translated, untranslated, and every error with file and line (4.9) |
+| `--diff PATH` | stdout report of what changed between the build just run and an older `story.json`: nodes added / removed / changed (which of text, choices, effects, conditions, next) and endings added / removed / retitled |
+| `shots.py` | `src/images/endings/<id>.png` - one thumbnail per catalogue ending, rendered headless at 640x400 from a seeded `?state=` blob; the gallery shows it beside a reached title (4.3) |
 | `?debug` (runtime) | overlay: current node/variant, full state dump, per-choice condition results **with the reason a hidden choice failed** |
+| `?meta=` (testing) | base64 JSON meta override, decoded once at boot; a test hook in the `?debug` family for headless gallery checks and screenshots, never emitted into a shared link |
 
 Tool notes:
 
@@ -585,6 +588,14 @@ Tool notes:
   `src/named_colours`, serves `src/` (default port 8000), pushes a live-reload
   event over SSE, and shows build errors in a page overlay until a rebuild
   succeeds
+- `--diff PATH` runs after a successful build and compares the fresh JSON
+  against `PATH` (any older `story.json`); one section per kind of change, a
+  `no differences` line when nothing moved, exit 0 - a report, never a build
+  failure. A missing or non-v2 file fails the run
+- `shots.py` serves `src/` on a loopback port, loads each `meta.endings` id
+  with a `?state=` blob and screenshots it headless (`CHROME` env overrides
+  the browser binary); the thumbnails are committed, so rerun it after
+  retitling or rewriting an ending
 
 ### 4.3 Runtime meta (P3)
 
@@ -615,7 +626,9 @@ jump-to-step, a shared link) recomputes effects for the state blob but never
 grants meta, so a shared link cannot hand over the sharer's badges:
 
 - endings gallery ("3/7" on the title screen behind an Extras button;
-  unreached endings show as `???`, reached ones by their title)
+  unreached endings show as `???`, reached ones by their title plus their
+  `shots.py` thumbnail when `src/images/endings/<id>.png` exists - no file,
+  no picture, the title stands alone)
 - achievement toasts (bottom-right, ~4 s, first grant only)
 - returning-reader recap (title-screen line: previous run's node title and
   date plus gallery/achievement counts, shown when `lastRun` exists)
@@ -1202,9 +1215,17 @@ scalar, so it gets its own reads and writes and one type check.
   substitution - specified in 4.11
 - New check: `list_types` (error)
 
+### P8 - tooling wave
+
+- `--diff PATH`: what changed in `story.json` since an older build - nodes
+  added / removed / changed, endings delta - specified in 4.2
+- `shots.py`: auto-screenshot gallery thumbnails (`src/images/endings/<id>.png`,
+  headless, 640x400) with the gallery rendering them - specified in 4.2 / 4.3
+- `?meta=` testing hook so headless checks can see a reached gallery
+
 ### Later / deferred
 
-- threads, return values, `<<script>>`-style moddable JS, storylets, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it), build-diff, auto-screenshot gallery thumbnails
+- threads, return values, `<<script>>`-style moddable JS, storylets, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it)
 
 ## 6. Migration (old stories -> v2)
 
