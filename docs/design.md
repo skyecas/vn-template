@@ -79,6 +79,7 @@ choices:
 | `return` | bool | pop the call stack instead of navigating (early tunnel exit) |
 | `timeout` | float seconds | frontmatter only: starts a countdown when the node's choices appear; on expiry this choice fires (4.5) |
 | `timeoutTo` | node id | with `timeout`: expiry enters this node instead of taking the choice; cannot combine with `call`, `return`, `at` or `chance` other than 100 (4.5) |
+| `then` | line-list | inline-only: the thread body a continue pick plays before the gather (1.3); a frontmatter `then` is `unknown_keys` |
 
 `chance` is a pure offer predicate over the state blob - seeded rng, node id, choice index, visit number - so render and replay derive the same roll without writing to state; a failed roll hides the choice exactly like a false `if`. `fallback` choices render as ordinary buttons while any non-fallback choice is visible; when only fallbacks remain the node offers no buttons and the first fallback is taken on advance. `timeout`/`timeoutTo` are frontmatter-only - one `timeout` per part (`duplicate_timeout`), and an inline block that lists them is a build error.
 
@@ -104,9 +105,46 @@ You hold your breath and move.
 - Same choice grammar as frontmatter (label/to/at/if/effects/once/chance/fallback/call/return);
   labels stay unique across the whole node. Frontmatter `choices:` remain the node's
   end-of-node offering and are unchanged. The two keys a block does not take are
-  `timeout` and `timeoutTo` - clocks belong to the end-of-node offering (4.5).
+  `timeout` and `timeoutTo` - clocks belong to the end-of-node offering (4.5);
+  the one key a block adds is `then` (below), inline-only.
 - **`to` omitted = continue:** effects apply, the rest of the node's lines reveal as if
   nothing happened (the small-effect case: stat pokes, a line of changed dialogue).
+- **`then:` = thread (weave):** a continue choice may carry `then`, its thread body -
+  a YAML block scalar (`|`) of lines lexed exactly like node text (markers, `/if`,
+  braces, macros; 1.6-1.8):
+
+  ```markdown
+  /choices
+  - label: Slip past him
+    effects:
+      - sneaked_past
+    then: |
+      You ease around the sleeping guard.
+      /if sneaked_past
+      The corridor lies quiet.
+      /endif
+  - label: Wake him
+    to: caught
+  /endchoices
+
+  You hold your breath and move.
+  ```
+
+  The lines after `/endchoices` are the **gather**: they resume for everyone, once
+  the thread (or nothing, for a choice without `then`) has played.
+  - `then` needs a plain continue: combined with `to`, `return`, `call` or `at` it
+    is a build error naming the `/choices` line - an exit has no gather to resume,
+    and a landing cannot know which thread ran. `/anchor` inside a thread body is a
+    build error for the same reason.
+  - thread `fx` do not run at node entry (the entry walk skips `choices` tokens);
+    they run at pick time (2.3), so state moves only when the thread is taken; pov
+    colours for povs a thread names assign then too.
+  - nested `/choices` inside a thread are allowed and take block positions in source
+    order (the shared counter); they offer when the walk reaches them inside the
+    thread, and their records append to the same step.
+  - replay is unchanged (2.2): records stay `{b,c}` and the thread is found from the
+    recorded choice; an empty visible set still passes through with no buttons and
+    no thread.
 - **`to` present = exit:** the remaining lines are never shown, live or on replay; the
   transition runs exactly like an end-of-node pick. `return: true` pops a tunnel early
   from mid-passage the same way.
@@ -260,7 +298,7 @@ list op.
 | `/hide <name>` / `/hide all` | P4: take one sprite, or the whole stage, off screen (4.7) |
 | `/voice <file>` / `/voice none` | P4: set the typewriter blip for the lines that follow (4.8) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
-| `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers |
+| `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
 
 **Inline / brace rules** (single rule: `{` + bare name = variable; anything else = block):
 
@@ -497,7 +535,7 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
 4. Fresh entry only: pick variant (stored index wins), apply node `effects`, walk lines applying visible `fx` in source order, `visits++`
 5. Return/resume transitions **skip step 4's effects and variant pick**
 
-**Inline picks** (mid-node): the record is appended to `state.inline[currentStep]` (2.2) and, for an exit-flavor pick, the target is appended to `path` like a normal choice; a continue-flavor pick changes no path entry. Render then either cuts the remaining lines (exit) or reveals them (continue) from the recorded position.
+**Inline picks** (mid-node): the record is appended to `state.inline[currentStep]` (2.2) and, for an exit-flavor pick, the target is appended to `path` like a normal choice; a continue-flavor pick changes no path entry. A pick carrying a `then` thread walks the thread body right after the choice's effects and before the record: `fx` apply in source order and pov colours assign, through the same walk as step 4 over the thread's lines only (entry never walked them). Render then either cuts the remaining lines (exit) or reveals them (continue) from the recorded position - a continue with a thread draws the thread in place first, then the gather resumes.
 
 **Anchors:** a choice carrying `at:` sets `state.anchors` on the fresh entry it leads to (2.2); any other entry clears that step's anchor. The anchor only redirects display - entry effects and `visits` run the same either way.
 
@@ -545,6 +583,7 @@ TokenIR   : Lit | Var | Marker(k,v) | If(cond, then, else) | Alt(mode, branches)
            # line-entries (same shape as lines); see 1.6
 ChoiceIR  : label, to(+at), cond(CondAST|None), effects, once, chance, fallback, call, return
            # `at` = anchor name or null; `to` null + no return = continue-flavor inline
+           # `then` (inline-only) = thread body, a line-list shaped like VariantIR.lines (1.3)
 CondAST   : Truth | Not | And/Or(args) | Cmp(lhs,cmp,rhs) | Visits(id) | Count(min,max,args)
 EffectIR  : Set | Clear | Assign | Add | Roll | Unlock
 ```
@@ -587,6 +626,12 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `anchor_duplicate` | error | two `/anchor <name>` markers with the same name in one node |
 | `missing_sprites` | error | `/show` or `/expr` naming a sprite with no file in `src/sprites/`, or a value that tries to leave the folder (4.7) |
 | `choices_from_clash` (extended) | error | duplicate labels after merging, now across frontmatter, `choices_from`, and every inline block in the node |
+
+Weave (`then`, 1.3) adds no checks: its violations fail at lex time. A
+frontmatter `then` reports under `unknown_keys`; `then` with `to`/`return`/
+`call`/`at`, an `/anchor` inside a thread, or a malformed thread line are
+build errors naming the `/choices` line, and an unbalanced `/if` or nested
+`/choices` in a thread reports under `conditional_blocks` like anywhere else.
 
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
 (these are design 2.x facts, pinned here so the check and the player agree):
@@ -1295,9 +1340,19 @@ scalar, so it gets its own reads and writes and one type check.
 - 66 checks total (64 + `storylet_pool` + `storylet_orphan`); a story with
   no `storylet:`/`storylets:` keys passes untouched
 
+### P10 - weave
+
+- `then:` thread bodies on plain continue inline choices + the gather (every
+  line after `/endchoices`) - specified in 1.3, pick-time walk in 2.3
+- No new checks (66 total) and no state-format change: `then` violations are
+  lex-time build errors, records stay `{b,c}` (2.2)
+- Walkers (checks, translate, diff, render, sim) descend into thread bodies;
+  thread msgids reference the block's `/choices` line
+- Demo `story/weave-*.md`
+
 ### Later / deferred
 
-- threads, return values, `<<script>>`-style moddable JS, weave/gathers, full Ren'Py-style rollback (jump-to-step approximates it)
+- threads, return values, `<<script>>`-style moddable JS, full Ren'Py-style rollback (jump-to-step approximates it)
 
 ## 6. Migration (old stories -> v2)
 
