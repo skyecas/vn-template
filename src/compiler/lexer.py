@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,6 +49,7 @@ class LexResult:
     lines: list[list[dict]]
     block_error: str | None = None
     unknown: list[str] | None = None  # inline choice keys outside CHOICE_KEYS
+    block_count: int = 0  # /choices blocks lexed, threads included (design 1.3)
 
 
 def _mk(kind: str, value: str) -> dict:
@@ -245,6 +246,7 @@ def lex_line(text: str) -> list[dict] | None:
 
 
 # keys an inline choice may carry (design 1.3): the frontmatter set plus `at`
+# and the inline-only `then` thread body
 INLINE_CHOICE_KEYS = {
     "label",
     "to",
@@ -256,6 +258,7 @@ INLINE_CHOICE_KEYS = {
     "fallback",
     "call",
     "return",
+    "then",
 }
 
 
@@ -263,11 +266,13 @@ def _parse_inline_choices(
     block_lines: list[tuple[int, str]],
     block_line: int,
     unknown: list[str],
+    lex_thread: Callable[[str, int], list[list[dict]]],
 ) -> list[dict]:
     """YAML choice list between /choices and /endchoices -> emitted dicts
 
     Same grammar as frontmatter choices (design 1.3) but `to` may be omitted
-    (continue flavor); every error names the /choices line it came from.
+    (continue flavor) and `then` lexes a thread body through `lex_thread`;
+    every error names the /choices line it came from.
     """
     text = "\n".join(raw for _, raw in block_lines)
     try:
@@ -301,6 +306,14 @@ def _parse_inline_choices(
             )
         if call and not target:
             raise ValueError(f"line {block_line}: choice {i + 1} call needs a to")
+        then_raw = entry.get("then")
+        if then_raw is not None and (target or at or call or returns):
+            # an exit has no gather to resume and a landing cannot know which
+            # thread ran (design 1.3)
+            raise ValueError(
+                f"line {block_line}: choice {i + 1} `then` needs a plain "
+                "continue (no to, at, call or return)"
+            )
         for key in entry:
             if key not in INLINE_CHOICE_KEYS:
                 unknown.append(f"inline choice {i + 1} key {key!r}")
@@ -347,6 +360,26 @@ def _parse_inline_choices(
             choice["effects"] = effects
         if at:
             choice["at"] = str(at)
+        if then_raw is not None:
+            if isinstance(then_raw, list):
+                then_text = "\n".join(str(item) for item in then_raw)
+            elif isinstance(then_raw, str):
+                then_text = then_raw
+            else:
+                raise TypeError(
+                    f"line {block_line}: choice {i + 1} then must be text "
+                    "or a list of lines"
+                )
+            for raw in then_text.splitlines():
+                if ANCHOR_PATTERN.match(raw.strip()):
+                    # the landing cannot know which thread ran (design 1.3)
+                    raise ValueError(
+                        f"line {block_line}: choice {i + 1} /anchor cannot "
+                        "appear inside a then body"
+                    )
+            thread = lex_thread(then_text, block_line)
+            if thread:
+                choice["then"] = thread
         choices.append(choice)
 
     labels = [c["label"] for c in choices]
@@ -359,12 +392,15 @@ def iter_inline_choices(lines: list[list[dict]]) -> Iterator[dict]:
     """every inline choice dict in a token line-list (design 1.3)
 
     descends through /if and alt branches, so a block behind a condition is
-    still visible to the checks
+    still visible to the checks, and into `then` threads for nested blocks
     """
     for line in lines:
         for token in line:
             if token["t"] == "choices":
                 yield from token["choices"]
+                for choice in token["choices"]:
+                    if choice.get("then"):
+                        yield from iter_inline_choices(choice["then"])
             elif token["t"] == "if":
                 yield from iter_inline_choices(token["then"])
                 yield from iter_inline_choices(token["else"])
@@ -391,17 +427,18 @@ def lex_body(
     body_lines: list[tuple[int, str]],
     node_file: Path | None = None,
     origins: list[Path] | None = None,
+    block_count: int = 0,
 ) -> LexResult:
     """whole body: /if blocks nest into if tokens, everything else in order
 
     line numbers are the origin lines of whichever file each line came from
-    (design 1.8), so a bad line inside an include names that file
+    (design 1.8), so a bad line inside an include names that file;
+    `block_count` carries the /choices numbering across `then` threads (1.3)
     """
     lines: list[list[dict]] = []
     stack: list[dict] = []
     error: str | None = None
     unknown: list[str] = []
-    block_count = 0  # choices blocks in source order -> stable `b` (design 2.2)
 
     def current() -> list[list[dict]]:
         return (
@@ -409,6 +446,21 @@ def lex_body(
             if stack and stack[-1]["seen_else"]
             else (stack[-1]["then"] if stack else lines)
         )
+
+    def lex_thread(text: str, at_line: int) -> list[list[dict]]:
+        """one choice's `then` body: same grammar, shared block counter (1.3)
+
+        thread lines report the /choices line they hang on; structural errors
+        fold into this body's block_error so they keep their check
+        """
+        nonlocal block_count, error
+        thread = [(at_line, raw) for raw in text.splitlines()]
+        result = lex_body(thread, node_file=node_file, block_count=block_count)
+        block_count = result.block_count
+        if result.block_error:
+            error = error or f"line {at_line}: {result.block_error}"
+        unknown.extend(result.unknown or [])
+        return result.lines
 
     index = 0
     while index < len(body_lines):
@@ -455,14 +507,21 @@ def lex_body(
             continue
         if CHOICES_PATTERN.match(stripped):
             # an inline choice block: the YAML between the markers is one token
-            # at this text position (design 1.3)
+            # at this text position (design 1.3); a `then` thread may nest its
+            # own block, so the collection counts depth to its real close
             block: list[tuple[int, str]] = []
             cursor = index + 1
             closed = False
+            depth = 0
             while cursor < len(body_lines):
-                if ENDCHOICES_PATTERN.match(body_lines[cursor][1].strip()):
-                    closed = True
-                    break
+                nested = body_lines[cursor][1].strip()
+                if CHOICES_PATTERN.match(nested):
+                    depth += 1
+                elif ENDCHOICES_PATTERN.match(nested):
+                    if depth == 0:
+                        closed = True
+                        break
+                    depth -= 1
                 block.append(body_lines[cursor])
                 cursor += 1
             if not closed:
@@ -471,9 +530,12 @@ def lex_body(
                 )
                 index = len(body_lines)  # swallow the rest; block_error fails it
                 continue
-            choices = _parse_inline_choices(block, line_no, unknown)
-            current().append([{"t": "choices", "b": block_count, "choices": choices}])
+            # the block takes its position first, so a thread's nested blocks
+            # number after it in source order (design 1.3)
+            position = block_count
             block_count += 1
+            choices = _parse_inline_choices(block, line_no, unknown, lex_thread)
+            current().append([{"t": "choices", "b": position, "choices": choices}])
             index = cursor + 1
             continue
         try:
@@ -499,4 +561,9 @@ def lex_body(
             "else": frame["else"],
         }
         current().append([token])
-    return LexResult(lines=lines, block_error=error, unknown=unknown)
+    return LexResult(
+        lines=lines,
+        block_error=error,
+        unknown=unknown,
+        block_count=block_count,
+    )

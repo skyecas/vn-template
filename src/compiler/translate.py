@@ -93,7 +93,10 @@ def entry_msgids(entry: list) -> list[str]:
 
 
 def _iter_choice_blocks(lines: list) -> list[dict]:
-    """every inline /choices block, in source order (design 1.3)"""
+    """every inline /choices block, in source order (design 1.3)
+
+    descends into `then` threads, where a nested block lives
+    """
     blocks: list[dict] = []
     for entry in lines or []:
         if len(entry) == 1 and entry[0].get("t") == "if":
@@ -101,6 +104,9 @@ def _iter_choice_blocks(lines: list) -> list[dict]:
             blocks += _iter_choice_blocks(entry[0].get("else") or [])
         elif len(entry) == 1 and entry[0].get("t") == "choices":
             blocks.append(entry[0])
+            for choice in entry[0].get("choices") or []:
+                if choice.get("then"):
+                    blocks += _iter_choice_blocks(choice["then"])
     return blocks
 
 
@@ -138,7 +144,9 @@ def _variant_ref(variant: VariantIR) -> str:
 def _variant_messages(variant: VariantIR, messages: Messages) -> None:
     """body lines, /message-title markers and inline choice labels (4.9)"""
     block_refs: dict[int, str] = {}
-    in_choices = False
+    # /choices nests inside a `then` thread, so the scan tracks depth and
+    # counts every block in source order to match the lexer's numbering (1.3)
+    depth = 0
     block = -1
 
     for index, (line_no, raw) in enumerate(variant.src):
@@ -150,14 +158,14 @@ def _variant_messages(variant: VariantIR, messages: Messages) -> None:
         )
         ref = f"{origin}:{line_no}"
         if CHOICES_PATTERN.match(stripped):
-            in_choices = True
+            depth += 1
             block += 1
             block_refs[block] = ref
             continue
         if ENDCHOICES_PATTERN.match(stripped):
-            in_choices = False
+            depth = max(0, depth - 1)
             continue
-        if in_choices or CONTROL_PATTERN.match(stripped):
+        if depth or CONTROL_PATTERN.match(stripped):
             continue  # the YAML labels are read from the token tree below
         try:
             tokens = lex_line(raw)
@@ -182,6 +190,24 @@ def _variant_messages(variant: VariantIR, messages: Messages) -> None:
         ref = block_refs.get(choice_block.get("b", -1), _variant_ref(variant))
         for choice in choice_block.get("choices") or []:
             messages.body(str(choice.get("label", "")), ref)
+            # thread lines: the token tree is the only place they show (the
+            # src scan skips the YAML), referenced by their block's line (1.3)
+            for entry in choice.get("then") or []:
+                try:
+                    keys = entry_msgids(entry)
+                except TooManyRenderings as e:
+                    raise ValueError(
+                        f"{ref}: a thread line expands past {MAX_RENDERINGS} "
+                        f"renderings ({e.count}); split it into several lines"
+                    ) from None
+                for key in keys:
+                    messages.body(key, ref)
+                if (
+                    len(entry) == 1
+                    and entry[0].get("t") == "mk"
+                    and entry[0].get("k") == "messageTitle"
+                ):
+                    messages.body(entry[0].get("v", ""), ref)
 
 
 def collect_messages(parts: dict[str, NodeIR]) -> Messages:

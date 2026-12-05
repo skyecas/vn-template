@@ -550,8 +550,16 @@ def find_inline_block(lines: list | None, b: int) -> dict[str, Any] | None:
         if len(entry) != 1:
             continue
         token = entry[0]
-        if token.get("t") == "choices" and token.get("b") == b:
-            return token
+        if token.get("t") == "choices":
+            if token.get("b") == b:
+                return token
+            # a `then` thread may hold a nested block (design 1.3)
+            for choice in token.get("choices") or []:
+                if choice.get("then"):
+                    found = find_inline_block(choice["then"], b)
+                    if found:
+                        return found
+            continue
         if token.get("t") == "if":
             found = find_inline_block(token.get("then"), b) or find_inline_block(
                 token.get("else"), b
@@ -673,7 +681,24 @@ def next_inline_block(
                 if b in passed:
                     continue
                 records = state["inline"][step]
-                if isinstance(records, list) and any(r["b"] == b for r in records):
+                record = (
+                    next((r for r in records if r["b"] == b), None)
+                    if isinstance(records, list)
+                    else None
+                )
+                if record:
+                    # already fired: a continue's thread may still hold an
+                    # unfired nested block the display would reach (1.3)
+                    index = record.get("c")
+                    choice = (
+                        token["choices"][index]
+                        if isinstance(index, int) and 0 <= index < len(token["choices"])
+                        else None
+                    )
+                    if choice and choice.get("then"):
+                        found = walk(choice["then"])
+                        if found:
+                            return found
                     continue
                 visible = [
                     c
@@ -918,6 +943,22 @@ def apply_transition(
                 nxt["used"].append(key)
         for effect in choice.get("effects") or []:
             apply_effect(effect, nxt)
+        if choice.get("then"):
+            # a thread's fx and pov colours run at pick time, after the
+            # choice's effects and before the record (design 2.3); the entry
+            # walk never descended into the block's lines
+            visit_number = max(0, nxt["visits"].get(node_id, 1) - 1)
+            walk_line_list(
+                choice["then"],
+                nxt,
+                node_id,
+                visit_number,
+                lambda token: (
+                    assign_pov_colour(nxt, token["v"], variant.get("pov"))
+                    if token.get("k") in {"pov", "message", "messageUnsent"}
+                    else None
+                ),
+            )
         if choice.get("return") and not nxt["call"]:
             # effects ran first; an empty stack discards the pick (1.9)
             return nxt, steps
@@ -1230,7 +1271,13 @@ def display_lines(
                 if isinstance(index, int) and 0 <= index < len(token["choices"])
                 else None
             )
-            return bool(choice and (choice.get("to") or choice.get("return")))
+            if choice and (choice.get("to") or choice.get("return")):
+                return True
+            if choice and choice.get("then"):
+                # the recorded thread draws in place, then the gather resumes;
+                # a nested block inside it can still stop the display (1.3)
+                return render_line_list(choice["then"])
+            return False
         variant_index = variant_index_for(state, node, step)
         return any(
             inline_choice_visible(

@@ -64,6 +64,10 @@ def iter_conds(lines: list) -> Iterator[dict]:
             elif token["t"] == "alt":
                 for branch in token["branches"]:
                     yield from iter_conds(branch)
+            elif token["t"] == "choices":
+                for choice in token["choices"]:
+                    if choice.get("then"):
+                        yield from iter_conds(choice["then"])
 
 
 def variant_conds(variant: VariantIR) -> Iterator[dict]:
@@ -144,6 +148,10 @@ def iter_fx(lines: list) -> Iterator[dict]:
             elif token["t"] == "alt":
                 for branch in token["branches"]:
                     yield from iter_fx(branch)
+            elif token["t"] == "choices":
+                for choice in token["choices"]:
+                    if choice.get("then"):
+                        yield from iter_fx(choice["then"])
 
 
 def iter_inputs(lines: list) -> Iterator[dict]:
@@ -158,6 +166,10 @@ def iter_inputs(lines: list) -> Iterator[dict]:
             elif token["t"] == "alt":
                 for branch in token["branches"]:
                     yield from iter_inputs(branch)
+            elif token["t"] == "choices":
+                for choice in token["choices"]:
+                    if choice.get("then"):
+                        yield from iter_inputs(choice["then"])
 
 
 def iter_var_names(lines: list) -> Iterator[str]:
@@ -172,6 +184,10 @@ def iter_var_names(lines: list) -> Iterator[str]:
             elif token["t"] == "alt":
                 for branch in token["branches"]:
                     yield from iter_var_names(branch)
+            elif token["t"] == "choices":
+                for choice in token["choices"]:
+                    if choice.get("then"):
+                        yield from iter_var_names(choice["then"])
 
 
 def _effect_writes(parts: dict[str, NodeIR]) -> set[str]:
@@ -486,6 +502,12 @@ def _set_sites(parts: dict[str, NodeIR]) -> list[tuple[str, list[dict]]]:
                 elif token["t"] == "alt":
                     for branch in token["branches"]:
                         walk(branch, guards)
+                elif token["t"] == "choices":
+                    # a thread's fx run at pick time, under its own gate (1.3)
+                    for choice in token["choices"]:
+                        if choice.get("then"):
+                            gate = [choice["if"]] if choice.get("if") else []
+                            walk(choice["then"], guards + gate)
 
     for path in parts.values():
         for part in path.variants:

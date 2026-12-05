@@ -251,6 +251,30 @@ You hold your breath and move.
 
 See `story/inline-test.md` for both flavors and landings.
 
+## Weave (threads and gathers)
+
+A continue choice in an inline block may carry `then`, a thread of its own text that plays
+before the gather - the lines after `/endchoices` - resumes for everyone:
+
+```markdown
+/choices
+- label: Slip past him
+  effects:
+    - sneaked_past
+  then: |
+    You ease around the sleeping guard.
+/endchoices
+
+The brazier crackles at your back: the gather picks up here
+```
+
+The body is ordinary node text: markers, `/if`, macros and even nested `/choices` blocks
+work inside it, and a nested block offers where the walk reaches it. `then` needs a plain
+continue - with `to`, `return`, `call` or `at`, or an `/anchor` inside the thread, the
+build fails; a frontmatter `then` is `unknown_keys`. Thread `fx` run when the pick
+happens, not at entry, so state moves only when the thread is taken; replay needs nothing
+new, the record finds the thread. See `story/weave-test.md`.
+
 ## Includes and macros
 
 A paragraph, a greeting, a weather beat - written once and spliced into every page that

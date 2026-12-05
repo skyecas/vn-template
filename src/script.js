@@ -641,6 +641,13 @@ function findInlineBlock(lines, b) {
         for (const token of entry) {
             if (token.t === "choices") {
                 if (token.b === b) return token;
+                // a `then` thread may hold a nested block (design 1.3)
+                for (const choice of token.choices) {
+                    if (choice.then) {
+                        const found = findInlineBlock(choice.then, b);
+                        if (found) return found;
+                    }
+                }
             } else if (token.t === "if") {
                 const found = findInlineBlock(token.then, b) || findInlineBlock(token.else, b);
                 if (found) return found;
@@ -868,6 +875,17 @@ function applyTransition(state, action) {
         }
         if (choice.effects) {
             for (const effect of choice.effects) applyEffect(effect, next);
+        }
+        if (choice.then) {
+            // a thread's fx and pov colours run at pick time, after the
+            // choice's effects and before the record (design 2.3); the entry
+            // walk never descended into the block's lines
+            const visitNumber = Math.max(0, (next.visits[nodeId] || 1) - 1);
+            walkLineList(choice.then, next, nodeId, visitNumber, token => {
+                if (token.k === "pov" || token.k === "message" || token.k === "messageUnsent") {
+                    assignPovColour(next, token.v, variant.pov);
+                }
+            });
         }
         if (choice.return && !next.call.length) {
             // effects ran first; an empty stack discards the pick (1.9)
@@ -2298,6 +2316,11 @@ async function renderInlineChoices(block, ctx) {
         if (choice && !visible.includes(record.c)) visible.push(record.c);
         visible.sort((a, b) => a - b);
         await renderInlineButtons(block, visible, ctx, { live: false, selected: record.c });
+        if (choice && choice.then) {
+            // the recorded thread draws in place, then the gather resumes (1.3)
+            await renderLineList(choice.then, ctx);
+            if (ctx.stopped) return "stop";
+        }
         return choice && (choice.to || choice.return) ? "stop" : undefined;
     }
 
@@ -2329,7 +2352,21 @@ async function renderInlineChoices(block, ctx) {
             picked = false; // the gate closed under us: keep waiting
             return;
         }
-        settle(result.steps.length > 1 ? "stop" : "continue");
+        if (result.steps.length > 1) {
+            settle("stop"); // an exit (or early return): the target draws next
+            return;
+        }
+        const choice = block.choices[c];
+        if (choice && choice.then) {
+            // the thread draws before the gather resumes (design 1.3); a
+            // nested block inside it can park or stop the walk
+            textRevealing = true;
+            renderLineList(choice.then, ctx).then(() => {
+                settle(ctx.stopped ? "stop" : "continue");
+            });
+            return;
+        }
+        settle("continue");
     };
     const ticket = {
         fallbackOnly,

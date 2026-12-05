@@ -1,0 +1,37 @@
+---
+title: The guard's post
+choices_from: _shared/menu
+---
+
+A guard dozes beside a brazier at the mouth of the pass. His purse hangs loose and his attention does not
+
+/choices
+- label: Slip past him
+  effects:
+    - sneaked_past
+  then: |
+    You ease around the sleeping guard without a sound
+    /set slipped_by
+    /choices
+    - label: Pocket his dropped coin
+      effects:
+        - gold = 5
+      then: |
+        The coin warms in your palm
+    /endchoices
+- label: Wake him
+  to: weave-after
+- label: Hold your breath and walk on
+/endchoices
+
+The brazier crackles at your back: the gather picks up here for every path
+
+/if slipped_by
+You are past the post before the ember dies
+/endif
+
+/if sneaked_past
+The road ahead lies quiet while the guard sleeps on
+/else
+The guard stirs as you pass, then settles again
+/endif
