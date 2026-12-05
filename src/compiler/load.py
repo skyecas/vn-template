@@ -8,6 +8,7 @@ from typing import Any
 
 from .conditions import parse_condition
 from .effects import EffectError, parse_effect
+from .emit import node_title
 from .expand import expand_body
 from .frontmatter import body_start_line, parse_markdown
 from .ir import PRESENTATION_KEYS, ChoiceIR, NodeIR, VariantIR
@@ -39,6 +40,8 @@ NODE_KEYS = {
     "music",
     "choices",
     "choices_from",
+    "storylets",
+    "storylet",
 }
 CHOICE_KEYS = {
     "label",
@@ -185,6 +188,95 @@ def load_choices_from(
     return merged
 
 
+STORYLET_KEYS = {"when", "weight", "label"}
+
+
+def parse_storylet(raw: Any, unknown: list[str]) -> dict | None:
+    """the storylet: block - how this node offers itself (design 1.10)"""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise TypeError("storylet must be a mapping with when/weight/label")
+    for key in raw:
+        if key not in STORYLET_KEYS:
+            unknown.append(f"storylet key {key!r}")
+    weight = raw.get("weight", 10)
+    if not isinstance(weight, int) or isinstance(weight, bool):
+        raise TypeError("storylet weight must be an integer")
+    label = raw.get("label")
+    if label is not None and not isinstance(label, str):
+        raise ValueError("storylet label must be a string")
+    return {
+        "when": parse_condition(raw.get("when")),
+        "weight": weight,
+        "label": label,
+    }
+
+
+def parse_storylets(raw: Any) -> list[str]:
+    """the storylets: pool on a node (design 1.10)"""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise TypeError("storylets must be a list of node ids")
+    ids = []
+    for i, entry in enumerate(raw):
+        if not isinstance(entry, str) or not entry:
+            raise ValueError(f"storylet {i + 1} must be a node id string")
+        ids.append(entry)
+    return ids
+
+
+def expand_storylets(parts: dict[str, NodeIR]) -> None:
+    """pools become generated choices, weight-sorted at the front (design 1.10)
+
+    Compile-time so story.json, the renderer and the simulator only ever see
+    ordinary choices: cond = the block's when, once = consumed after picking.
+    """
+    for node in parts.values():
+        pool: list[str] = []
+        for variant in node.variants:
+            for target in variant.storylets:
+                if target not in pool:
+                    pool.append(target)
+        if not pool:
+            continue
+        # a missing id stays ungenerated; invalid_links reports the pool entry
+        known = [target for target in pool if target in parts]
+        # stable sort: descending weight, ties keep pool order
+        ordered = sorted(
+            known,
+            key=lambda target: (parts[target].storylet or {}).get("weight", 10),
+            reverse=True,
+        )
+        for variant in node.variants:
+            generated = []
+            for target in ordered:
+                block = parts[target].storylet or {}
+                label = block.get("label") or node_title(parts[target]) or target
+                generated.append(
+                    ChoiceIR(
+                        label=label,
+                        target=target,
+                        file=variant.filepath,
+                        line=variant.line,
+                        cond=block.get("when"),
+                        once=True,
+                    )
+                )
+            labels = [choice.label for choice in variant.choices] + [
+                entry["label"] for entry in iter_inline_choices(variant.lines)
+            ]
+            for choice in generated:
+                if choice.label in labels:
+                    raise ValueError(
+                        f"{variant.filepath}: storylet label {choice.label!r} "
+                        "duplicates an existing choice label"
+                    )
+                labels.append(choice.label)
+            variant.choices = generated + variant.choices
+
+
 def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
     """sets/clear/vars frontmatter -> one effects list (design 1.2/1.5)"""
     effects: list[dict] = []
@@ -283,6 +375,8 @@ def find_parts() -> dict[str, NodeIR]:
                         "choices must have unique labels (incl. choices_from)"
                     )
             effects = parse_front_effects(metadata, f)
+            storylet = parse_storylet(metadata.get("storylet"), unknown)
+            storylets = parse_storylets(metadata.get("storylets"))
         except (ValueError, TypeError) as e:
             raise ValueError(f"{f}: {e}") from e
 
@@ -319,6 +413,7 @@ def find_parts() -> dict[str, NodeIR]:
             block_error=lexed.block_error,
             choices=choices,
             effects=effects,
+            storylets=storylets,
             unknown_keys=unknown,
             expand_errors=expand_errors,
             revisit=bool(metadata.get("revisit", True)),
@@ -341,6 +436,9 @@ def find_parts() -> dict[str, NodeIR]:
             node.next = str(metadata["next"])
         if node.next_if is None and metadata.get("if") is not None:
             node.next_if = parse_condition(metadata.get("if"))
+        if storylet is not None and node.storylet is None:
+            node.storylet = storylet  # first declaration wins across variants (1.10)
         debug(f"added {f.name} to {pathname}")
 
+    expand_storylets(parts)
     return parts

@@ -310,6 +310,12 @@ def invalid_links(parts: dict[str, NodeIR]) -> list[VariantIR]:
             bad = broken_next
             if broken_next:
                 debug(f"{part.pathname}: next {path.next} was not in {parts.keys()}")
+            for target in part.storylets:
+                if target not in parts:
+                    debug(
+                        f"{part.pathname}: storylet {target} was not in {parts.keys()}"
+                    )
+                    bad = True
             for choice in all_choices(part):
                 edges = choice_edges(choice)
                 if any(edge not in parts for edge in edges):
@@ -1722,4 +1728,40 @@ def anchor_duplicate(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 dupes = sorted({name for name in names if names.count(name) > 1})
                 nodes.append(part)
                 debug(f"{part.pathname}: duplicate /anchor: {', '.join(dupes)}")
+    return nodes
+
+
+def storylet_pool(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """pool entries must target nodes carrying a storylet: block (design 1.10)"""
+    nodes = []
+    for path in parts.values():
+        for part in path.variants:
+            bad = [
+                target
+                for target in part.storylets
+                if target in parts and parts[target].storylet is None
+            ]
+            if bad:
+                debug(
+                    f"{part.pathname}: pools {', '.join(bad)} without a storylet block"
+                )
+                nodes.append(part)
+    return nodes
+
+
+def storylet_orphan(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """storylet content no pool ever surfaces (design 1.10)"""
+    pooled = {
+        target
+        for path in parts.values()
+        for part in path.variants
+        for target in part.storylets
+    }
+    nodes = []
+    for path in parts.values():
+        if path.storylet is None or path.id in pooled:
+            continue
+        for part in path.variants:
+            debug(f"{part.pathname}: storylet is never pooled anywhere")
+            nodes.append(part)
     return nodes

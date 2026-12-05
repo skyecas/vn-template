@@ -53,4 +53,8 @@ choices:
       to: fairmath-test
     - label: How do I hold items in a list
       to: list-test
+    - label: How do storylets pick content
+      to: storylet-hub
+      effects:
+          - gold = 20
 ---

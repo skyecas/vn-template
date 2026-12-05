@@ -1292,6 +1292,8 @@ scalar, so it gets its own reads and writes and one type check.
   expanded into generated choices at compile time - specified in 1.10
 - New checks: `storylet_pool` (error), `storylet_orphan` (warning);
   `invalid_links` covers pool entries
+- 66 checks total (64 + `storylet_pool` + `storylet_orphan`); a story with
+  no `storylet:`/`storylets:` keys passes untouched
 
 ### Later / deferred
 

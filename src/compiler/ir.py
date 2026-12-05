@@ -41,6 +41,7 @@ class VariantIR:
     block_error: str | None = None
     choices: list[ChoiceIR] = field(default_factory=list)
     effects: list[dict] = field(default_factory=list)
+    storylets: list[str] = field(default_factory=list)  # pooled ids (1.10)
     unknown_keys: list[str] = field(default_factory=list)
     expand_errors: list[tuple[str, str]] = field(default_factory=list)
     revisit: bool = True
@@ -73,6 +74,8 @@ class NodeIR:
     chapter: str | None = None
     next: str | None = None
     next_if: dict | None = None
+    # how this node offers itself: {when, weight, label} or None (design 1.10)
+    storylet: dict | None = None
 
     @property
     def revisit(self) -> bool:

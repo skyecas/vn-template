@@ -101,6 +101,8 @@ The text of the node goes here.
 | `end: true` | marks a node as an ending (it should have no choices) |
 | `choices:` | list of choices, see below; empty or missing = dead end |
 | `choices_from:` | path of a `_` file whose `choices:` are appended after this node's own; see Shared menus below |
+| `storylet:` | makes this node storylet content (`when` / `weight` / `label`); see Storylets below |
+| `storylets:` | list of storylet node ids this node pools as generated choices; see Storylets below |
 | `sets:` | flags raised while this node is on screen, a name or a list of names |
 | `clear:` | flag or var names deleted when this node is entered, a name or a list of names |
 | `vars:` | numeric variables set on entry, a `name: value` map; see Variables below |
@@ -450,6 +452,30 @@ reaches a relational operator. The `list_types` check rejects a name written bot
 a scalar, a list read through a comparison, and a `has`/`count()` read nothing ever writes as one.
 See `story/list-test.md`.
 
+## Storylets
+
+A node with a `storylet:` block is content that offers itself instead of being hand-wired:
+
+```yaml
+storylet:
+    when: gold >= 5   # condition (all 4 levels); omitted = always offered
+    weight: 30        # integer, default 10; higher sorts first
+    label: Bribe the guard   # the generated choice's text; default is the title
+```
+
+A node with `storylets: [id, ...]` is a pool: at build time it gains one generated choice per
+entry, sorted by weight descending (ties keep pool order) and placed above its authored and
+`choices_from` choices, so the shared menu stays at the bottom. Generated choices are `once:
+true`, so a consumed storylet never re-offers - Back restores the older snapshot like any other
+`once`. The expansion happens in the compiler, so `story.json`, the renderer, saves, replay,
+`?debug`, `--dot` and `--sim` only ever see ordinary choices; a false `when` hides the choice
+exactly like a choice `if`.
+
+The `storylet_pool` check rejects a pool entry pointing at a node with no `storylet:` block,
+`storylet_orphan` warns about storylet content no pool ever surfaces, and a generated label
+duplicating an existing choice label fails the build like any label clash. See
+`story/storylet-hub.md`.
+
 ## Text input
 
 `/input <var>` on a line of its own stops the reveal and drops a single-line field into the
@@ -672,7 +698,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 64 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 66 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 plus `ruff check` and `ruff format --check`, on every push and pull request, and deploys to
 GitHub Pages from `main`.

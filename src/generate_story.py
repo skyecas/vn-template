@@ -66,6 +66,8 @@ from compiler.checks import (
     single_choice,
     start_end_nodes,
     starting_nodes,
+    storylet_orphan,
+    storylet_pool,
     tunnel_no_end,
     unknown_keys,
     unknown_markers,
@@ -263,6 +265,10 @@ def main() -> int:
             fair_mixed, "fairmath names a write outside 0..100 also moves", False
         ),
         StoryCheck(list_types, "parts mixing list and scalar uses of a name"),
+        StoryCheck(
+            storylet_pool, "storylet pools pointing at nodes with no storylet block"
+        ),
+        StoryCheck(storylet_orphan, "storylet content no pool surfaces", False),
     ]
 
     func_pad = 0
