@@ -68,10 +68,11 @@ choices:
 
 | Key | Type | Meaning |
 |---|---|---|
-| `label` | str | required, unique within the node (incl. merged `choices_from` and every inline block) |
+| `label` | str | required, unique within the node (incl. merged `choices_from` and every inline block); formatted like prose (4.4) |
 | `to` | node id | target; may be omitted when `return: true`, or on an inline choice to continue the node |
 | `at` | anchor name | land partway into `to`'s node at `/anchor <name>` (1.6); requires `to` |
-| `if` | cond | gate; 4 levels (1.4); false = choice hidden |
+| `if` | cond | gate; 4 levels (1.4); false = choice hidden, or locked visible with `lock`'s reason (4.4) |
+| `lock` | str | reason shown with the choice when its `if` fails and nothing else hides it (4.4); requires `if` |
 | `effects` | list | effect grammar entries (1.5), applied at click, before the snapshot |
 | `once` | bool | consumed after picking; recorded in `state.used` as `node:variant:index` |
 | `chance` | int 0-100 | probability of being offered; validator warns if it is the node's only exit |
@@ -103,7 +104,7 @@ The guard dozes at his post.
 You hold your breath and move.
 ```
 
-- Same choice grammar as frontmatter (label/to/at/if/effects/once/chance/fallback/call/return);
+- Same choice grammar as frontmatter (label/to/at/if/lock/effects/once/chance/fallback/call/return);
   labels stay unique across the whole node. Frontmatter `choices:` remain the node's
   end-of-node offering and are unchanged. The two keys a block does not take are
   `timeout` and `timeoutTo` - clocks belong to the end-of-node offering (4.5);
@@ -312,6 +313,7 @@ list op.
 | `/voice <file>` / `/voice none` | P4: set the typewriter blip for the lines that follow (4.8) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
+| `[...]` | echo the choice-response in brackets (4.4); only as the whole line - anywhere else it is literal text |
 
 **Inline / brace rules** (single rule: `{` + bare name = variable; anything else = block):
 
@@ -588,6 +590,7 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
   "rng": {"seed": 41771, "n": 3},
   "call": ["corridor"],
   "inline": [null, [{"b": 0, "c": 1}]],
+  "picks": [null, 1],
   "anchors": [null, "gate-mid"],
   "threads": {"mystery": {"n": 3, "done": false}},
   "povColours": {"alice": "mediumpurple"}
@@ -598,6 +601,7 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
 - `visits` auto-tracked (sequences, `visited()`, recap); `used` = once-only choices; `rng` = seeded (saves reproduce; Python sim and JS can be diff-tested on one seed); `call` = tunnel stack
 - `inline` is an array **parallel to `path`** (like `resume`): entry `i` lists the inline picks fired during step `i` in order (`null`/`[]` when none); each record is `{b, c}` = the block's position in the token stream and the chosen index within it - enough for replay to find the exact choice and its effects. A continue-flavor pick appends to the current step's list (no path entry); an exit-flavor pick also appends a path entry for its target, so its record sits on the step it left. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay as before
 - `anchors` is an array **parallel to `path`** (like `resume`): entry `i` is the `/anchor` name step `i`'s display starts at (`null` = from the top); only a choice's `at:` sets it on the entry it leads to, every other entry clears it. State effects never depend on where display starts (2.3 step 4) - only the visible text does
+- `picks` is an array **parallel to `path`** (like `resume`): entry `i` is the index of the choice that entered step `i`, within that node's variant (`null` for `start`, `advance`, pop, resume and inline-exit steps - an inline exit's response rides the record of the step it left). The choice-response echo reads it (4.4); `computeStepStates` derives it while replaying and prefers the recorded index (mapped into the visible list) over the first-choice-to-the-target guess, so a same-target choice echoes its real label on a shared link. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay falls back to that same first-choice guess, so they echo too; `v` stays 2
 - Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores. A history entry also names the step it was drawn in, so clicking one selects `stepStates[i]` (4.4); from P12 it also carries its own state snapshot when the blob moved, so a same-step click lands on that exact line (4.4)
 - `sanitizeState` validates every field; string values length-capped (URL bloat guard); a list var survives only when every entry is a string or a number (numbers become their text), anything else drops the var; `v` must equal 2 or the state is refused
 
@@ -752,7 +756,7 @@ Final count lands in the README at implementation time.
 | `--check-translations` | per-language report over `src/translations/*.po`: entries, translated, untranslated, and every error with file and line (4.9) |
 | `--diff PATH` | stdout report of what changed between the build just run and an older `story.json`: nodes added / removed / changed (which aspects moved: text, choices, effects, conditions, next, markers, flags) and endings added / removed / retitled |
 | `shots.py` | `src/images/endings/<id>.png` - one thumbnail per catalogue ending, rendered headless at 640x400 from a seeded `?state=` blob; the gallery shows it beside a reached title (4.3) |
-| `?debug` (runtime) | overlay: current node/variant, full state dump, per-choice condition results **with the reason a hidden choice failed** |
+| `?debug` (runtime) | overlay: current node/variant, full state dump, per-choice condition results **with the reason a hidden choice failed**, and every locked (`lock`) choice with its reason |
 | `?meta=` (testing) | base64 JSON meta override, decoded once at boot; a test hook in the `?debug` family for headless gallery checks and screenshots, never emitted into a shared link |
 | `?extras=` (testing) | `1` opens the Extras panel as soon as the title screen is up, so one headless capture shows the gallery |
 
@@ -932,6 +936,63 @@ selects a state the run already produced, like every other reader control.
 - **Reload quirk:** the URL carries the state, not the pause position - a
   reload redraws the node up to the next live pick instead of parking on
   the same line
+
+#### Gating and prose UX (P13)
+
+Four reader-facing pieces: a gate the reader can see and read the reason
+for, labels that format like prose, and an echo of the choice that got
+you here.
+
+- **Locked-visible choices (`lock`):** a choice may carry `lock: <reason>`
+  beside its `if:`; when the `if` is the gate that fails, the button stays
+  on screen - disabled, reason under the label - instead of vanishing. The
+  key pairs with `if` (a `lock` without one is a build error naming the
+  choice, like `call` needs a `to`), and every other gate keeps hiding
+  unchanged: `once` spent, a failed `chance`, a revisit-blocked target and
+  a live `next` all hide a locked choice exactly as they hide any other.
+  Frontmatter and inline choices both take it (1.3); the reason formats
+  like a label (below) and extracts for translations the same way.
+  `lock` is display-only: `visibleChoices` and every transition it feeds
+  stay untouched, so lone-button advance, fallbacks, `once` consumption
+  and timeout expiry behave exactly as today. The renderer adds the
+  disabled button (`.story-choice.locked`) in source order among the
+  clickable ones; every `:not(:disabled)` live-button path skips it, and a
+  node with no clickable choice left renders its ending/restart
+  affordance as it does today (locked buttons are informational, not
+  exits). `?debug` marks them `[~] label (locked: reason)` beside the
+  existing hidden-choice reasons, and the report lists each `lock` choice
+  with its `if` and reason beside the condition analysis (4.2)
+- **Label formatting:** choice labels and lock reasons format like prose:
+  `t()` fills `{var}` on both the translated and untranslated paths (a
+  `{name}` with no value stays literal, the var-token rule), then
+  `marked.parseInline` + `DOMPurify.sanitize` render `*italic*`, `**bold**`,
+  `~~strike~~` and backtick code; raw HTML never reaches the button. The
+  source string stays the translation key (markup included), so
+  translators move the markup with the words. Python mirrors (`play.py`,
+  the simulator) substitute vars and print markup as source. The var
+  collectors scan labels and reasons like text, so `unknown_names` sees
+  an unset label var and `set_but_never_read` stops flagging a var only a
+  label reads
+- **Choice-response echo (`[...]`):** a line whose entire content is
+  `[...]` draws the label of the pick that got you here, in brackets -
+  `[Slip past him]` - rendered like a label (translated, substituted,
+  marked up; brackets are fixed punctuation, so the echo contributes no
+  translation key of its own). The response is the most recent pick at or
+  before the line: the render walk carries it - set at a step's entry
+  from `state.picks` (2.2) when the step was entered by a pick, updated
+  when a pick applies (live, or from a block's record as it is drawn, so
+  a `then` thread and its gather echo the thread's own pick) and
+  inherited across steps an `advance` or pop crossed - so an exit's
+  target inherits the exit pick. A pass that starts mid-route seeds the
+  response by replaying the picks of the steps it does not draw (entry
+  picks then inline records, in order). With no response yet the line
+  draws nothing: a drawing-nothing marker - no text, no history entry,
+  no rollback target. Replay derives `picks` from the blob and prefers
+  the recorded index (mapped into the visible list) over the
+  first-choice-to-the-target guess, so a same-target choice echoes its
+  real label on a shared link
+- **Ship shape:** demo `story/gating-test.md` (a trust gate, interpolated
+  and marked-up labels, echo lines), driver mode `gating`
 
 ### 4.5 Pacing, sharing and the HUD (P3-C)
 
