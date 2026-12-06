@@ -598,7 +598,7 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
 - `visits` auto-tracked (sequences, `visited()`, recap); `used` = once-only choices; `rng` = seeded (saves reproduce; Python sim and JS can be diff-tested on one seed); `call` = tunnel stack
 - `inline` is an array **parallel to `path`** (like `resume`): entry `i` lists the inline picks fired during step `i` in order (`null`/`[]` when none); each record is `{b, c}` = the block's position in the token stream and the chosen index within it - enough for replay to find the exact choice and its effects. A continue-flavor pick appends to the current step's list (no path entry); an exit-flavor pick also appends a path entry for its target, so its record sits on the step it left. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay as before
 - `anchors` is an array **parallel to `path`** (like `resume`): entry `i` is the `/anchor` name step `i`'s display starts at (`null` = from the top); only a choice's `at:` sets it on the entry it leads to, every other entry clears it. State effects never depend on where display starts (2.3 step 4) - only the visible text does
-- Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores. A history entry also names the step it was drawn in, so clicking one selects `stepStates[i]` (4.4)
+- Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores. A history entry also names the step it was drawn in, so clicking one selects `stepStates[i]` (4.4); from P12 it also carries its own state snapshot when the blob moved, so a same-step click lands on that exact line (4.4)
 - `sanitizeState` validates every field; string values length-capped (URL bloat guard); a list var survives only when every entry is a string or a number (numbers become their text), anything else drops the var; `v` must equal 2 or the state is refused
 
 ### 2.3 Transition sequence
@@ -619,7 +619,7 @@ Render receives the finished blob and draws it; it never writes to it.
 
 ### 2.4 Runtime responsibilities
 
-**Does:** load `story.json` + `config.yaml`; own the state blob (URL sync incl. `pushState`/`replaceState`, 3 save slots, popstate, history snapshots, jump-to-step); run the transition function; render token streams through the existing visual machinery; input (advance/reveal, click-to-advance, 1-9 hotkeys, auto-advance, timed choices, panels, toolbar).
+**Does:** load `story.json` + `config.yaml`; own the state blob (URL sync incl. `pushState`/`replaceState`, 3 save slots, popstate, history snapshots, jump-to-step, line-level rollback); run the transition function; render token streams through the existing visual machinery; input (advance/reveal, click-to-advance, 1-9 hotkeys, auto-advance, timed choices, panels, toolbar).
 
 **Stops doing:** parsing any syntax - no marker regexes, no condition regexes, no `{}` logic, no frontmatter awareness.
 
@@ -885,6 +885,51 @@ format or its own restore path.
 - The row reads `Slot i - <title>` over a second line
   `<n> steps - played <h:mm:ss> - saved <locale date time>`; a slot written
   by an older build shows the step count alone
+
+#### Rollback (P12)
+
+Ren'Py-style step-back over the lines themselves, not just the node steps
+jump-to-step already handles. The blob format is unchanged: a rollback
+selects a state the run already produced, like every other reader control.
+
+- **Snapshots:** every `storyHistory` push also clones the render's state
+  when the serialized blob moved since the previous entry (`entry.state`).
+  Plain lines between two state changes share the earlier snapshot, so a
+  rollback that crosses no pick or answer restores byte-identical state.
+  The clone reads `ctx.state` - the step's own object - so a replay
+  rebuilding history for older nodes snapshots those nodes' historical
+  states, not the final one
+- **`rollbackTo(index)`:** resolve the entry's snapshot (walking back to
+  the nearest entry that has one), then the same `restoreState()` a jump
+  uses plus a history target: the re-render rebuilds `storyHistory` from
+  empty and parks the last node's walk the moment it holds `index + 1`
+  entries. The park happens inside `renderLineList` exactly where the walk
+  stood - nested `/if` branches and blocks included - and `clearView`'s
+  generation bump aborts a stale park
+- **Advancing out of a park:** a click (or Space/Enter) re-arms the target
+  one entry further and releases the gate, so each press draws exactly one
+  more line; Skip releases the target entirely and fast-forwards the rest;
+  reaching a live inline block parks there as usual with the gate already
+  spent. The Rollback button and `Ctrl+Z`/`Cmd+Z` (ignored while a form
+  control has focus, like the quicksave keys) also work while parked: each
+  press re-restores one entry further back
+- **Inert while typing:** during an ordinary reveal the key and button do
+  nothing - the reader lets the line finish first. With one entry or fewer,
+  or on the title screen, the button disables
+- **Semantics:** a rollback is a jump in disguise - replay re-derives but
+  grants no meta, `read` never unwinds, the URL pushes the selected state so
+  browser Back walks forward through rollbacks again, and the history panel
+  repaints with everything after the target gone until it re-reveals. Line
+  effects ran at entry (2.3 step 4), so rolling back inside a node undoes
+  picks and input answers, not `/set` lines already applied when the node
+  was entered: the display hides them, the state keeps them
+- **Panel:** a same-step entry older than the newest becomes a rollback
+  target (click, or Enter/Space: still a `role="button"` list item); the
+  newest entry keeps `history-current`. Cross-step entries keep jumping to
+  their step's snapshot with the full node redraw they always had
+- **Reload quirk:** the URL carries the state, not the pause position - a
+  reload redraws the node up to the next live pick instead of parking on
+  the same line
 
 ### 4.5 Pacing, sharing and the HUD (P3-C)
 
@@ -1447,6 +1492,19 @@ scalar, so it gets its own reads and writes and one type check.
   the render/sim walkers ride the existing effect and cond shapes
 - Demo `story/thread-*.md`; state copies ride `structuredClone`/`deepcopy`
 
+### P12 - rollback
+
+- Line-level Ren'Py-style rollback over the existing jump machinery -
+  snapshots per history entry, `rollbackTo(index)`, the one-line park gate
+  in `renderLineList` - specified in 4.4
+- No blob change: `entry.state` is in-memory only; the URL pushes the
+  selected state like a jump; reload redraws to the next live pick
+- New toolbar **Rollback** button + `Ctrl+Z`/`Cmd+Z`; history panel's
+  same-step entries (older than the newest) become rollback targets;
+  cross-step entries keep `jumpToStep`
+- No compiler, walker, check or simulator changes: pure reader UI
+- Demo `story/rollback-test.md`; driver mode `rollback`
+
 ### Later / deferred
 
 - return values (vars cover it), `<<script>>`-style moddable JS (breaks the
@@ -1454,8 +1512,6 @@ scalar, so it gets its own reads and writes and one type check.
 
 ### Roadmap (design-first, next waves)
 
-- P12 - rollback: full Ren'Py-style rollback UI (jump-to-step already
-  approximates the data side, 4.4)
 - P13 - gating and prose UX: locked-visible choices with a reason,
   interpolated choice labels, inline markup (`*italic*`), choice-response
   echo (`[...]`)
