@@ -132,9 +132,15 @@ class _CondParser:
             op = self.take()[1]
             rhs = self.parse_term()
             return {"op": "cmp", "lhs": lhs, "cmp": op, "rhs": rhs}
-        # a bare name is a truthiness check; everything else needs a comparison
+        # a bare name is a truthiness check; dict primaries stand alone -
+        # visited's desugared comparison, thread_done, and a bare thread(id)
+        # desugars to presence (1.11); anything else needs a comparison
         if isinstance(lhs, str):
             return {"op": "truth", "name": lhs}
+        if isinstance(lhs, dict) and lhs.get("op") in {"cmp", "thread_done"}:
+            return lhs
+        if isinstance(lhs, dict) and lhs.get("op") == "thread":
+            return {"op": "thread_open", "id": lhs["id"]}
         raise CondError(f"{self.text!r} needs a comparison operator")
 
     def parse_term(self) -> Any:
@@ -161,6 +167,17 @@ class _CondParser:
             name = self.expect("ident")
             self.expect("rparen")
             return {"op": "size", "name": name}
+        if (
+            kind == "ident"
+            and value in {"thread", "thread_done"}
+            and (nxt := self.peek())
+            and nxt[0] == "lparen"
+        ):
+            # call form only: a bare `thread`/`thread_done` name stays a var
+            self.take()
+            name = self.expect("ident")
+            self.expect("rparen")
+            return {"op": "thread" if value == "thread" else "thread_done", "id": name}
         if kind == "ident":
             return value
         raise CondError(f"unexpected {value!r} in {self.text!r}")
@@ -308,6 +325,15 @@ def cond_names(cond: dict | None) -> set[str]:
                 elif isinstance(side, dict) and side.get("op") == "size":
                     names.add(side.get("name", ""))
     return names - {""}
+
+
+def thread_reads(cond: dict | None) -> set[str]:
+    """every plot thread a condition reads (1.11); its own domain, never vars"""
+    return {
+        node.get("id", "")
+        for node in walk_cond(cond)
+        if node.get("op") in {"thread", "thread_open", "thread_done"}
+    } - {""}
 
 
 def cond_is_comparison(cond: dict | None) -> bool:

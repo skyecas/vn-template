@@ -10,7 +10,7 @@ from typing import Any
 
 from yaml import safe_load
 
-from .conditions import walk_cond
+from .conditions import thread_reads, walk_cond
 from .ir import NodeIR, VariantIR, all_nodes
 from .lexer import iter_anchor_tokens, iter_inline_choices
 from .patterns import (
@@ -47,6 +47,10 @@ from .patterns import (
     sprite_file,
 )
 from .report import debug
+
+# plot threads (1.11): effects in these ops write the thread domain, never
+# a var - the var-domain collectors below skip them by construction
+THREAD_EFFECT_OPS = {"thread_open", "thread_beat", "thread_done"}
 
 # ---------------------------------------------------------------------------
 # condition gathering for checks: walk token lines for every cond AST
@@ -200,12 +204,36 @@ def _effect_writes(parts: dict[str, NodeIR]) -> set[str]:
                 *(e for c in all_choices(part) for e in c.effects),
                 *iter_fx(part.lines),
             ]:
+                if effect.get("op") in THREAD_EFFECT_OPS:
+                    continue  # the thread domain has its own writers (1.11)
                 if "name" in effect:
                     names.add(effect["name"])
                 elif effect.get("op") == "roll":
                     names.add(effect["var"])
             # an /input line writes its var too, from the reader (design 4.6)
             names |= {token["var"] for token in iter_inputs(part.lines)}
+    return names
+
+
+def _part_thread_writes(part: VariantIR) -> set[str]:
+    """one variant's plot-thread writes: frontmatter, choices, line fx (1.11)"""
+    return {
+        effect["name"]
+        for effect in [
+            *part.effects,
+            *(e for c in all_choices(part) for e in c.effects),
+            *iter_fx(part.lines),
+        ]
+        if effect.get("op") in THREAD_EFFECT_OPS
+    }
+
+
+def _thread_writes(parts: dict[str, NodeIR]) -> set[str]:
+    """every plot thread any effect opens, beats or completes (1.11)"""
+    names: set[str] = set()
+    for path in parts.values():
+        for part in path.variants:
+            names |= _part_thread_writes(part)
     return names
 
 
@@ -379,20 +407,22 @@ def _all_reads(cond: dict | None) -> set[str]:
 def unknown_names(parts: dict[str, NodeIR]) -> list[VariantIR]:
     """conditions and {vars} reading a name no effect ever writes (design 4.1)"""
     writes = _effect_writes(parts)
+    thread_writes = _thread_writes(parts)
     nodes = []
     for path in parts.values():
         node_reads = _all_reads(path.next_if)
+        node_threads = thread_reads(path.next_if)
         for part in path.variants:
             needed = set(node_reads)
+            needed_threads = set(node_threads)
             for cond in variant_conds(part):
                 needed |= _all_reads(cond)
+                needed_threads |= thread_reads(cond)
             needed |= set(iter_var_names(part.lines))
-            if needed - writes:
+            missing = (needed - writes) | (needed_threads - thread_writes)
+            if missing:
                 nodes.append(part)
-                debug(
-                    f"{part.pathname}: unknown names: "
-                    + ", ".join(sorted(needed - writes))
-                )
+                debug(f"{part.pathname}: unknown names: " + ", ".join(sorted(missing)))
     return nodes
 
 
@@ -404,6 +434,8 @@ def _part_writes(part: VariantIR) -> set[str]:
         *(e for c in all_choices(part) for e in c.effects),
         *iter_fx(part.lines),
     ]:
+        if effect.get("op") in THREAD_EFFECT_OPS:
+            continue  # the thread domain has its own writers (1.11)
         if "name" in effect:
             names.add(effect["name"])
         elif effect.get("op") == "roll":
@@ -415,17 +447,22 @@ def _part_writes(part: VariantIR) -> set[str]:
 def set_but_never_read(parts: dict[str, NodeIR]) -> list[VariantIR]:
     """names effects write but no condition or {var} ever reads (design 4.1)"""
     reads: set[str] = set()
+    thread_read: set[str] = set()
     for path in parts.values():
         reads |= _all_reads(path.next_if)
+        thread_read |= thread_reads(path.next_if)
         for part in path.variants:
             for cond in variant_conds(part):
                 reads |= _all_reads(cond)
+                thread_read |= thread_reads(cond)
             reads |= set(iter_var_names(part.lines))
 
     nodes = []
     for path in parts.values():
         for part in path.variants:
-            dead = _part_writes(part) - reads
+            dead = (_part_writes(part) - reads) | (
+                _part_thread_writes(part) - thread_read
+            )
             if dead:
                 nodes.append(part)
                 debug(
@@ -479,6 +516,8 @@ def _set_sites(parts: dict[str, NodeIR]) -> list[tuple[str, list[dict]]]:
     sites: list[tuple[str, list[dict]]] = []
 
     def take(effect: dict, guards: list[dict]) -> None:
+        if effect.get("op") in THREAD_EFFECT_OPS:
+            return  # the thread domain is outside the flag fixpoint (1.11)
         if "name" in effect:
             sites.append((effect["name"], guards))
         elif effect.get("op") == "roll":
@@ -546,6 +585,8 @@ def satisfiability(parts: dict[str, NodeIR]) -> list[VariantIR]:
         for part in path.variants:
             problem = None
             for cond in [*node_conds, *variant_conds(part)]:
+                if thread_reads(cond):
+                    continue  # the flag solver cannot see threads (1.11)
                 reads = _truth_reads(cond)
                 if not reads or not reads <= writes:
                     continue  # no flag reads, or unknown_names' domain

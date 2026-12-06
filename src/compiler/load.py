@@ -26,6 +26,7 @@ NODE_KEYS = {
     "sets",
     "clear",
     "vars",
+    "threads",
     "next",
     "if",
     "pace",
@@ -346,6 +347,18 @@ def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
             effects.append(parse_effect(f"{vname} {vvalue}"))
         else:
             effects.append({"op": "assign", "name": vname, "val": vvalue})
+
+    raw_threads = metadata.get("threads") or []
+    if isinstance(raw_threads, str):
+        raw_threads = [raw_threads]
+    if not isinstance(raw_threads, list) or not all(
+        isinstance(name, str) for name in raw_threads
+    ):
+        raise ValueError(f"{filepath}: threads must be a name or list of names")
+    for name in raw_threads:
+        if not re.fullmatch(r"[\w-]+", name):
+            raise ValueError(f"{filepath}: threads: bad thread name {name!r}")
+        effects.append({"op": "thread_open", "name": name})
     return effects
 
 

@@ -154,6 +154,7 @@ function emptyState() {
         resume: [],
         inline: [],
         anchors: [],
+        threads: {},
         povColours: {},
     };
 }
@@ -265,7 +266,25 @@ function sanitizeState(state) {
         }
     }
 
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, anchors, povColours };
+    // plot threads (1.11): {name: {n, done}}; anything malformed drops out
+    const threads = {};
+    if (state.threads && typeof state.threads === "object" && !Array.isArray(state.threads)) {
+        for (const [key, value] of Object.entries(state.threads)) {
+            if (typeof key !== "string") continue;
+            if (
+                value &&
+                typeof value === "object" &&
+                !Array.isArray(value) &&
+                Number.isInteger(value.n) &&
+                value.n >= 0 &&
+                typeof value.done === "boolean"
+            ) {
+                threads[key] = { n: value.n, done: value.done };
+            }
+        }
+    }
+
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, anchors, threads, povColours };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -424,6 +443,16 @@ function evalCond(cond, state) {
         }
         case "visits":
             return state.visits[cond.id] || 0;
+        case "thread": {
+            const thread = state.threads[cond.id];
+            return thread ? thread.n : 0;
+        }
+        case "thread_open":
+            return Boolean(state.threads[cond.id]);
+        case "thread_done": {
+            const thread = state.threads[cond.id];
+            return Boolean(thread && thread.done);
+        }
         case "count": {
             const hits = cond.args.filter(arg => evalCond(arg, state)).length;
             return hits >= cond.min && (cond.max === null || hits <= cond.max);
@@ -487,6 +516,25 @@ function applyEffect(effect, state) {
             // meta is outside the state blob: queue for the live path only,
             // replay recomputes effects without granting (design 4.3)
             if (!replayingMeta) pendingUnlocks.push(effect.id);
+            break;
+        case "thread_open":
+            // plot threads (1.11): open is idempotent, done is terminal
+            if (!state.threads[effect.name]) {
+                state.threads[effect.name] = { n: 0, done: false };
+            }
+            break;
+        case "thread_beat": {
+            const thread =
+                state.threads[effect.name] ||
+                (state.threads[effect.name] = { n: 0, done: false });
+            if (!thread.done) thread.n += effect.val;
+            break;
+        }
+        case "thread_done":
+            if (!state.threads[effect.name]) {
+                state.threads[effect.name] = { n: 0, done: false };
+            }
+            state.threads[effect.name].done = true;
             break;
     }
 }
@@ -774,6 +822,7 @@ function applyTransition(state, action) {
         next.resume = [];
         next.inline = [];
         next.anchors = [];
+        next.threads = {};
         next.povColours = { ...(config.povColours || {}) };
         next.rng = { seed: action.seed ?? newSeed(), n: 0 };
         const starts = Object.keys(storyData.nodes).filter(id => storyData.nodes[id].start);
@@ -3504,6 +3553,9 @@ function condWhy(cond, state) {
         case "count": return `count ${cond.min}..${cond.max}`;
         case "size": return `count(${cond.name})`;
         case "visits": return `visits(${cond.id})`;
+        case "thread":
+        case "thread_open": return `thread(${cond.id})`;
+        case "thread_done": return `thread_done(${cond.id})`;
         default: return "condition";
     }
 }

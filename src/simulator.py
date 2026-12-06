@@ -77,6 +77,7 @@ def empty_state() -> dict[str, Any]:
         "resume": [],
         "inline": [],
         "anchors": [],
+        "threads": {},
         "povColours": {},
     }
 
@@ -237,6 +238,14 @@ def eval_cond(cond: Any, state: dict[str, Any]) -> Any:
         return len(value) if isinstance(value, list) else 0
     if op == "visits":
         return state["visits"].get(cond["id"], 0)
+    if op == "thread":
+        thread = state["threads"].get(cond["id"])
+        return thread["n"] if thread else 0
+    if op == "thread_open":
+        return cond["id"] in state["threads"]
+    if op == "thread_done":
+        thread = state["threads"].get(cond["id"])
+        return bool(thread and thread["done"])
     if op == "count":
         hits = sum(1 for arg in cond["args"] if eval_cond(arg, state))
         return hits >= cond["min"] and (cond["max"] is None or hits <= cond["max"])
@@ -289,6 +298,17 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         for _ in range(count):
             total += 1 + int(rng_value(state) * sides)
         state["vars"][effect["var"]] = total
+    elif op == "thread_open":
+        # plot threads (1.11): open is idempotent, done is terminal
+        state["threads"].setdefault(effect["name"], {"n": 0, "done": False})
+    elif op == "thread_beat":
+        thread = state["threads"].setdefault(effect["name"], {"n": 0, "done": False})
+        if not thread["done"]:
+            thread["n"] += effect["val"]
+    elif op == "thread_done":
+        state["threads"].setdefault(effect["name"], {"n": 0, "done": False})["done"] = (
+            True
+        )
     # unlock: meta only (design 4.3) - the state blob never carries badges
 
 
@@ -820,6 +840,7 @@ def apply_transition(
         nxt["resume"] = []
         nxt["inline"] = []
         nxt["anchors"] = []
+        nxt["threads"] = {}
         nxt["povColours"] = dict(config.get("povColours") or {})
         seed = action.get("seed")
         nxt["rng"] = {

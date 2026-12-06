@@ -106,6 +106,7 @@ The text of the node goes here.
 | `sets:` | flags raised while this node is on screen, a name or a list of names |
 | `clear:` | flag or var names deleted when this node is entered, a name or a list of names |
 | `vars:` | numeric variables set on entry, a `name: value` map; see Variables below |
+| `threads:` | plot thread names opened on entry, a name or list; see Plot threads below |
 | `next:` | node id to continue to automatically; see Automatic continuation below |
 | `if` (with `next`) | condition for the continuation; when false the page falls through to its choices |
 | `revisit: false` | the node cannot be re-entered through a loop; default is `true` |
@@ -499,6 +500,20 @@ The `storylet_pool` check rejects a pool entry pointing at a node with no `story
 `storylet_orphan` warns about storylet content no pool ever surfaces, and a generated label
 duplicating an existing choice label fails the build like any label clash. See
 `story/storylet-hub.md`.
+
+## Plot threads
+
+A plot thread is a named narrative arc with a lifecycle, kept as its own state domain instead
+of scattered flags: `threads: [mystery]` in frontmatter opens it on entry, and the effects
+`thread mystery` (open, idempotent), `thread mystery +2` (advance; auto-opens, no-op once
+done) and `thread mystery done` (complete, terminal) move it along. State reads back as
+`"threads": {"mystery": {"n": 3, "done": false}}`; absent means never started.
+
+Conditions spell it three ways: bare `thread(mystery)` is presence, `thread(mystery) >= 3`
+compares the beat count, and `thread_done(mystery)` tests completion. A var may share the
+name; the domains never meet. `unknown_names` and `set_but_never_read` cover threads, and
+`satisfiability` skips any condition mentioning one. Old links default to no threads. See
+`story/thread-test.md`.
 
 ## Text input
 

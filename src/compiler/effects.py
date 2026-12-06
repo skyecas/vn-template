@@ -12,6 +12,11 @@ from typing import Any
 _EFFECT_CLEAR = re.compile(r"^clear\s+([\w-]+)$")
 _EFFECT_ROLL = re.compile(r"^roll\s+([\w-]+)\s+(\d+)d(\d+)([+-]\d+)?$")
 _EFFECT_UNLOCK = re.compile(r"^unlock\s+([\w-]+)$")
+# plot threads (1.11): `thread x`, `thread x +n`, `thread x done`; a bare
+# `thread` stays a var set, only `thread <name>...` is the call form
+_EFFECT_THREAD_DONE = re.compile(r"^thread\s+([\w-]+)\s+done$")
+_EFFECT_THREAD_BEAT = re.compile(r"^thread\s+([\w-]+)\s*\+\s*([1-9]\d*)$")
+_EFFECT_THREAD_OPEN = re.compile(r"^thread\s+([\w-]+)$")
 _EFFECT_ASSIGN = re.compile(r"^([\w-]+)\s*=\s*(.+)$")
 _EFFECT_ADD = re.compile(r"^([\w-]+)\s*([+-]\s*\d+(?:\.\d+)?)$")
 _EFFECT_FAIR = re.compile(r"^([\w-]+)\s*%\s*([+-])\s*(\d+(?:\.\d+)?)$")
@@ -37,6 +42,12 @@ def parse_effect(text: str) -> dict:
         return {"op": "roll", "var": match.group(1), "dice": dice}
     if match := _EFFECT_UNLOCK.match(raw):
         return {"op": "unlock", "id": match.group(1)}
+    if match := _EFFECT_THREAD_DONE.match(raw):
+        return {"op": "thread_done", "name": match.group(1)}
+    if match := _EFFECT_THREAD_BEAT.match(raw):
+        return {"op": "thread_beat", "name": match.group(1), "val": int(match.group(2))}
+    if match := _EFFECT_THREAD_OPEN.match(raw):
+        return {"op": "thread_open", "name": match.group(1)}
     if match := _EFFECT_ASSIGN.match(raw):
         return {
             "op": "assign",
