@@ -903,9 +903,11 @@ selects a state the run already produced, like every other reader control.
   the nearest entry that has one), then the same `restoreState()` a jump
   uses plus a history target: the re-render rebuilds `storyHistory` from
   empty and parks the last node's walk the moment it holds `index + 1`
-  entries. The park happens inside `renderLineList` exactly where the walk
-  stood - nested `/if` branches and blocks included - and `clearView`'s
-  generation bump aborts a stale park
+  entries - line `index` is on screen by then, so the entry picked is the
+  last line shown and its snapshot is the state that line had. The park
+  happens inside `renderLineList` exactly where the walk stood - nested
+  `/if` branches and blocks included - and `clearView`'s generation bump
+  aborts a stale park
 - **Advancing out of a park:** a click (or Space/Enter) re-arms the target
   one entry further and releases the gate, so each press draws exactly one
   more line; Skip releases the target entirely and fast-forwards the rest;
