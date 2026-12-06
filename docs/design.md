@@ -33,6 +33,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `sets` | str/list | keep | sugar for effect `name` (set true) |
 | `clear` | str/list | **new** | sugar for effect `clear name` |
 | `vars` | map | keep | assign (`n`, `"str"`, `[atom, ...]`) or delta (`"+n"`/`"-n"`); strings now allowed |
+| `threads` | list | **new** | plot threads opened on entry; lifecycle and conditions in 1.11 |
 | `next` | node id | **new** | unconditional continuation (structural edge for the validator) |
 | `if` (alongside `next`) | cond | **new** | conditional fall-through; false = fall through to choices; accepts all 4 levels |
 | `choices_from` | path | **new** | merge `choices:` from a `story/_` file (1.8) |
@@ -238,14 +239,23 @@ expr     := or
 or       := and ("or" and)*
 and      := not ("and" not)*
 not      := "not" not | primary
-primary  := "(" expr ")" | comparison | truth | visited(id)
+primary  := "(" expr ")" | comparison | truth | visited(id) | thread_done(id)
 comparison := term (==|!=|>|>=|<|<=) term | term (has|hasnt) atom
-term     := number | string | name | visits(id) | count(name)
+term     := number | string | name | visits(id) | count(name) | thread(id)
 atom     := ident | string          # a list item (4.11), never a variable
 truth    := name                  # bare name = non-zero / non-empty / true
 ```
 
 - `visited(id)` desugars to `visits(id) >= 1`; `visits(id)` is a number term
+  (P11 fixes the desugar: the old parser demanded a second comparison after
+  the already-desugared node, so a bare `visited(id)` failed as
+  `condition_syntax` despite the grammar; it now parses wherever `primary`
+  allows)
+- `thread(id)` is a number term - the beat count, `0` when never opened
+  (1.11); a bare `thread(id)` desugars to presence (the `thread_open` op:
+  true once opened and still true when done), and `thread_done(id)` is a
+  boolean term. `thread` is not a keyword: a bare `thread` name stays an
+  ordinary var read, only `thread(` is the call form
 - `name has atom` / `name hasnt atom` test membership in a list (4.11). The atom
   side is never a variable, so `pack has sword` means the literal item `sword`;
   an unset or non-list name holds nothing, so `has` is false and `hasnt` true.
@@ -268,11 +278,14 @@ trust %+ 10 / trust %- 5   # fairmath: delta clamped into 0..100 (4.10)
 pack + rope / pack - rope  # list: append / remove one atom (4.11)
 pack = [rope, lantern]     # list: assign a literal (items are atoms)
 unlock gallery_gate  # achievement unlock (4.3)
+thread mystery        # open a plot thread (1.11)
+thread mystery +2     # advance it by two beats
+thread mystery done   # complete it (terminal)
 ```
 
 | Site | Spelling |
 |---|---|
-| Node frontmatter | `sets:` / `clear:` / `vars:` (structured YAML; desugars to the same EffectIR) |
+| Node frontmatter | `sets:` / `clear:` / `vars:` / `threads:` (structured YAML; desugars to the same EffectIR) |
 | Choice / anywhere in a list | `effects:` - one entry per line, grammar above |
 | Text line | `/set gold -5`, `/clear paid_toll`, `/roll sneaky 1d20`, `/set trust %+ 10`, `/set pack + rope` |
 
@@ -448,6 +461,68 @@ storylets: [storylet-vendor, storylet-guard, storylet-sky]
   `storylet-guard.md` (weight 30, flips the flag and the stat) and
   `storylet-sky.md` (weight 50, gated on the flag)
 
+### 1.11 Plot threads
+
+A plot thread is a named narrative arc with a lifecycle: it opens, takes
+beats, and completes. Threads are their own state domain - not vars - so an
+arc groups, counts and terminates as a unit ("three clues, then the case
+closes") instead of scattered flags the story has to police by hand.
+
+| Site | Spelling |
+|---|---|
+| Node frontmatter | `threads: [mystery]` - open on entry (1.2) |
+| Choice / effects list | `thread mystery` (open), `thread mystery +2` (advance), `thread mystery done` (complete) |
+| Text line | `/set thread mystery +1` (1.5's grammar, as always) |
+
+**Lifecycle** (state 2.2: `"threads": {"mystery": {"n": 3, "done": false}}`):
+
+- absent -> `thread x` (or `threads: [x]`) creates `{n: 0, done: false}`;
+  open is idempotent and never resets a live thread
+- `thread x +n` (integer `n >= 1`) auto-opens when absent and adds `n`
+  beats; `thread x -n` does not parse, so it fails at the effect site like
+  any malformed effect
+- `thread x done` creates when absent and marks done, beats unchanged.
+  Done is terminal: later beats and opens are no-ops, so a completed arc
+  cannot drift
+- a missing key reads as beats 0 / not done / not opened; `sanitizeState`
+  drops malformed entries; old links default to `{}` (additive, like
+  `inline`)
+
+**Conditions** (1.4): `thread(id)` in a comparison reads the beat count -
+`thread(mystery) >= 3`; bare, it desugars to presence - `if: thread(mystery)`
+(and `not thread(mystery)` is "never started"); `thread_done(id)` tests
+resolution. The three AST ops (`thread`, `thread_open`, `thread_done`) carry
+`id` like `visits`, so the var-domain read collectors skip them by
+construction; the three effect ops (`thread_open`, `thread_beat` with `val`,
+`thread_done`) carry `name`, and the var-domain write collectors
+(`_effect_writes`, `_part_writes`, `_set_sites`) skip those ops explicitly -
+thread writes feed a parallel thread-writes set instead. A var and a thread
+may share a name; the domains never meet.
+
+**Where effects run** (2.3): nowhere new. `threads:` desugars to
+`thread_open` entries in the node's frontmatter effects, so entry opens run
+with step 4, choice beats run with step 2, and `/set thread ...` or a
+`then` body's fx run in their existing walks. Threads live only in the
+state blob, so replay, Back, jump-to-step and share links reproduce them
+like every other writer.
+
+**Checks** (4.1): no new checks, still 66. `unknown_names` flags a
+`thread(x)` / `thread_done(x)` read nothing opens, beats or completes;
+`set_but_never_read` flags a thread written and never read;
+`satisfiability` bails on any condition mentioning a thread read (treated
+as satisfiable): the flag solver cannot see the thread domain, so
+`not thread(x)` must never be reported never-true, and losing a
+never-true verdict on a mixed cond is accepted.
+
+**Not in this wave:** the reader-visible tracker panel (roadmap P19).
+
+**Demo:** `story/thread-test.md` -> `story/thread-after.md`: a
+presence-gated choice (`if: not thread(mystery)`), beats chained behind
+`thread(mystery) >= n` gates, a completion gate into the second node, and
+frontmatter `threads: [epilogue]` on the second node; a line gated on bare
+`visited(thread-test)` exercises the 1.4 parse fix. Menu entry + README
+section.
+
 ## 2. Artifact and runtime
 
 ### 2.1 `story.json` v2
@@ -494,8 +569,8 @@ storylets: [storylet-vendor, storylet-guard, storylet-sky]
 ```
 
 Token types: `lit`, `mk` (marker record, incl. `anchor`), `var`, `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`, `choices` (inline block: the block's choice list, one entry at its text position; `/anchor` lines collapse to an `mk` token so `at` can resolve the line index).
-Condition AST ops: `truth`, `not`, `and`, `or`, `cmp` (including the `has`/`hasnt` arms, 4.11), `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded), `size` (the `count(name)` term, 4.11).
-Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `append`, `remove`, `unlock`.
+Condition AST ops: `truth`, `not`, `and`, `or`, `cmp` (including the `has`/`hasnt` arms, 4.11), `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded), `size` (the `count(name)` term, 4.11), `thread` (beat count), `thread_open` (presence), `thread_done` (1.11).
+Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `append`, `remove`, `unlock`, `thread_open`, `thread_beat` (`val`), `thread_done` (1.11).
 Choice keys gain `at` (anchor name or `null`), `timeout` (seconds or `null`) and
 `timeoutTo` (node id or `null`); frontmatter and inline choices emit as the same
 ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
@@ -514,6 +589,7 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
   "call": ["corridor"],
   "inline": [null, [{"b": 0, "c": 1}]],
   "anchors": [null, "gate-mid"],
+  "threads": {"mystery": {"n": 3, "done": false}},
   "povColours": {"alice": "mediumpurple"}
 }
 ```
@@ -585,7 +661,9 @@ ChoiceIR  : label, to(+at), cond(CondAST|None), effects, once, chance, fallback,
            # `at` = anchor name or null; `to` null + no return = continue-flavor inline
            # `then` (inline-only) = thread body, a line-list shaped like VariantIR.lines (1.3)
 CondAST   : Truth | Not | And/Or(args) | Cmp(lhs,cmp,rhs) | Visits(id) | Count(min,max,args)
-EffectIR  : Set | Clear | Assign | Add | Roll | Unlock
+           | Thread(id) | ThreadOpen(id) | ThreadDone(id)     # plot threads (1.11)
+EffectIR  : Set | Clear | Assign | Add | Roll | Fair | Append | Remove | Unlock
+           | ThreadOpen | ThreadBeat(val) | ThreadDone
 ```
 
 Pools expand into generated `ChoiceIR` at the end of load (1.10): storylet
@@ -610,8 +688,8 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `unknown_keys` | error | misspelled/unknown node and choice frontmatter keys |
 | `condition_syntax` (extended) | error | unparseable conditions at all three sites; illegal level-3 nesting |
 | `count_range` | error | `at_least N` etc. with `N` outside `0..len` |
-| `unknown_names` | warning | flags/vars/`{vars}` in text that nothing sets (replaces `unknown_flags`+`unknown_vars`) |
-| `set_but_never_read` | warning | names set but never tested or displayed |
+| `unknown_names` | warning | flags/vars/`{vars}` in text that nothing sets, and `thread()`/`thread_done()` reads nothing opens or advances (replaces `unknown_flags`+`unknown_vars`; thread domain added in 1.11) |
+| `set_but_never_read` | warning | names set but never tested or displayed, threads included |
 | `satisfiability` | error | never-true conditions: `a and not a`, `exactly N` > len, flags only set behind their own negation (memoised walk over the flag/var domain; `count` nodes are cheap predicates inside it) |
 | `chance_only_exit` | warning | `chance` on the node's only visible exit |
 | `tunnel_no_end` | error | `call` target with no path to `end:` or a `return` |
@@ -632,6 +710,11 @@ frontmatter `then` reports under `unknown_keys`; `then` with `to`/`return`/
 `call`/`at`, an `/anchor` inside a thread, or a malformed thread line are
 build errors naming the `/choices` line, and an unbalanced `/if` or nested
 `/choices` in a thread reports under `conditional_blocks` like anywhere else.
+
+Plot threads (1.11) add no checks either: `unknown_names` and
+`set_but_never_read` grow a thread domain, `satisfiability` frees any
+condition mentioning a thread read, and the var-domain collectors skip
+thread ops by construction; the total stays 66.
 
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
 (these are design 2.x facts, pinned here so the check and the player agree):
@@ -1350,9 +1433,43 @@ scalar, so it gets its own reads and writes and one type check.
   thread msgids reference the block's `/choices` line
 - Demo `story/weave-*.md`
 
+### P11 - threads
+
+- Plot-thread tracking: `threads:` frontmatter, `thread x [+n | done]`
+  effects, `thread(x)` beats / bare presence / `thread_done(x)` conditions -
+  specified in 1.11; state map in 2.2; cond and effect ops in 2.1
+- No new checks (66 total): `unknown_names` and `set_but_never_read` grow a
+  thread domain; `satisfiability` frees conds mentioning a thread read;
+  var-domain collectors skip thread ops by construction
+- Bare `visited(id)` parses at last (documented in 1.4 since the start,
+  rejected by the old parser); the demo gates a line on it
+- No walker changes: threads are names, not text - `translate`, `--diff` and
+  the render/sim walkers ride the existing effect and cond shapes
+- Demo `story/thread-*.md`; state copies ride `structuredClone`/`deepcopy`
+
 ### Later / deferred
 
-- threads, return values, `<<script>>`-style moddable JS, full Ren'Py-style rollback (jump-to-step approximates it)
+- return values (vars cover it), `<<script>>`-style moddable JS (breaks the
+  purity rule)
+
+### Roadmap (design-first, next waves)
+
+- P12 - rollback: full Ren'Py-style rollback UI (jump-to-step already
+  approximates the data side, 4.4)
+- P13 - gating and prose UX: locked-visible choices with a reason,
+  interpolated choice labels, inline markup (`*italic*`), choice-response
+  echo (`[...]`)
+- P14 - engineering: CI render battery (drivers in GitHub Actions),
+  mirror-parity tests (`script.js` vs `simulator.py`), pytest suite for the
+  compiler, var type checking
+- P15 - sprite juice: sprite motion (`/move`), flip and scale, screen shake
+  and flash, background transition variety, achievement toast
+- P16 - scene atmosphere: lighting and time-of-day, per-node theme
+  overrides, cinematic bars and dim overlay
+- P17 - delayed effects: "in N turns" scheduled state queue
+- P18 - expression arithmetic: math in conditions and effect assignments
+- P19 - thread tracker panel: reader-visible list of open/done plot threads
+  (needs P11)
 
 ## 6. Migration (old stories -> v2)
 
