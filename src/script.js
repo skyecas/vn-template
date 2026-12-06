@@ -1202,6 +1202,7 @@ function wait(ms) {
 
 function triggerSkip() {
     if (pendingInput) return; // an unprompted input holds the story (4.6)
+    if (rollbackGate) disarmRollbackGate(); // skip walks out of a rollback park
     skipMode = true;
     // a running clock drains instantly: skipping never waits (4.5)
     if (countdown) {
@@ -1222,6 +1223,102 @@ function stopSkipAtUnread(pathBefore, state) {
 
 // recorded as lines render, replayed when the history panel opens
 let storyHistory = [];
+
+// rollback (design 4.4): the serialized blob at the last entry, so a push
+// only clones state when something actually moved, and a park gate that
+// holds the last node's walk until the reader steps it forward again.
+// rollbackCarry reattaches the snapshots a rebuild would otherwise flatten:
+// a replay draws each step with that step's final state, so a mid-step move
+// (a pick) only survives if the old entries ride along (4.4 P12)
+let lastHistorySer = null;
+let rollbackGate = null; // {target} = park once storyHistory reaches it
+let parkWaiters = [];
+let rollbackCarry = null; // per-index entry.state from the history being rebuilt
+
+function armRollbackGate(target) {
+    rollbackGate = { target };
+}
+
+function wakeParks() {
+    const waiters = parkWaiters;
+    parkWaiters = [];
+    for (const resolve of waiters) resolve();
+}
+
+function disarmRollbackGate() {
+    rollbackGate = null;
+    wakeParks();
+}
+
+// the walk parks exactly where it stood - nested branches included - and
+// a generation bump from clearView aborts the stale park on wake
+async function maybeParkRollback(ctx) {
+    while (rollbackGate && storyHistory.length >= rollbackGate.target) {
+        refreshHistoryList(); // the panel repaints at the park, not at release
+        await new Promise(resolve => parkWaiters.push(resolve));
+        if (ctx.generation !== renderGeneration) return;
+    }
+}
+
+// every rendered line records itself here: the entry names its step (4.4)
+// and carries the state it was drawn in when the blob moved (P12)
+async function recordLine(html, pov, ctx) {
+    if (ctx.generation !== renderGeneration) return; // a wiped page never records
+    const ser = JSON.stringify(ctx.state);
+    const i = storyHistory.length;
+    const entry = { html, pov, step: ctx.stepIndex };
+    if (rollbackCarry && i < rollbackCarry.length) {
+        // rebuilding a prefix: the history being rebuilt owns the snapshots,
+        // so a shared entry stays shared and a mid-step move keeps its state
+        if (rollbackCarry[i]) entry.state = rollbackCarry[i];
+    } else if (ser !== lastHistorySer) {
+        entry.state = structuredClone(ctx.state);
+    }
+    lastHistorySer = ser;
+    storyHistory.push(entry);
+    updateRollbackButton();
+    await maybeParkRollback(ctx);
+}
+
+// advance a parked rollback by exactly one line: re-arm the target past
+// the next entry and let the walk continue (design 4.4)
+function stepForwardFromPark() {
+    if (!rollbackGate) return;
+    rollbackGate.target = storyHistory.length + 1;
+    wakeParks();
+}
+
+// step one line back: the entry's snapshot (or the nearest earlier one)
+// restored with a history target, exactly like a jump but line-granular;
+// the prefix's snapshots ride along so the rebuild keeps mid-step moves
+function rollbackTo(index) {
+    if (index < 0 || index >= storyHistory.length) return;
+    if (index === storyHistory.length - 1) return; // already showing it
+    let snap = null;
+    for (let i = index; i >= 0; i--) {
+        if (storyHistory[i].state) {
+            snap = storyHistory[i].state;
+            break;
+        }
+    }
+    if (!snap) return;
+    const carry = storyHistory.slice(0, index + 1).map(e => e.state || null);
+    restoreState(snap, index + 1, carry).then(refreshHistoryList);
+}
+
+// the toolbar button and Ctrl+Z both step back one line; inert while a
+// line is still typing (design 4.4)
+function rollbackOne() {
+    const parked = rollbackGate && parkWaiters.length > 0;
+    if (textRevealing && !parked) return;
+    if (storyHistory.length < 2) return;
+    rollbackTo(storyHistory.length - 2);
+}
+
+function updateRollbackButton() {
+    const btn = document.getElementById("btn-rollback");
+    if (btn) btn.disabled = storyHistory.length < 2;
+}
 
 // true while a node's lines are still fading in, so a click can fast-forward
 // the reveal instead of advancing the story
@@ -1961,7 +2058,6 @@ async function drawInputValue(value, ctx) {
     const storyLine = document.createElement("div");
     storyLine.className = "story-line";
     storyLine.textContent = value;
-    storyHistory.push({ html: storyLine.innerHTML, pov: ctx.partpov, step: ctx.stepIndex });
     ctx.messagescontainer = null;
     ctx.lastmessageobj = null;
     ctx.lastmessagepov = null;
@@ -1978,6 +2074,8 @@ async function drawInputValue(value, ctx) {
     ctx.lastpov = ctx.partpov;
     storyLine.dataset.speed = ctx.partPace * config.textSpeed;
     await fadeText(storyLine);
+    // recorded once the answer is on screen, like any other line (4.4 P12)
+    await recordLine(storyLine.innerHTML, ctx.partpov, ctx);
 }
 
 async function renderInputEntry(token, ctx) {
@@ -2084,9 +2182,8 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // parse markdown to html; marked allows raw html through, so it goes
     // into innerHTML only after DOMPurify has stripped anything active
     storyLine.innerHTML = DOMPurify.sanitize(marked.parse(marks.text));
-
-    // the step this line belongs to is the snapshot a jump restores (4.4)
-    storyHistory.push({ html: storyLine.innerHTML, pov: marks.pov || ctx.partpov, step: ctx.stepIndex });
+    // captured before the reveal wraps the line's chars for the typewriter
+    const lineHtml = storyLine.innerHTML;
 
     // render as a message or not
     const foundmessagepov = marks.unsent || marks.message;
@@ -2127,6 +2224,12 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     const speed = parsePaceMultiplier(marks.pace) * ctx.partPace * config.textSpeed;
     storyLine.dataset.speed = speed;
     await revealLine(storyLine);
+
+    // recorded once the line is on screen: the step it belongs to is the
+    // snapshot a jump restores (4.4), and the entry carries the line's own
+    // state for rollback - so entry i's snapshot is the state line i had
+    // (4.4 P12); a rollback parks here with the line drawn
+    await recordLine(lineHtml, marks.pov || ctx.partpov, ctx);
 }
 
 // landingIn: whether this line list reaches the anchor without mutating
@@ -2147,6 +2250,7 @@ function landingIn(lines, ctx) {
 
 async function renderLineList(entries, ctx) {
     for (let lineIndex = 0; lineIndex < entries.length; lineIndex++) {
+        if (ctx.generation !== renderGeneration) return; // the view was wiped
         const entry = entries[lineIndex];
         if (entry.length === 1 && entry[0].t === "if") {
             // block form: only the taken branch is ever visible
@@ -2430,6 +2534,7 @@ async function renderInlineChoices(block, ctx) {
 
     pendingInlinePick = ticket;
     textRevealing = false; // clicks during the wait must reach the buttons
+    disarmRollbackGate(); // a live block spends the rollback gate (4.4 P12)
     if (fallbackOnly) {
         cancelAutoAdvance();
         autoAdvanceTimer = setTimeout(() => {
@@ -2458,6 +2563,11 @@ function advanceOrReveal() {
         // design 4.6: an unprompted input holds the story until it is
         // answered, so put the reader back in the field
         pendingInput.field.focus();
+        return;
+    }
+    if (rollbackGate && parkWaiters.length) {
+        // parked by a rollback: each press draws exactly one more line (4.4)
+        stepForwardFromPark();
         return;
     }
     if (textRevealing) {
@@ -2675,6 +2785,7 @@ async function renderNode(state, storyIndex, node) {
 async function renderForward(fromIndex) {
     const generation = renderGeneration;
     updateBackButton();
+    updateRollbackButton();
     for (let i = fromIndex; i < stepStates.length; i++) {
         // the view was cleared underneath us, stop appending
         if (generation !== renderGeneration) return;
@@ -2727,6 +2838,10 @@ function clearView() {
     renderGeneration++;
     liveRender = false; // whatever was drawing is dead: it grants nothing now
     storyHistory = [];
+    lastHistorySer = null;
+    rollbackCarry = null;
+    disarmRollbackGate(); // a parked rollback walk dies with the wiped page
+    updateRollbackButton();
     skipMode = false;
     cancelAutoAdvance();
     cancelCountdown(); // the wiped page's clock dies with it (4.5)
@@ -3119,14 +3234,18 @@ function renderHistoryList() {
         return;
     }
     const current = stepStates.length - 1;
-    for (const entry of storyHistory) {
+    const newest = storyHistory.length - 1;
+    for (let i = 0; i < storyHistory.length; i++) {
+        const entry = storyHistory[i];
         const li = document.createElement("li");
         li.innerHTML = entry.html;
         if (entry.pov) {
             li.classList.add("has-pov");
             li.dataset.pov = entry.pov;
         }
-        if (typeof entry.step === "number" && entry.step < current) {
+        if (i === newest) {
+            li.classList.add("history-current"); // where the reader already is
+        } else if (typeof entry.step === "number" && entry.step < current) {
             li.classList.add("jumpable");
             li.tabIndex = 0;
             li.setAttribute("role", "button");
@@ -3138,19 +3257,34 @@ function renderHistoryList() {
                 e.stopPropagation();
                 jumpToStep(entry.step);
             });
-        } else if (typeof entry.step === "number") {
-            li.classList.add("history-current"); // where the reader already is
+        } else {
+            // same step, older line: rollback lands on that exact line (4.4)
+            li.classList.add("jumpable");
+            li.tabIndex = 0;
+            li.setAttribute("role", "button");
+            li.title = "Rollback to this line";
+            li.addEventListener("click", () => rollbackTo(i));
+            li.addEventListener("keydown", e => {
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                e.stopPropagation();
+                rollbackTo(i);
+            });
         }
         list.appendChild(li);
     }
 }
 
 // restore a save (or a shared link) by replaying it from empty, the same
-// way popstate does; returns the render so a caller can repaint once done
-function restoreState(restored) {
+// way popstate does; returns the render so a caller can repaint once done.
+// historyTarget (rollback, 4.4) parks the walk once that many entries exist;
+// carry reattaches that many entries' snapshots to the rebuild (4.4 P12)
+function restoreState(restored, historyTarget, carry) {
     clearView();
+    rollbackCarry = carry || null;
     if (!restored.path.length) {
         updateBackButton();
+        updateRollbackButton();
         showTitle();
         return Promise.resolve();
     }
@@ -3158,10 +3292,20 @@ function restoreState(restored) {
     const url = new URL(window.location);
     url.searchParams.set("state", encodeState(restored));
     window.history.pushState(null, "", url);
+    if (historyTarget) armRollbackGate(historyTarget);
+    const gate = rollbackGate;
     stepStates = computeStepStates(restored);
     currentState = stepStates[stepStates.length - 1] || restored;
     updateBackButton();
-    return renderForward(0).catch(e => error(e.message));
+    updateRollbackButton();
+    return renderForward(0)
+        .then(() => {
+            // the walk finished without reaching the target: never leave a
+            // gate armed to trip on some later live line - but a newer
+            // rollback owns its gate now, so only clear our own
+            if (gate && rollbackGate === gate) disarmRollbackGate();
+        })
+        .catch(e => error(e.message));
 }
 
 // the blob a slot keeps: the state plus the three things its row shows
@@ -3303,6 +3447,7 @@ function showTitle() {
     updateRecap();
     renderExtras(); // the hidden Extras panel is ready before it opens
     renderHud(); // the title screen carries no bar (design 4.5)
+    updateRollbackButton();
     document.getElementById("title-start").focus();
 }
 
@@ -3366,6 +3511,14 @@ function initControls() {
             return;
         }
 
+        // rollback one line (design 4.4 P12): swallowed so the browser's own
+        // undo never fires over the story
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key || "").toLowerCase() === "z") {
+            e.preventDefault();
+            rollbackOne();
+            return;
+        }
+
         // Space / Enter: finish the reveal, or follow the lone choice; when a
         // control itself has focus, let its native activation handle the key
         if (e.key === " " || e.key === "Enter") {
@@ -3394,6 +3547,7 @@ function initControls() {
     });
 
     document.getElementById("btn-back").addEventListener("click", () => window.history.back());
+    document.getElementById("btn-rollback").addEventListener("click", () => rollbackOne());
     document.getElementById("btn-skip").addEventListener("click", triggerSkip);
     document.getElementById("btn-share").addEventListener("click", sharePermalink);
     document.getElementById("set-restart").addEventListener("click", () => {

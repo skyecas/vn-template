@@ -59,6 +59,8 @@ choices:
           - gold = 20
     - label: How do I track a plot thread
       to: thread-test
+    - label: How do I roll the story back
+      to: rollback-test
     - label: How do threads and gathers work
       to: weave-test
 ---

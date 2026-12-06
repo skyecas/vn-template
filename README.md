@@ -515,6 +515,22 @@ name; the domains never meet. `unknown_names` and `set_but_never_read` cover thr
 `satisfiability` skips any condition mentioning one. Old links default to no threads. See
 `story/thread-test.md`.
 
+## Rollback
+
+The toolbar's **Rollback** button (or `Ctrl+Z` / `Cmd+Z`) steps the story back one line at a
+time - the Ren'Py gesture, over the same snapshots jump-to-step already uses. Each press
+restores the state the run had at that line and draws everything after it away; clicking,
+the key or Space then draws exactly one line forward again, and Skip walks out of the park
+and fast-forwards the rest. While a line is still typing the controls wait, and with nothing
+earlier left to reach the button disables.
+
+A rollback behaves like any other jump: it recomputes without granting achievements, never
+un-reads a node, pushes its state into the URL so browser Back walks forward through
+rollbacks again, and repaints the history panel, whose entries inside the current node are
+clickable rollback targets. Line effects ran when the node was entered, so stepping back
+inside a node undoes picks and typed answers rather than those effects. See
+`story/rollback-test.md`.
+
 ## Text input
 
 `/input <var>` on a line of its own stops the reveal and drops a single-line field into the
