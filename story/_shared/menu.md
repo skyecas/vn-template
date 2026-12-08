@@ -47,6 +47,8 @@ choices:
       to: sprites-test
     - label: How do I juice up sprites
       to: sprite-juice
+    - label: How do I light a scene
+      to: scene-atmosphere
     - label: How do I make the text type itself
       to: voice-test
     - label: How do I translate the story

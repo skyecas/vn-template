@@ -1502,6 +1502,138 @@ await clickChoice("What about when I end the story");
                `${sprites().length} left`);
         }
 
+        // design 4.14: the three scene dials - a lighting wash over the page,
+        // the accent the UI and the stage share, and the cinematic frame.
+        // All display state, so every event below rebuilds from step zero
+        async function sceneTest() {
+            const wash = $("atmosphere");
+            const frame = $("cinema-bars");
+            const accentVar = () =>
+                document.documentElement.style.getPropertyValue("--accent").trim();
+            const washNow = () => {
+                // the inline value the code set, not the computed one: the
+                // 900 ms transition would otherwise make every sample racy
+                const bg = wash ? wash.style.backgroundColor : "";
+                const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?\s*\)/.exec(bg);
+                return m
+                    ? { rgb: `${m[1]},${m[2]},${m[3]}`, a: m[4] === undefined ? 1 : Number(m[4]) }
+                    : { rgb: "", a: 0 };
+            };
+            // every dial's observable state; the log below records the edge
+            // where each one lights up, so the order is the demo's order
+            const flags = () => {
+                const w = washNow();
+                const on = !!frame && frame.classList.contains("on");
+                const a = accentVar();
+                return {
+                    "bars on": on,
+                    "bars off": !on,
+                    "wash midnight": w.rgb === "25,25,112" && w.a > 0.2,
+                    "wash black": w.rgb === "0,0,0" && w.a > 0.2,
+                    "wash mood low": w.rgb === "0,0,0" && w.a > 0 && w.a <= 0.15,
+                    "wash clear": w.a <= 0.01,
+                    "accent gold": a === "gold",
+                    "accent crimson": a === "crimson",
+                    "accent faded": /^rgba\(/.test(a),
+                    "accent reset": a === (config.accentColour || "#0a84ff"),
+                };
+            };
+            const events = [];
+            let prev = flags();
+            let sample = null;
+            const startSampling = () => {
+                prev = flags();
+                sample = setInterval(() => {
+                    const now = flags();
+                    for (const name of Object.keys(now)) {
+                        if (now[name] && !prev[name]) events.push(name);
+                    }
+                    prev = now;
+                }, 40);
+            };
+            const stopSampling = () => {
+                clearInterval(sample);
+                sample = null;
+            };
+            const pos = name => events.indexOf(name);
+            const last = name => events.lastIndexOf(name);
+            const clickNow = async label => {
+                for (let i = 0; i < 80; i++) {
+                    const btn = [...document.querySelectorAll(".story-choice")]
+                        .find(b => b.textContent === label && !b.disabled);
+                    if (btn) {
+                        btn.click();
+                        return true;
+                    }
+                    await wait(250);
+                }
+                return false;
+            };
+
+            ck("scene: the wash and the frame ship in the page",
+               !!wash && !!frame
+                  && wash.getAttribute("aria-hidden") === "true"
+                  && frame.getAttribute("aria-hidden") === "true"
+                  && getComputedStyle(wash).pointerEvents === "none"
+                  && getComputedStyle(frame).pointerEvents === "none"
+                  && parseInt(getComputedStyle(wash).zIndex, 10) === 11
+                  && parseInt(getComputedStyle(frame).zIndex, 10) === 13,
+               wash ? `wash z${getComputedStyle(wash).zIndex}` : "missing");
+            ck("scene: the frame stays under the controls",
+               parseInt(getComputedStyle($("toolbar")).zIndex, 10) > 13,
+               `toolbar z${getComputedStyle($("toolbar")).zIndex}`);
+
+            config.textSpeed = 700;
+            $("title-start").click();
+            for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
+            await wait(1500);
+
+            startSampling();
+            await clickNow("Scene demo");
+            await waitFor(() => activeLabels().length > 0, 900);
+            stopSampling();
+
+            const entry = ["bars on", "wash midnight", "accent gold"];
+            ck("scene: frontmatter lights the node on entry",
+               entry.every(name => pos(name) >= 0)
+                  && Math.max(...entry.map(pos)) < pos("wash black"),
+               events.join(" > "));
+            ck("scene: /atmosphere-mood scales the wash down",
+               pos("wash black") >= 0 && pos("wash mood low") > pos("wash black"),
+               events.join(" > "));
+            ck("scene: /accent retints and /accent-mood fades it",
+               pos("accent crimson") > pos("wash mood low")
+                  && pos("accent faded") > pos("accent crimson"),
+               events.join(" > "));
+            ck("scene: /bars drops and /bars slides the frame back",
+               events.filter(name => name === "bars on").length === 2
+                  && last("bars on") > pos("bars off"),
+               events.join(" > "));
+            ck("scene: the clear words hand every dial back",
+               last("bars on") < pos("wash clear")
+                  && pos("wash clear") < pos("accent reset")
+                  && pos("accent reset") < last("bars off"),
+               events.join(" > "));
+
+            // the menu path walks back in: the look rebuilds from step zero
+            const cut = events.length;
+            startSampling();
+            await clickNow("How do I light a scene");
+            await waitFor(() => activeLabels().length > 0, 900);
+            stopSampling();
+            const replay = events.slice(cut);
+            ck("scene: a revisit rebuilds the look from step zero",
+               ["bars on", "wash midnight", "accent gold"].every(name => replay.includes(name)),
+               replay.join(" > ") || "no events");
+
+            await resetStory();
+            await wait(900);
+            ck("scene: a restart wipes the look",
+               !frame.classList.contains("on") && washNow().a <= 0.01
+                  && accentVar() === (config.accentColour || "#0a84ff"),
+               `bars=${frame.classList.contains("on")} wash=${washNow().a} accent=${accentVar()}`);
+        }
+
         // design 4.8: a line types itself out a character at a time, /voice
         // taps a blip while it types, and every node that draws enters with a
         // short fade and rise
@@ -2026,6 +2158,12 @@ await clickChoice("What about when I end the story");
 
                 if (mode === "sprites") {
                     await spritesTest();
+                    emit();
+                    return;
+                }
+
+                if (mode === "scene") {
+                    await sceneTest();
                     emit();
                     return;
                 }

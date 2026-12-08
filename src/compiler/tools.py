@@ -24,8 +24,8 @@ from .checks import (
     all_choices,
     contrast,
     iter_conds,
-    iter_var_names,
     label_reads,
+    part_var_names,
     variant_conds,
 )
 from .ir import NodeIR
@@ -351,7 +351,7 @@ def _dead_name_rows(parts: dict[str, NodeIR]) -> list[list[str]]:
         for part in path.variants:
             for cond in variant_conds(part):
                 reads |= _all_reads(cond)
-            reads |= set(iter_var_names(part.lines))
+            reads |= part_var_names(part)
             reads |= set(label_reads(part))
 
     rows = []

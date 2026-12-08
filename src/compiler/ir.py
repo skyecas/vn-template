@@ -56,6 +56,11 @@ class VariantIR:
     weather: str | None = None
     image: str | None = None
     music: str | None = None
+    atmosphere: str | None = None
+    atmosphermood: str | float | None = None
+    accent: str | None = None
+    accentmood: str | float | None = None
+    bars: bool | None = None
 
     @property
     def text(self) -> str:
@@ -95,7 +100,16 @@ PRESENTATION_KEYS = {
     "weather": "weather",
     "image": "image",
     "music": "music",
+    "atmosphere": "atmosphere",
+    "atmosphere-mood": "atmosphermood",
+    "accent": "accent",
+    "accent-mood": "accentmood",
+    "bars": "bars",
 }
+
+# scene dials whose falsy value is still a real setting (design 4.14):
+# `atmosphere-mood: 0` and `bars: false` must reach the renderer
+SCENE_KEYS = {"atmosphermood", "accentmood", "bars"}
 
 
 def all_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:

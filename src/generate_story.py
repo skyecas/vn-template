@@ -62,6 +62,7 @@ from compiler.checks import (
     pov_metadata,
     revisit_variants,
     satisfiability,
+    scene_values,
     set_but_never_read,
     sfx_markers,
     single_choice,
@@ -273,6 +274,7 @@ def main() -> int:
         StoryCheck(storylet_orphan, "storylet content no pool surfaces", False),
         StoryCheck(var_types, "parts with conflicting scalar types for a name"),
         StoryCheck(juice_config, "config.yaml with a bad flip or shakeScale"),
+        StoryCheck(scene_values, "a bad atmosphere, accent or bars value"),
     ]
 
     func_pad = 0

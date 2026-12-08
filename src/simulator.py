@@ -47,6 +47,11 @@ EXCLUSIVE_MARKERS = {
     "flip",
     "shake",
     "flash",
+    "atmosphere",
+    "atmosphereMood",
+    "accent",
+    "accentMood",
+    "bars",
 }
 
 

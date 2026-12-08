@@ -121,6 +121,11 @@ The text of the node goes here.
 | `image:` | background image file under `src/images/` on entry; `none` clears it |
 | `music:` | looping track file under `src/audio/` on entry; `none` stops it |
 | `weather:` | weather effect on entry, same values as the weather markers |
+| `atmosphere:` | lighting wash on entry, same values as `/atmosphere`; absent keeps the current wash |
+| `atmosphere-mood:` | wash strength on entry, same term grammar as `/atmosphere-mood` |
+| `accent:` | highlight retint on entry, same values as `/accent`; absent keeps the current accent |
+| `accent-mood:` | accent strength on entry, same term grammar as `/accent-mood` |
+| `bars:` | `true` slides the cinematic bars up while the node draws, `false` drops them |
 
 Anything referenced by a choice that does not exist is reported as an invalid link.
 
@@ -575,6 +580,24 @@ flash, zoom - stands down under reduced motion and while skip-read runs (the mir
 apply). A value that never matches its pattern fails as an unknown marker, and `juice_config` stops a build on a bad
 `flip` or `shakeScale` in `config.yaml`. See `story/sprite-juice.md`.
 
+## Scene atmosphere
+
+`/atmosphere name` lays a lighting wash over the story, the stage and the vignette but never the toolbar or the status
+bar; its natural strength is capped at 45% so it reads as a change of light rather than a repaint of the page. `/atmosphere-mood term`
+scales it - `0` clears it, `1` is the natural full - where `term` is `name`, `name op name` or `name op number` with
+`+ - * /` over vars the state holds, read when the marker runs. `/accent name` retints every highlighted edge the UI
+wears (choice borders, links, focus rings, the status bar's marks) and dresses the sprites on stage in a glow that grows
+with `/accent-mood term`; the clear words (`off`, `none`, `reset`, `clear`) hand both dials back to the theme.
+`/bars [on|off]` slides cinematic letterbox bars over the top and bottom of the page, under the status bar and the
+toolbar so the controls stay reachable.
+
+The same five dials are frontmatter (`atmosphere:`, `atmosphere-mood:`, `accent:`, `accent-mood:`, `bars:`), so a node
+carries its own look: an absent key keeps whatever the path has built up, and the clear words (plus `bars: false`) turn
+a dial off again. All five are display commands like `/weather` - they write no state, so Back, a reload and a shared
+link rebuild them from step zero - and the wash and the bars ease through CSS transitions that reduced motion flattens
+to instant. `scene_values` stops a build on a mood term outside the grammar, a frontmatter colour outside the named/hex
+vocabulary or a `bars:` that is not a bool, reporting the real file and line. See `story/scene-atmosphere.md`.
+
 ## Typewriter and voice
 
 With `typewriter: true` in `config.yaml`, a line's characters arrive one at a time instead of
@@ -679,7 +702,8 @@ Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
 
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
 `/effect reset`, `/weather`, `/sfx`, `/voice`, `/message-title`, `/input`, `/show`, `/expr`,
-`/hide`, `/move`, `/flip`, `/shake` and `/flash`. Everything else is inline and can sit anywhere
+`/hide`, `/move`, `/flip`, `/shake`, `/flash`, `/atmosphere`, `/atmosphere-mood`, `/accent`,
+`/accent-mood` and `/bars`. Everything else is inline and can sit anywhere
 in the text, with the marker itself stripped out.
 
 | marker | effect |
@@ -705,6 +729,11 @@ in the text, with the marker itself stripped out.
 | `/flip name` | mirrors the sprite; `config.yaml` `flip:` picks toggle, zoom-pop or off |
 | `/shake [px]` | rattles the screen for 350 ms; `shakeScale` in `config.yaml` sets the default amplitude |
 | `/flash [colour]` | full-screen flash that fades over `fadeDuration`; white when none is named |
+| `/atmosphere name` | a lighting wash over the story at a 45% cap; `off`/`none`/`reset`/`clear` take it off |
+| `/atmosphere-mood term` | scales the wash, `0` to `1`; `term` is `name`, `name op name` or `name op number` over vars |
+| `/accent name` | retints the UI highlight and the sprites' glow; the clear words return to `theme.accentColour` |
+| `/accent-mood term` | scales the accent with the same term grammar, `0` faded to `1` full |
+| `/bars [on\|off]` | cinematic letterbox bars over the page; bare `/bars` is `on` |
 | `/voice file` / `/voice none` | sets the blip later lines tap while they type; `none` stops it |
 
 `fastest`, `faster`, `fast`, `slow`, `slower`, `slowest` are the named paces; their multipliers
@@ -788,7 +817,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 68 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 69 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages

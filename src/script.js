@@ -1913,6 +1913,7 @@ function showSprite(token) {
     entry.img.className = `sprite ${slot}${entry.flipped ? " flipped" : ""}`;
     setSpritePicture(entry, entry.file || token.file);
     entry.img.style.opacity = "1";
+    entry.img.style.filter = spriteGlow(); // the stage wears the accent (4.14)
     // design 4.13: a pending zoom rides this show, otherwise the /move entry
     // style slides the picture in from off-screen, measured from its slot
     if (entry.zoomNext) {
@@ -2003,6 +2004,7 @@ function screenFlash(colour) {
     setTimeout(() => flash.remove(), dur);
 }
 
+
 // ---- audio --------------------------------------------------------------
 // two elements so a track change can crossfade instead of cutting
 const bgmTracks = [new Audio(), new Audio()];
@@ -2015,6 +2017,155 @@ const CLEAR_VALUES = new Set(["none", "reset", "clear"]);
 // design 4.8: the blip the lines tap while they type; display state, so a
 // clearView wipe drops it and the markers rebuild it from step zero
 let voiceName = null;
+
+// ---- scene atmosphere (design 4.14) ---------------------------------------
+// three dials a node can wear: a lighting wash over the page, the accent
+// every highlighted edge shares, and the cinematic frame. All display state:
+// clearView wipes them and the markers/frontmatter rebuild from step zero
+let atmosphere = null; // the wash colour, null = clear
+let atmosphereStrength = 1; // 0 clear .. 1 the natural ATMOSPHERE_MAX
+let accent = null; // the highlight colour, null = the theme default
+let accentStrength = 1; // 0 faded .. 1 full
+let cinemaBars = false; // the letterbox frame
+// the clear words patterns.CLEAR_WORDS wear, plus the markers' `off` and the
+// `false` yaml hands back when frontmatter writes `off` or `no`
+const SCENE_CLEAR = new Set([...CLEAR_VALUES, "off", "false"]);
+// the wash's natural strength in %: capped so 4.1's contrast pairs keep
+// their AA margin underneath it
+const ATMOSPHERE_MAX = 45;
+
+// one detached probe reads any authored colour back as rgb(): keyword, hex
+// or garbage the browser rejects (which answers null here)
+let colourProbe = null;
+function colourRgb(colour) {
+    try {
+        if (!colourProbe) {
+            colourProbe = document.createElement("span");
+            colourProbe.style.display = "none";
+            document.body.appendChild(colourProbe);
+        }
+        colourProbe.style.color = "#010203";
+        const before = getComputedStyle(colourProbe).color;
+        colourProbe.style.color = String(colour);
+        let after = getComputedStyle(colourProbe).color;
+        if (after === before && String(colour).toLowerCase() !== "#010203") {
+            // the write bounced; a second seed tells a rejected colour from
+            // one that legitimately equals the first seed
+            colourProbe.style.color = "#040506";
+            colourProbe.style.color = String(colour);
+            after = getComputedStyle(colourProbe).color;
+            if (after === "rgb(4, 5, 6)") return null;
+        }
+        const hit = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(after || "");
+        return hit ? [Number(hit[1]), Number(hit[2]), Number(hit[3])] : null;
+    } catch {
+        return null;
+    }
+}
+
+// a mood term over the live state: `name`, `name op name` or `name op
+// number`; scene_values rejects anything else at build time
+function evalMood(term, state) {
+    const atom = raw => {
+        if (/^-?\d+(\.\d+)?$/.test(raw)) return Number(raw);
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(raw)) return null;
+        const value = state && state.vars ? Number(state.vars[raw]) : NaN;
+        return Number.isFinite(value) ? value : null;
+    };
+    const parts = String(term).trim().split(/\s+/);
+    if (parts.length === 1) return atom(parts[0]);
+    if (parts.length !== 3 || parts[1].length !== 1 || !"+-*/".includes(parts[1])) {
+        return null;
+    }
+    const a = atom(parts[0]);
+    const b = atom(parts[2]);
+    if (a === null || b === null) return null;
+    switch (parts[1]) {
+        case "+":
+            return a + b;
+        case "-":
+            return a - b;
+        case "*":
+            return a * b;
+        default:
+            return b === 0 ? null : a / b;
+    }
+}
+
+// the strength a term asks for: clamped 0..1, clear words back to the
+// natural full, null when it cannot evaluate (the dial stays where it was)
+function moodStrength(term, state) {
+    const text = String(term || "").trim();
+    if (SCENE_CLEAR.has(text.toLowerCase())) return 1;
+    const value = evalMood(text, state);
+    return value === null ? null : Math.max(0, Math.min(1, value));
+}
+
+function applyAtmosphere() {
+    const layer = document.getElementById("atmosphere");
+    if (!layer) return;
+    const rgb = atmosphere ? colourRgb(atmosphere) : null;
+    const alpha = Math.round(ATMOSPHERE_MAX * atmosphereStrength) / 100;
+    layer.style.backgroundColor =
+        !rgb || alpha <= 0 ? "transparent" : `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+// the accent at its mood: full strength is the colour as authored
+function accentColour() {
+    if (accentStrength >= 1) return accent;
+    const rgb = colourRgb(accent);
+    return rgb ? `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${accentStrength})` : accent;
+}
+
+// the stage wears the accent as a glow that grows with the mood (4.14)
+function spriteGlow() {
+    if (!accent || accentStrength <= 0) return "";
+    const rgb = colourRgb(accent);
+    if (!rgb) return "";
+    const px = Math.round(accentStrength * 14);
+    return px > 0 ? `drop-shadow(0 0 ${px}px rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]}))` : "";
+}
+
+function applyAccent() {
+    document.documentElement.style.setProperty(
+        "--accent",
+        accent ? accentColour() : config.accentColour || "#0a84ff"
+    );
+    const glow = spriteGlow();
+    document.querySelectorAll("#sprite-layer .sprite").forEach(s => {
+        s.style.filter = glow;
+    });
+}
+
+function applyBars() {
+    const frame = document.getElementById("cinema-bars");
+    if (frame) frame.classList.toggle("on", cinemaBars);
+}
+
+// a node's frontmatter scene keys (design 4.14): each dial applies when its
+// key is present and otherwise keeps whatever the path has built up
+function applySceneKeys(variant, state) {
+    if (variant.atmosphere !== undefined) {
+        atmosphere = SCENE_CLEAR.has(String(variant.atmosphere).toLowerCase())
+            ? null
+            : variant.atmosphere;
+    }
+    if (variant.atmosphermood !== undefined) {
+        const wash = moodStrength(variant.atmosphermood, state);
+        if (wash !== null) atmosphereStrength = wash;
+    }
+    if (variant.accent !== undefined) {
+        accent = SCENE_CLEAR.has(String(variant.accent).toLowerCase()) ? null : variant.accent;
+    }
+    if (variant.accentmood !== undefined) {
+        const tint = moodStrength(variant.accentmood, state);
+        if (tint !== null) accentStrength = tint;
+    }
+    if (variant.bars !== undefined) cinemaBars = !!variant.bars;
+    applyAtmosphere();
+    applyAccent();
+    applyBars();
+}
 
 for (const track of bgmTracks) track.loop = true;
 
@@ -2110,6 +2261,7 @@ function updateEffect(effectType, value) {
 const EXCLUSIVE_MARKERS = new Set([
     "pause", "focus", "effectReset", "background", "weather", "sfx", "messageTitle",
     "anchor", "show", "expr", "hide", "voice", "move", "flip", "shake", "flash",
+    "atmosphere", "atmosphereMood", "accent", "accentMood", "bars",
 ]);
 
 async function runMarker(token, ctx) {
@@ -2159,6 +2311,35 @@ async function runMarker(token, ctx) {
             break;
         case "flash":
             screenFlash(token.v);
+            break;
+        case "atmosphere":
+            // design 4.14: display state, the clear words wash it away
+            atmosphere = SCENE_CLEAR.has(String(token.v).toLowerCase()) ? null : token.v;
+            applyAtmosphere();
+            break;
+        case "atmosphereMood": {
+            const wash = moodStrength(token.v, ctx.state);
+            if (wash !== null) {
+                atmosphereStrength = wash;
+                applyAtmosphere();
+            }
+            break;
+        }
+        case "accent":
+            accent = SCENE_CLEAR.has(String(token.v).toLowerCase()) ? null : token.v;
+            applyAccent();
+            break;
+        case "accentMood": {
+            const tint = moodStrength(token.v, ctx.state);
+            if (tint !== null) {
+                accentStrength = tint;
+                applyAccent();
+            }
+            break;
+        }
+        case "bars":
+            cinemaBars = !SCENE_CLEAR.has(String(token.v).toLowerCase());
+            applyBars();
             break;
     }
 }
@@ -2497,6 +2678,9 @@ async function renderText(nodeContainer, state, node, variant, nodeId, storyInde
     updateImage(variant.image);
     updateWeather(variant.weather);
     updateMusic(variant.music);
+    // the node's scene look (design 4.14): the dials carry across nodes, so
+    // a key applies on entry and an absent one keeps the path's current look
+    applySceneKeys(variant, state);
 
     // the context every line shares; branch state (pov chains, message
     // containers, the node's title) carries across lines like the old loop
@@ -3125,6 +3309,15 @@ function clearView() {
     storyContainer.style.color = config.textColour || "#eee";
     weatherCanvas.className = "";
     effectOverlay.style.setProperty("--focus-size", "105%");
+    // the scene look dies with the wiped run too (design 4.14)
+    atmosphere = null;
+    atmosphereStrength = 1;
+    accent = null;
+    accentStrength = 1;
+    cinemaBars = false;
+    applyAtmosphere();
+    applyAccent();
+    applyBars();
     refreshDebug();
 }
 

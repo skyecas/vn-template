@@ -272,3 +272,22 @@ EFFECT_LINE_STRIP = re.compile(
 
 # values that mean "turn it off" rather than naming a file
 CLEAR_VALUES = {"none", "reset", "clear"}
+
+# scene atmosphere markers (design 4.14): the wash, the accent and the frame;
+# colours stay as strict as /background's, the mood terms take anything and
+# scene_values rejects a bad grammar with the line printed. `off` is the
+# markers' own word and `false` is what yaml hands back when frontmatter
+# writes `off` or `no`, so all four mean clear on either side of the wire
+SCENE_CLEAR_WORDS = CLEAR_VALUES | {"off", "false"}
+_CLEAR_WORDS = "|".join(sorted(SCENE_CLEAR_WORDS))
+ATMOSPHERE_PATTERN = re.compile(
+    rf"^/atmosphere ({'|'.join(NAMED_COLOURS)}|{HEX_COLOURS}|{_CLEAR_WORDS})$",
+    re.IGNORECASE,
+)
+ACCENT_PATTERN = re.compile(
+    rf"^/accent ({'|'.join(NAMED_COLOURS)}|{HEX_COLOURS}|{_CLEAR_WORDS})$",
+    re.IGNORECASE,
+)
+ATMOSPHERE_MOOD_PATTERN = re.compile(r"^/atmosphere-mood (.+)$", re.IGNORECASE)
+ACCENT_MOOD_PATTERN = re.compile(r"^/accent-mood (.+)$", re.IGNORECASE)
+BARS_PATTERN = re.compile(r"^/bars(?: (on|off))?$", re.IGNORECASE)

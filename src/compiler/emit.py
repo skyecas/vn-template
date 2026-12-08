@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .ir import PRESENTATION_KEYS, NodeIR, VariantIR
+from .ir import PRESENTATION_KEYS, SCENE_KEYS, NodeIR, VariantIR
 
 # ---------------------------------------------------------------------------
 # emit story.json v2 (design 2.1): serialization only, no decisions here
@@ -48,7 +48,9 @@ def emit_variant(variant: VariantIR) -> dict[str, Any]:
     if variant.effects:
         out["effects"] = variant.effects
     for attr in PRESENTATION_KEYS.values():
-        if value := getattr(variant, attr):
+        value = getattr(variant, attr)
+        # a scene dial's falsy value is still a setting: mood 0, bars false
+        if value or (attr in SCENE_KEYS and value is not None):
             out[attr] = value
     return out
 

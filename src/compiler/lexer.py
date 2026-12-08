@@ -12,9 +12,14 @@ from yaml import YAMLError, safe_load
 from .conditions import CondError, parse_condition, parse_condition_str
 from .effects import EffectError, parse_effect
 from .patterns import (
+    ACCENT_MOOD_PATTERN,
+    ACCENT_PATTERN,
     ANCHOR_PATTERN,
+    ATMOSPHERE_MOOD_PATTERN,
+    ATMOSPHERE_PATTERN,
     BACKGROUND_COLOUR_PATTERN,
     BACKGROUND_EFFECTS_PATTERN,
+    BARS_PATTERN,
     CHOICES_PATTERN,
     COLOUR_PATTERN,
     EFFECT_LINE_PREFIXES,
@@ -219,6 +224,18 @@ def lex_line(text: str) -> list[dict] | None:
         return [{"t": "mk", "k": "shake", "v": value}]
     if match := FLASH_PATTERN.match(stripped):
         return [_mk("flash", match.group(1) or "white")]
+    if match := ATMOSPHERE_PATTERN.match(stripped):
+        # design 4.14: the lighting wash and the accent retint are display
+        # state, and the mood terms are validated by scene_values
+        return [_mk("atmosphere", match.group(1))]
+    if match := ATMOSPHERE_MOOD_PATTERN.match(stripped):
+        return [_mk("atmosphereMood", match.group(1).strip())]
+    if match := ACCENT_PATTERN.match(stripped):
+        return [_mk("accent", match.group(1))]
+    if match := ACCENT_MOOD_PATTERN.match(stripped):
+        return [_mk("accentMood", match.group(1).strip())]
+    if match := BARS_PATTERN.match(stripped):
+        return [_mk("bars", (match.group(1) or "on").lower())]
 
     # effect lines (design 1.6): /set, /clear and /roll run at entry
     for prefix in EFFECT_LINE_PREFIXES:

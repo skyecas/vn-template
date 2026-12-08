@@ -14,9 +14,14 @@ from .conditions import thread_reads, walk_cond
 from .ir import NodeIR, VariantIR, all_nodes
 from .lexer import iter_anchor_tokens, iter_inline_choices
 from .patterns import (
+    ACCENT_MOOD_PATTERN,
+    ACCENT_PATTERN,
     ANCHOR_PATTERN,
+    ATMOSPHERE_MOOD_PATTERN,
+    ATMOSPHERE_PATTERN,
     BACKGROUND_COLOUR_PATTERN,
     BACKGROUND_EFFECTS_PATTERN,
+    BARS_PATTERN,
     CHOICES_PATTERN,
     CLEAR_VALUES,
     COLOUR_PATTERN,
@@ -40,9 +45,11 @@ from .patterns import (
     META_POV_PATTERN,
     META_WEATHER_PATTERN,
     MOVE_PATTERN,
+    NAMED_COLOURS,
     PACE_PATTERN,
     PAUSE_PATTERN,
     POV_PATTERN,
+    SCENE_CLEAR_WORDS,
     SFX_PATTERN,
     SHAKE_PATTERN,
     SHOW_PATTERN,
@@ -187,12 +194,29 @@ def _label_vars(text: str) -> Iterator[str]:
     yield from re.findall(r"\{(\w+)\}", text)
 
 
+# mood tokens carry a term over vars (design 4.14); they read names the way
+# {name} does, so the var-domain collectors see them through iter_var_names
+MOOD_TOKENS = {"atmosphereMood", "accentMood"}
+
+
+def mood_atoms(term: str) -> Iterator[str]:
+    """var names one mood term reads; numbers and clear words are not reads"""
+    text = str(term).strip()
+    if text.lower() in SCENE_CLEAR_WORDS:
+        return
+    for part in text.split():
+        if re.fullmatch(r"[A-Za-z_]\w*", part):
+            yield part
+
+
 def iter_var_names(lines: list) -> Iterator[str]:
     """every {name} substitution site in a token line-list"""
     for line in lines:
         for token in line:
             if token["t"] == "var":
                 yield token["name"]
+            elif token["t"] == "mk" and token.get("k") in MOOD_TOKENS:
+                yield from mood_atoms(str(token.get("v") or ""))
             elif token["t"] == "if":
                 yield from iter_var_names(token["then"])
                 yield from iter_var_names(token["else"])
@@ -215,6 +239,15 @@ def label_reads(part: VariantIR) -> Iterator[str]:
         yield from _label_vars(choice.label)
         if choice.lock:
             yield from _label_vars(choice.lock)
+
+
+def part_var_names(part: VariantIR) -> set[str]:
+    """every name one part reads: {name} sites plus its frontmatter moods (4.14)"""
+    names = set(iter_var_names(part.lines))
+    for term in (part.atmosphermood, part.accentmood):
+        if term is not None:
+            names |= set(mood_atoms(term))
+    return names
 
 
 def _effect_writes(parts: dict[str, NodeIR]) -> set[str]:
@@ -322,6 +355,11 @@ STRIPPABLE_MARKERS = [
     FLIP_PATTERN,
     SHAKE_PATTERN,
     FLASH_PATTERN,
+    ATMOSPHERE_PATTERN,
+    ATMOSPHERE_MOOD_PATTERN,
+    ACCENT_PATTERN,
+    ACCENT_MOOD_PATTERN,
+    BARS_PATTERN,
 ]
 
 
@@ -445,7 +483,7 @@ def unknown_names(parts: dict[str, NodeIR]) -> list[VariantIR]:
             for cond in variant_conds(part):
                 needed |= _all_reads(cond)
                 needed_threads |= thread_reads(cond)
-            needed |= set(iter_var_names(part.lines))
+            needed |= part_var_names(part)
             needed |= set(label_reads(part))
             missing = (needed - writes) | (needed_threads - thread_writes)
             if missing:
@@ -483,7 +521,7 @@ def set_but_never_read(parts: dict[str, NodeIR]) -> list[VariantIR]:
             for cond in variant_conds(part):
                 reads |= _all_reads(cond)
                 thread_read |= thread_reads(cond)
-            reads |= set(iter_var_names(part.lines))
+            reads |= part_var_names(part)
             reads |= set(label_reads(part))
 
     nodes = []
@@ -1966,6 +2004,92 @@ def juice_config(parts: dict[str, NodeIR]) -> list[str]:
     for message in problems:
         debug(message)
     return problems
+
+
+# a mood term is one atom or `atom op atom` (design 4.14); the runtime
+# evaluates it, the build only proves it parses
+_MOOD_ATOM = re.compile(r"[A-Za-z_]\w*|-?\d+(?:\.\d+)?")
+
+
+def _mood_problem(term: str) -> str | None:
+    """None when the term is `name`, `name op name` or `name op number`"""
+    text = str(term).strip()
+    if text.lower() in SCENE_CLEAR_WORDS:
+        return None
+    parts = text.split()
+    if len(parts) == 1 and _MOOD_ATOM.fullmatch(parts[0]):
+        return None
+    if (
+        len(parts) == 3
+        and parts[1] in {"+", "-", "*", "/"}
+        and all(_MOOD_ATOM.fullmatch(p) for p in (parts[0], parts[2]))
+    ):
+        return None
+    return "mood must be `name`, `name op name` or `name op number`"
+
+
+def _frontmatter_line(part: VariantIR, key: str) -> int:
+    """the line a frontmatter key sits on, or the node's line as a fallback"""
+    try:
+        lines = Path(part.filepath).read_text().splitlines()
+    except OSError:
+        return part.line
+    for index, raw in enumerate(lines[: part.line], 1):
+        if raw.strip().startswith(f"{key}:"):
+            return index
+    return part.line
+
+
+def scene_values(parts: dict[str, NodeIR]) -> list[str]:
+    """atmosphere/accent moods, frontmatter colours and bars (design 4.14)
+
+    One located message per problem (`story/<file>.md:<line>: ...`): a marker
+    mood reports the line it sits on, a frontmatter value the line its key
+    sits on - the shape contrast reports in, so both the report and the
+    --github annotation point at the real line.
+    """
+    colour_ok = re.compile(
+        rf"^(?:{'|'.join(NAMED_COLOURS)}|{HEX_COLOURS}|"
+        f"{'|'.join(sorted(SCENE_CLEAR_WORDS))})$",
+        re.IGNORECASE,
+    )
+    hits: list[str] = []
+    for path in parts.values():
+        for part in path.variants:
+            for lineno, raw in part.src:
+                for pattern in (ATMOSPHERE_MOOD_PATTERN, ACCENT_MOOD_PATTERN):
+                    match = pattern.match(raw.strip())
+                    if match and (problem := _mood_problem(match.group(1))):
+                        hits.append(f"{part.filepath}:{lineno}: {problem}")
+            for key, value in (
+                ("atmosphere", part.atmosphere),
+                ("accent", part.accent),
+            ):
+                # yaml reads a bare `off` as False, which the clear-word set
+                # catches on its way through str() below
+                if value is not None and not colour_ok.match(str(value)):
+                    hits.append(
+                        f"{part.filepath}:{_frontmatter_line(part, key)}:"
+                        f" {key} must be a named colour, hex or a clear word"
+                        f" (got {value!r})"
+                    )
+            for key, value in (
+                ("atmosphere-mood", part.atmosphermood),
+                ("accent-mood", part.accentmood),
+            ):
+                if value is not None and (problem := _mood_problem(value)):
+                    hits.append(
+                        f"{part.filepath}:{_frontmatter_line(part, key)}:"
+                        f" {key}: {problem}"
+                    )
+            if part.bars is not None and not isinstance(part.bars, bool):
+                hits.append(
+                    f"{part.filepath}:{_frontmatter_line(part, 'bars')}:"
+                    f" bars must be true or false (got {part.bars!r})"
+                )
+    for message in hits:
+        debug(message)
+    return hits
 
 
 def anchor_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:

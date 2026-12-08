@@ -40,6 +40,9 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `storylets` | list | **new** | pool of storylet ids this node surfaces (1.10) |
 | `storylet` | map | **new** | makes the node storylet content: `when`, `weight`, `label` (1.10) |
 | `pace` `colour` `effect` `pov` `message-pov` `message-title` `background` `weather` `image` `music` | | keep | unchanged |
+| `atmosphere` `accent` | str | **new** | scene lighting: the page wash and the UI highlight colour (P16, 4.14) |
+| `atmosphere-mood` `accent-mood` | str/num | **new** | strength term for the two dials (P16, 4.14) |
+| `bars` | bool | **new** | cinematic letterbox bars while the node draws (P16, 4.14) |
 
 Unknown node or choice keys are a **build error** (`unknown_keys`), not silently ignored.
 
@@ -315,6 +318,11 @@ list op.
 | `/shake [px]` | P15: shake the screen once; `shakeScale` sets the default (4.13) |
 | `/flash [colour]` | P15: full-screen flash that fades over `fadeDuration` (4.13) |
 | `/background <colour> [fade\|cut]` | P15: the background marker's transition word, `cut` is instant (4.13) |
+| `/atmosphere <colour>` | P16: a lighting wash over the story; clear words take it off (4.14) |
+| `/atmosphere-mood <term>` | P16: the wash's strength, a stat term scaled 0-1 (4.14) |
+| `/accent <colour>` | P16: retint the UI highlight and the sprites' glow (4.14) |
+| `/accent-mood <term>` | P16: the accent's strength, same term grammar (4.14) |
+| `/bars [on\|off]` | P16: cinematic letterbox bars over the page (4.14) |
 | `/voice <file>` / `/voice none` | P4: set the typewriter blip for the lines that follow (4.8) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
@@ -714,6 +722,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `missing_sprites` | error | `/show` or `/expr` naming a sprite with no file in `src/sprites/`, or a value that tries to leave the folder (4.7) |
 | `choices_from_clash` (extended) | error | duplicate labels after merging, now across frontmatter, `choices_from`, and every inline block in the node |
 | `juice_config` | error | `config.yaml` `flip` outside `mirror`/`scale`/`none`, or `shakeScale` that is not a number >= 0 (4.13) |
+| `scene_values` | error | a bad atmosphere/accent mood term, a frontmatter scene colour outside the named/hex vocabulary, or a `bars:` that is not a bool (4.14) |
 
 Weave (`then`, 1.3) adds no checks: its violations fail at lex time. A
 frontmatter `then` reports under `unknown_keys`; `then` with `to`/`return`/
@@ -1606,6 +1615,72 @@ media rule.
   shake, flash, hard cut) and `extras` asserts the toast pops; both counts
   move in `DRIVERS`
 
+### 4.14 Scene atmosphere (P16)
+
+Three dials give a node its look without touching `config.yaml`: a lighting
+wash over the page, a retint of the story's highlight colour, and cinematic
+letterbox bars. The five markers are display commands in 4.7's family - they
+write nothing to the state blob, so Back, a reload and a shared link rebuild
+them from step zero - and the same five dials are node frontmatter, so a node
+carries its own look (1.2).
+
+#### Markers
+
+| marker | effect |
+|---|---|
+| `/atmosphere <colour>` | lay a wash of that colour over everything but the toolbar and the status bar (prose, stage, weather, vignette), easing over 900 ms. The natural strength is 45% of the colour: enough to change the light, shallow enough that the theme's colours still read through it. Clear words (`off`, `none`, `reset`, `clear`) take the wash off |
+| `/atmosphere-mood <term>` | scale the wash: `0` clears it, `1` is the natural 45%, in between interpolates; the clear words return to the natural strength. `<term>` is `name`, `name op name` or `name op number` with `+ - * /`, where a name is a var the state holds - read when the marker runs, so a later `/set` repaints on the next marker or node rather than live. A name the state does not hold leaves the dial where it was |
+| `/accent <colour>` | retint `--accent`, the colour every highlighted edge wears (choice borders, links, focus rings, the status bar's marks); the stage picks it up too - an active sprite wears it as a soft glow that grows with the mood. Clear words send it back to `theme.accentColour` |
+| `/accent-mood <term>` | the same term grammar, scaling the accent: `0` fades the highlight out, `1` (the default) is the full colour |
+| `/bars [on\|off]` | slide cinematic letterbox bars over the top and bottom of the page (11vh each), under the status bar and the toolbar so the controls stay reachable; bare `/bars` is `on`. State rather than motion: the marker applies it the moment it runs |
+
+Colour values take the vocabulary `/background` already enforces (a named
+colour or hex), so a misspelt one never matches its pattern and falls into
+`unknown_markers` with the line printed - the same net a misspelt `/move`
+value falls into (4.13).
+
+#### Node frontmatter
+
+`atmosphere:`, `atmosphere-mood:`, `accent:`, `accent-mood:` and `bars:` are
+the same five dials applied on node entry. Absent keeps whatever the path has
+built up: the dials persist across nodes until a marker or another node says
+otherwise, and the clear words (plus `bars: false`) turn a dial off again. A
+frontmatter colour takes the markers' vocabulary, a mood takes the term
+grammar, and `bars:` is a bool.
+
+#### Motion, gates and the contrast check
+
+The wash and the bars ease through CSS transitions (900 ms and 500 ms) that
+the reduced-motion media rule flattens to instant, the same settlement the
+background crossfade relies on; the accent write and the sprite glow are
+state and always apply, so skip-read lands on its final light too. The wash
+composites over the page after the fact, so `contrast` keeps checking the
+authored pairs rather than the tinted ones: the check judges what is written,
+and the 45% cap keeps the wash a change of light instead of a repaint of the
+theme's colours.
+
+#### Checks
+
+| check | severity | catches |
+|---|---|---|
+| `scene_values` | error | a mood term outside the grammar, a frontmatter scene colour outside the named/hex/clear vocabulary, or a `bars:` that is not a bool |
+
+- Marker moods are lexed as-is (any value after the marker), so the check
+  reads the raw lines and reports the bad one as `story/<file>.md:<line>: ...`
+  the way `contrast` does; frontmatter values report at the node's line
+- The var names a mood term reads join `iter_var_names`, so `unknown_names`
+  and `set_but_never_read` see them like any `{var}` site - a mood over a
+  name nothing writes fails, and a name only a mood reads counts as read
+
+#### Tooling
+
+- parity: the five new tokens join `EXCLUSIVE_MARKERS` in `script.js` and
+  `simulator.py` - they draw and wait, they never write, so the state blobs
+  stay equal
+- drivers: a new `scene` mode walks `story/scene-atmosphere.md` and samples
+  the wash, the accent and the bars across the draw (entry state from
+  frontmatter, both moods, the clear words); its count joins `DRIVERS`
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -1725,8 +1800,6 @@ media rule.
 
 ### Roadmap (design-first, next waves)
 
-- P16 - scene atmosphere: lighting and time-of-day, per-node theme
-  overrides, cinematic bars and dim overlay
 - P17 - delayed effects: "in N turns" scheduled state queue
 - P18 - expression arithmetic: math in conditions and effect assignments
 - P19 - thread tracker panel: reader-visible list of open/done plot threads

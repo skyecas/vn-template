@@ -635,6 +635,50 @@ body.screen-shake .screen-flash {
     }
 }
 
+/* scene atmosphere (design 4.14): the wash covers the story, the stage and
+   the vignette but sits under the title, the status bar and the toolbar; the
+   bars frame the page without reaching the controls. Both ease in, and the
+   reduced-motion rule below flattens them to instant */
+#atmosphere {
+    position: fixed;
+    inset: 0;
+    z-index: 11;
+    pointer-events: none;
+    background: transparent;
+    transition: background-color 900ms ease;
+}
+
+#cinema-bars {
+    position: fixed;
+    inset: 0;
+    z-index: 13;
+    pointer-events: none;
+}
+
+#cinema-bars::before,
+#cinema-bars::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    background: #000;
+    transition: height 500ms ease;
+}
+
+#cinema-bars::before {
+    top: 0;
+}
+
+#cinema-bars::after {
+    bottom: 0;
+}
+
+#cinema-bars.on::before,
+#cinema-bars.on::after {
+    height: 11vh;
+}
+
 /* readers who ask for reduced motion get none of the decorative animation;
    text pacing is handled in script.js so the story still reads in order */
 @media (prefers-reduced-motion: reduce) {

@@ -30,6 +30,8 @@ choices:
       to: p3d-input
     - label: Sprites demo
       to: sprites-test
+    - label: Scene demo
+      to: scene-atmosphere
     - label: Voice demo
       to: voice-test
     - label: Translations demo
