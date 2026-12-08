@@ -32,13 +32,23 @@ function element() {
 		hidden: false,
 		textContent: "",
 		innerHTML: "",
+		className: "",
+		alt: "",
+		src: "",
+		offsetWidth: 0,
 		appendChild() {},
 		remove() {},
+		replaceChildren() {},
 		addEventListener() {},
 		removeEventListener() {},
 		click() {},
+		setAttribute() {},
+		getAttribute() { return null; },
+		removeAttribute() {},
+		querySelector() { return null; },
+		querySelectorAll() { return []; },
 		getBoundingClientRect() {
-			return { top: 0, left: 0, width: 0, height: 0 };
+			return { top: 0, left: 0, right: 0, width: 0, height: 0 };
 		},
 	};
 }
@@ -78,6 +88,7 @@ const windowStub = {
 	matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
 	location: { search: "", href: "", reload() {} },
 	getComputedStyle: () => ({ opacity: "1" }),
+	innerWidth: 1280,
 };
 
 const storage = { getItem: () => null, setItem() {}, removeItem() {} };

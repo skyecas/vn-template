@@ -23,16 +23,20 @@ from .patterns import (
     ENDCHOICES_PATTERN,
     ENDIF_PATTERN,
     EXPR_PATTERN,
+    FLASH_PATTERN,
+    FLIP_PATTERN,
     HIDE_PATTERN,
     IF_PATTERN,
     INPUT_PATTERN,
     MESSAGE_LINE_PATTERN,
     MESSAGE_TITLE_PATTERN,
     MESSAGE_UNSENT_PATTERN,
+    MOVE_PATTERN,
     PACE_PATTERN,
     PAUSE_PATTERN,
     POV_PATTERN,
     SFX_PATTERN,
+    SHAKE_PATTERN,
     SHOW_PATTERN,
     VOICE_PATTERN,
     WEATHER_PATTERN,
@@ -164,7 +168,9 @@ def lex_line(text: str) -> list[dict] | None:
             )
         ]
     if match := BACKGROUND_COLOUR_PATTERN.match(stripped):
-        return [_mk("background", match.group(1))]
+        token = _mk("background", match.group(1))
+        token["m"] = (match.group(2) or "fade").lower()  # design 4.13
+        return [token]
     if match := WEATHER_PATTERN.match(stripped):
         return [_mk("weather", match.group(1))]
     if match := SFX_PATTERN.match(stripped):
@@ -202,6 +208,17 @@ def lex_line(text: str) -> list[dict] | None:
         ]
     if match := HIDE_PATTERN.match(stripped):
         return [_mk("hide", match.group(1))]
+    if match := MOVE_PATTERN.match(stripped):
+        # design 4.13: the entry style every later /show inherits
+        return [_mk("move", (match.group(1) or "off").lower())]
+    if match := FLIP_PATTERN.match(stripped):
+        return [_mk("flip", match.group(1))]
+    if match := SHAKE_PATTERN.match(stripped):
+        # amplitude in px, null = the shakeScale default; JSON keeps it numeric
+        value: float | None = float(match.group(1)) if match.group(1) else None
+        return [{"t": "mk", "k": "shake", "v": value}]
+    if match := FLASH_PATTERN.match(stripped):
+        return [_mk("flash", match.group(1) or "white")]
 
     # effect lines (design 1.6): /set, /clear and /roll run at entry
     for prefix in EFFECT_LINE_PREFIXES:

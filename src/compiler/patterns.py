@@ -172,7 +172,9 @@ META_COLOUR_PATTERN = re.compile(
     rf"^({'|'.join(NAMED_COLOURS)}|reset|{HEX_COLOURS})$", re.IGNORECASE
 )
 BACKGROUND_COLOUR_PATTERN = re.compile(
-    rf"^/background ({'|'.join(NAMED_COLOURS)}|reset|{HEX_COLOURS})$", re.IGNORECASE
+    rf"^/background ({'|'.join(NAMED_COLOURS)}|reset|{HEX_COLOURS})"
+    rf"(?: (fade|cut))?$",
+    re.IGNORECASE,
 )
 
 EFFECT_PATTERN = re.compile(r"/(bounce|blink|glow|wave)", re.IGNORECASE)
@@ -227,6 +229,15 @@ SHOW_PATTERN = re.compile(
 )
 EXPR_PATTERN = re.compile(r"^/expr ([\w-]+)(?:@([\w-]+))?$", re.IGNORECASE)
 HIDE_PATTERN = re.compile(r"^/hide ([\w-]+)$", re.IGNORECASE)
+
+# sprite juice markers (design 4.13): whole line, and every value is strict
+# so a misspelt one never matches and falls through to unknown_markers
+MOVE_PATTERN = re.compile(r"^/move(?: (left|right|off))?$", re.IGNORECASE)
+FLIP_PATTERN = re.compile(r"^/flip ([\w-]+)$", re.IGNORECASE)
+SHAKE_PATTERN = re.compile(r"^/shake(?: (\d+(?:\.\d+)?))?$", re.IGNORECASE)
+FLASH_PATTERN = re.compile(
+    rf"^/flash(?: ({'|'.join(NAMED_COLOURS)}|{HEX_COLOURS}))?$", re.IGNORECASE
+)
 
 _sprite_files: dict[str, str | None] = {}
 

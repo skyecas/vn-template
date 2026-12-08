@@ -40,6 +40,7 @@ from compiler.checks import (
     include_missing,
     inescapable_looping_nodes,
     invalid_links,
+    juice_config,
     list_types,
     macro_params,
     macro_recursion,
@@ -271,6 +272,7 @@ def main() -> int:
         ),
         StoryCheck(storylet_orphan, "storylet content no pool surfaces", False),
         StoryCheck(var_types, "parts with conflicting scalar types for a name"),
+        StoryCheck(juice_config, "config.yaml with a bad flip or shakeScale"),
     ]
 
     func_pad = 0

@@ -28,12 +28,12 @@ DRIVERS = {
     "next": 12,
     "tunnel": 15,
     "inline": 20,
-    "extras": 9,
+    "extras": 10,
     "extras2": 7,
     "p3b": 29,
     "p3c": 26,
     "p3d": 24,
-    "sprites": 12,
+    "sprites": 17,
     "voice": 13,
     "translations": 19,
     "fairmath": 15,
@@ -90,9 +90,11 @@ def run_driver(
 ) -> tuple[int, int, list[str]]:
     url = driver_url(mode, page)
     args = [browser, "--headless", "--disable-gpu", "--no-sandbox"]
-    # the voice driver wants the real reveal: it is the one suite that runs
-    # with motion on, so the typewriter and the node entrance actually draw
-    if mode != "voice":
+    # voice wants the real reveal, sprites wants the juice motion (4.13) and
+    # extras wants the toast pop (4.13): these run with motion on, so the
+    # typewriter, the node entrance, the slide/shake/flash and the toast
+    # actually draw; every other mode runs instant
+    if mode not in ("voice", "sprites", "extras"):
         args.append("--force-prefers-reduced-motion")
     args += [
         "--run-all-compositor-stages-before-draw",

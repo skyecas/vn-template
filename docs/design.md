@@ -310,6 +310,11 @@ list op.
 | `/show <name>[@<pos>]` | P4: reveal a sprite in the `left`/`center`/`right` slot (4.7) |
 | `/expr <name>[@<expr>]` | P4: change a sprite's expression, or back to its default face (4.7) |
 | `/hide <name>` / `/hide all` | P4: take one sprite, or the whole stage, off screen (4.7) |
+| `/move [left\|right\|off]` | P15: entry style for every `/show` that follows (4.13) |
+| `/flip <name>` | P15: mirror a sprite; `config.yaml` `flip:` picks the verb (4.13) |
+| `/shake [px]` | P15: shake the screen once; `shakeScale` sets the default (4.13) |
+| `/flash [colour]` | P15: full-screen flash that fades over `fadeDuration` (4.13) |
+| `/background <colour> [fade\|cut]` | P15: the background marker's transition word, `cut` is instant (4.13) |
 | `/voice <file>` / `/voice none` | P4: set the typewriter blip for the lines that follow (4.8) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
@@ -708,6 +713,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `anchor_duplicate` | error | two `/anchor <name>` markers with the same name in one node |
 | `missing_sprites` | error | `/show` or `/expr` naming a sprite with no file in `src/sprites/`, or a value that tries to leave the folder (4.7) |
 | `choices_from_clash` (extended) | error | duplicate labels after merging, now across frontmatter, `choices_from`, and every inline block in the node |
+| `juice_config` | error | `config.yaml` `flip` outside `mirror`/`scale`/`none`, or `shakeScale` that is not a number >= 0 (4.13) |
 
 Weave (`then`, 1.3) adds no checks: its violations fail at lex time. A
 frontmatter `then` reports under `unknown_keys`; `then` with `to`/`return`/
@@ -729,7 +735,8 @@ thread ops by construction; the total stays 66.
   `darkTextColour` applies (keep the light one while the brightness
   difference exceeds 60, the JS `contrast()` scale)
 - background = line `/background` marker (takes effect from the next line;
-  markers are full-line) > frontmatter `background:` > theme
+  markers are full-line; it takes an optional `fade`/`cut` transition word,
+  4.13) > frontmatter `background:` > theme
   `backgroundColour`; `reset` resolves to the theme default
 - the theme's own pair (neither side authored) is fixed in `config.yaml` and
   skipped; each variant starts from the theme background - cross-variant
@@ -824,7 +831,8 @@ grants meta, so a shared link cannot hand over the sharer's badges:
   unreached endings show as `???`, reached ones by their title plus their
   `shots.py` thumbnail when `src/images/endings/<id>.png` exists - no file,
   no picture, the title stands alone)
-- achievement toasts (bottom-right, ~4 s, first grant only)
+- achievement toasts (bottom-right, ~4 s, first grant only; they pop in
+  with a shine sweep, 4.13)
 - returning-reader recap (title-screen line: previous run's node title and
   date plus gallery/achievement counts, shown when `lastRun` exists)
 - skip-read (skip stops at first node not in `read`), NG+ unlocks (later)
@@ -1174,6 +1182,8 @@ the exact run to someone else, and what the screen always tells you.
   exclusive marker draws nothing). They need no slot in the state blob because
   every render either appends to the view an earlier render already set up, or
   - Back, load, share link, jump-to-step, restart - replays from step 0 after
+  the wipe. Juice (`/move` entry styles, `/flip` mirroring) extends this same
+  family in 4.13: display-only, pattern-strict, replayed from step zero
   `clearView()` has emptied the layer. The stage is therefore always a pure
   function of the path
 - `/if` guards them like any other line, so a sprite can appear only on the
@@ -1531,6 +1541,71 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   then one job per mode plus the static job (headless Chrome,
   `--no-sandbox`); push, PR and dispatch, like Lint
 
+### 4.13 Sprite juice (P15)
+
+Five display commands that give transitions weight: a sprite slides in,
+mirrors, the screen shakes, a flash pops, backgrounds hard-cut. All five are
+line-only exclusive markers, and all of them are display state - they write
+nothing to the state blob, so Back, a reload and a shared link replay them
+from step zero exactly like 4.7's stage markers.
+
+#### Markers
+
+| marker | effect |
+|---|---|
+| `/move [left\|right\|off]` | the entry style every `/show` that follows inherits: the picture slides in from that side of the screen while it fades up, measured off-screen from the slot it lands in so any slot clears the edge. `off` (the default) fades in place. Display state: it holds until the next `/move` and dies with the page wipe |
+| `/flip <name>` | mirror the sprite. `config.yaml` `flip:` picks the verb: `mirror` (default) toggles a persistent `scaleX(-1)` that survives `/hide` and a re-show, `scale` plays a one-off zoom-pop instead (now if the sprite is on stage, otherwise on its next `/show`), `none` turns `/flip` into a no-op |
+| `/shake [px]` | rattle every story layer at once for 350 ms; `px` overrides `shakeScale` (clamped 0-60, `0` disables) |
+| `/flash [colour]` | drop a full-screen overlay in that colour (default `white`) and fade it out over `fadeDuration` |
+| `/background <colour> [fade\|cut]` | extends the existing marker: `fade` (default) crossfades over `backgroundTransitionTime` as before, `cut` switches instantly - the hard cut a flashback wants. Every background write states its own transition, so a cut never leaks into the next fade |
+
+Motion gates: the `/move` slide, `/shake`, `/flash` and the `scale` zoom all
+stand down under `motionReduced()` (the Settings toggle and the OS setting)
+and while skip-read runs - a skipped page must not strobe. The `/flip` mirror
+and `cut` are state rather than motion and always apply, the same split the
+node entrance (4.11) draws. A sprite's transform also transitions now
+(`.3` s), so a re-slot glides instead of jumping and the mirror toggles
+with a flourish; reduced motion gets the instant version through the CSS
+media rule.
+
+#### Config
+
+- `config.yaml` gains `flip: mirror` (the `/flip` verb: `mirror`, `scale` or
+  `none`) and `shakeScale: 9` (px, the `/shake` default; `0` disables)
+
+#### Toast juice (4.3)
+
+- the achievement toast gets a real entrance: `showToast` arms a `pop` class
+  that scales the card up and sweeps a shine across it, re-armed on every
+  grant - the old `cardIn` ran once at page load while the toast sat hidden
+  and never showed again. Reduced motion skips the class and the toast simply
+  appears
+
+#### Checks
+
+| check | severity | catches |
+|---|---|---|
+| `juice_config` | error | `config.yaml` `flip` outside `mirror`/`scale`/`none`, or `shakeScale` that is not a number >= 0 |
+
+- The check returns one located message per bad value (`config.yaml:<line>:
+  ...`) rather than parts: the problem lives in the config file, so the
+  report line and the `--github` annotation point there instead of at an
+  arbitrary node
+- The marker grammar needs no check of its own: `/move sideways`, `/shake
+  hard` or a junk `/flash` never match their patterns and fail as
+  `unknown_markers` with the line printed - the same net a misspelt slot
+  falls into (4.7)
+
+#### Tooling
+
+- parity: the four new tokens join `EXCLUSIVE_MARKERS` in `script.js` and
+  `simulator.py` - they draw and wait, they never write, so the state blobs
+  stay equal; the parity sandbox's element stub grows `setAttribute` and
+  friends so a walk that lands on the stage still runs
+- drivers: `sprites` mode walks `story/sprite-juice.md` (slide, mirror,
+  shake, flash, hard cut) and `extras` asserts the toast pops; both counts
+  move in `DRIVERS`
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -1650,8 +1725,6 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
 
 ### Roadmap (design-first, next waves)
 
-- P15 - sprite juice: sprite motion (`/move`), flip and scale, screen shake
-  and flash, background transition variety, achievement toast
 - P16 - scene atmosphere: lighting and time-of-day, per-node theme
   overrides, cinematic bars and dim overlay
 - P17 - delayed effects: "in N turns" scheduled state queue

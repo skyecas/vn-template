@@ -43,6 +43,10 @@ EXCLUSIVE_MARKERS = {
     "expr",
     "hide",
     "voice",
+    "move",
+    "flip",
+    "shake",
+    "flash",
 }
 
 

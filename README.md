@@ -561,6 +561,20 @@ image does, and give way to reduced motion. The build refuses a name with no fil
 (`missing_sprites`), and a misspelt slot never matches a pattern, so it fails as an unknown
 marker instead of printing markup at the reader. See `story/sprites-test.md`.
 
+## Sprite juice
+
+`/move left/right` makes every later `/show` slide in from that side while it fades up; `/move off`, the default, fades in
+place. `/flip name` mirrors a sprite, and `config.yaml` `flip:` picks the verb: `mirror` (the default) toggles a persistent
+flip that survives a hide, `scale` plays a zoom-pop instead, `none` makes it a no-op. `/shake [px]` rattles every story
+layer for 350 ms (`shakeScale` in `config.yaml` sets the default amplitude, `0` disables), `/flash [colour]` pops a
+full-screen flash that fades over `fadeDuration`, and `/background colour cut` hard-cuts where the plain form crossfades
+over `backgroundTransitionTime`.
+
+All five are display commands like `/weather`: they write no state, replay from step zero, and the motion - slide, shake,
+flash, zoom - stands down under reduced motion and while skip-read runs (the mirror and the cut are state and always
+apply). A value that never matches its pattern fails as an unknown marker, and `juice_config` stops a build on a bad
+`flip` or `shakeScale` in `config.yaml`. See `story/sprite-juice.md`.
+
 ## Typewriter and voice
 
 With `typewriter: true` in `config.yaml`, a line's characters arrive one at a time instead of
@@ -636,7 +650,8 @@ its caller, so it does not count). Each ending you reach is recorded, and the ti
 **Extras** button opens a gallery: reached endings by title beside their `shots.py` thumbnail,
 unreached ones as `???`, plus a
 ticked list of achievements (unseen ones also show `???`). The first grant pops a toast in
-the bottom-right for about four seconds, and the next visit greets you with a recap line -
+the bottom-right for about four seconds, with a scale-up and a shine sweep across the card
+(the pop stands down under reduced motion), and the next visit greets you with a recap line -
 where the last run stopped, and your endings and achievement counts.
 
 Demo: `story/achievements-test.md` (claim a badge through a tunnel, then reach an ending) and
@@ -663,9 +678,9 @@ with no response yet it draws nothing - no text, no history entry, no rollback t
 Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
 
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
-`/effect reset`, `/weather`, `/sfx`, `/voice`, `/message-title`, `/input`, `/show`, `/expr` and
-`/hide`. Everything else is inline and can sit anywhere in the text, with the marker itself
-stripped out.
+`/effect reset`, `/weather`, `/sfx`, `/voice`, `/message-title`, `/input`, `/show`, `/expr`,
+`/hide`, `/move`, `/flip`, `/shake` and `/flash`. Everything else is inline and can sit anywhere
+in the text, with the marker itself stripped out.
 
 | marker | effect |
 | --- | --- |
@@ -674,7 +689,7 @@ stripped out.
 | `/message-unsent name` | same, but shown as an unsent message |
 | `/message-title title` | sets the chat window title (line must not contain `/`) |
 | `/colour name` or `/colour #ef0` | text colour for the line; `/reset` returns to default |
-| `/background name` or `/background #ef0` | fades the page background; `/background reset` returns to default |
+| `/background name` or `/background #ef0` | fades the page background, or hard-cuts it with a trailing `cut`; `/background reset` returns to default |
 | `/focus 80%` | vignette focus around the text; `/focus reset` clears it |
 | `/effect reset` | clears background effects |
 | `/pause 1s` / `/pause 500ms` | waits before continuing |
@@ -686,6 +701,10 @@ stripped out.
 | `/show name@left` | puts a sprite from `src/sprites/` on the stage; slot is `left`, `center` or `right` |
 | `/expr name@happy` | changes that sprite's picture to `name-happy.ext`; no `@expr` returns to `name.ext` |
 | `/hide name` / `/hide all` | takes a sprite, or the whole stage, off screen |
+| `/move left/right/off` | entry style for later `/show`s: slide in from that side, or fade in place (`off`, the default) |
+| `/flip name` | mirrors the sprite; `config.yaml` `flip:` picks toggle, zoom-pop or off |
+| `/shake [px]` | rattles the screen for 350 ms; `shakeScale` in `config.yaml` sets the default amplitude |
+| `/flash [colour]` | full-screen flash that fades over `fadeDuration`; white when none is named |
 | `/voice file` / `/voice none` | sets the blip later lines tap while they type; `none` stops it |
 
 `fastest`, `faster`, `fast`, `slow`, `slower`, `slowest` are the named paces; their multipliers
@@ -769,7 +788,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 67 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 68 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages

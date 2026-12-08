@@ -1815,13 +1815,16 @@ function updateWeather(weather) {
     }
 }
 
-function updateBackground(colour) {
+function updateBackground(colour, mode) {
     if (colour) {
-        // apply the new bg colour
-        document.body.style.transition = `all ${parseFloat(config.backgroundTransitionTime)}ms ease`;
+        // design 4.13: every write states its own transition, so a cut never
+        // leaks into the next fade; reduced motion always cuts
+        const instant = mode === "cut" || motionReduced();
+        document.body.style.transition = instant
+            ? "none"
+            : `all ${parseFloat(config.backgroundTransitionTime)}ms ease`;
         document.body.style.background = colour.replace("reset", config.backgroundColour);
         // update text to make it readable too
-        document.body.style.transition = `all ${parseFloat(config.backgroundTransitionTime)}ms ease`;
         storyContainer.style.color = contrast(config.textColour, colour) > 60 ? config.textColour : config.darkTextColour;
     }
 }
@@ -1868,6 +1871,9 @@ const SPRITE_SLOTS = ["left", "center", "right"];
 // name -> { img, file }; the entry survives a /hide so a re-show keeps the
 // face it last had
 const stageSprites = new Map();
+// design 4.13: the entry style every later /show inherits; display state, so
+// a replay rebuilds it from step zero and the wipe drops it
+let spriteEntry = "off";
 
 function ensureSprite(name) {
     let entry = stageSprites.get(name);
@@ -1904,9 +1910,25 @@ function setSpritePicture(entry, file) {
 function showSprite(token) {
     const entry = ensureSprite(token.v);
     const slot = SPRITE_SLOTS.includes(token.pos) ? token.pos : "center";
-    if (entry.img.className !== `sprite ${slot}`) entry.img.className = `sprite ${slot}`;
+    entry.img.className = `sprite ${slot}${entry.flipped ? " flipped" : ""}`;
     setSpritePicture(entry, entry.file || token.file);
     entry.img.style.opacity = "1";
+    // design 4.13: a pending zoom rides this show, otherwise the /move entry
+    // style slides the picture in from off-screen, measured from its slot
+    if (entry.zoomNext) {
+        entry.zoomNext = false;
+        if (!motionReduced() && !skipMode) playZoom(entry.img);
+    } else if (spriteEntry !== "off" && !motionReduced() && !skipMode) {
+        entry.img.classList.remove("entering");
+        const rect = entry.img.getBoundingClientRect();
+        const dx =
+            spriteEntry === "left"
+                ? -(rect.right + 12)
+                : window.innerWidth - rect.left + 12;
+        entry.img.style.setProperty("--enter-tx", `${dx}px`);
+        void entry.img.offsetWidth; // restart an animation still mid-flight
+        entry.img.classList.add("entering");
+    }
 }
 
 function exprSprite(token) {
@@ -1920,6 +1942,65 @@ function hideSprite(name) {
     }
     const entry = stageSprites.get(name);
     if (entry) entry.img.style.opacity = "0";
+}
+
+// ---- juice (design 4.13) -------------------------------------------------
+// /flip's verb from config.yaml: mirror toggles a persistent scaleX(-1),
+// scale plays a zoom-pop instead, none makes /flip a no-op
+function flipMode() {
+    const mode = String(config.flip || "mirror").toLowerCase();
+    return ["mirror", "scale", "none"].includes(mode) ? mode : "mirror";
+}
+
+function playZoom(img) {
+    img.classList.remove("zooming");
+    void img.offsetWidth;
+    img.classList.add("zooming");
+}
+
+function flipSprite(name) {
+    const entry = ensureSprite(name);
+    const mode = flipMode();
+    if (mode === "none") return;
+    if (mode === "scale") {
+        // motion, so it stands down with reduced motion and skip-read; a
+        // sprite that is off stage carries the zoom to its next /show
+        if (motionReduced() || skipMode) return;
+        if (entry.img.style.opacity === "1") playZoom(entry.img);
+        else entry.zoomNext = true;
+        return;
+    }
+    entry.flipped = !entry.flipped;
+    entry.img.classList.toggle("flipped", entry.flipped);
+}
+
+let shakeTimer = null;
+function screenShake(px) {
+    if (motionReduced() || skipMode) return;
+    const fallback = Number.isFinite(parseFloat(config.shakeScale))
+        ? parseFloat(config.shakeScale)
+        : 9;
+    const amp = Math.min(60, Math.max(0, px == null ? fallback : px));
+    if (!amp) return;
+    document.body.style.setProperty("--shake-scale", `${amp}px`);
+    document.body.classList.remove("screen-shake");
+    void document.body.offsetWidth; // restart a shake still mid-rattle
+    document.body.classList.add("screen-shake");
+    clearTimeout(shakeTimer);
+    shakeTimer = setTimeout(
+        () => document.body.classList.remove("screen-shake"),
+        350,
+    );
+}
+
+function screenFlash(colour) {
+    if (motionReduced() || skipMode) return;
+    const flash = document.createElement("div");
+    flash.className = "screen-flash";
+    flash.style.background = colour;
+    document.body.appendChild(flash);
+    const dur = parseFloat(config.fadeDuration) || 400;
+    setTimeout(() => flash.remove(), dur);
 }
 
 // ---- audio --------------------------------------------------------------
@@ -2028,7 +2109,7 @@ function updateEffect(effectType, value) {
 // whole-line markers the lexer keeps exclusive: they never emit text
 const EXCLUSIVE_MARKERS = new Set([
     "pause", "focus", "effectReset", "background", "weather", "sfx", "messageTitle",
-    "anchor", "show", "expr", "hide", "voice",
+    "anchor", "show", "expr", "hide", "voice", "move", "flip", "shake", "flash",
 ]);
 
 async function runMarker(token, ctx) {
@@ -2046,7 +2127,7 @@ async function runMarker(token, ctx) {
             updateEffect("effectReset", token.v);
             break;
         case "background":
-            updateBackground(token.v);
+            updateBackground(token.v, token.m);
             break;
         case "weather":
             updateWeather(token.v);
@@ -2066,6 +2147,18 @@ async function runMarker(token, ctx) {
             break;
         case "hide":
             hideSprite(token.v);
+            break;
+        case "move":
+            spriteEntry = token.v;
+            break;
+        case "flip":
+            flipSprite(token.v);
+            break;
+        case "shake":
+            screenShake(token.v);
+            break;
+        case "flash":
+            screenFlash(token.v);
             break;
     }
 }
@@ -3023,6 +3116,7 @@ function clearView() {
     // the stage belongs to the wiped run too (design 4.7)
     stageSprites.clear();
     spriteLayer.replaceChildren();
+    spriteEntry = "off"; // the wiped run's entry style dies with its markers (4.13)
     voiceName = null; // the wiped run's blip dies with its markers (4.8)
     for (const entry of [...pendingWaits]) entry.finish();
 
@@ -3173,9 +3267,17 @@ function showToast(text) {
     if (!toast) return;
     toast.textContent = text;
     toast.hidden = false;
+    // design 4.13: re-arm the pop on every grant - the old cardIn ran once at
+    // page load while the toast sat hidden; reduced motion just appears
+    if (!motionReduced()) {
+        toast.classList.remove("pop");
+        void toast.offsetWidth;
+        toast.classList.add("pop");
+    }
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
         toast.hidden = true;
+        toast.classList.remove("pop");
     }, 4000);
 }
 

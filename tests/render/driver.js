@@ -642,6 +642,9 @@ ck("extras: claim choice offered", !!btn, String(btn && btn.textContent));
             }
 ck("extras: achievement toast",
                toastText.includes("Demo badge"), toastText || "(none)");
+            ck("extras: the toast pops in with a shine",
+               getComputedStyle(toast).animationName.includes("toast-pop"),
+               getComputedStyle(toast).animationName || "(none)");
             ck("extras: badge persisted",
                (metaNow().achievements || []).includes("demo-badge"),
                JSON.stringify(metaNow().achievements));
@@ -1370,6 +1373,16 @@ await clickChoice("What about when I end the story");
             const shown = el => !!el && el.style.opacity === "1";
             const stage = () =>
                 sprites().map(s => `${s.className}:${s.style.opacity}:${face(s)}`).join(" ") || "empty";
+            // the juice samplers ride along in the same interval: the rattle,
+            // the flash overlay and a slide mid-flight (design 4.13)
+            const juice = () =>
+                [
+                    document.body.classList.contains("screen-shake") ? "shake" : "",
+                    document.querySelector(".screen-flash") ? "flash" : "",
+                    layer.querySelector(".sprite.entering") ? "entering" : "",
+                ]
+                    .filter(Boolean)
+                    .join(",") || "-";
             const seen = [];
             const had = frag => seen.some(s => s.includes(frag));
             const until = async (pred, tries = 600) => {
@@ -1396,7 +1409,7 @@ await clickChoice("What about when I end the story");
             let sample = null;
             const startSampling = () => {
                 seen.length = 0;
-                sample = setInterval(() => seen.push(stage()), 40);
+                sample = setInterval(() => seen.push(`${stage()} | ${juice()}`), 40);
             };
             const stopSampling = () => {
                 clearInterval(sample);
@@ -1461,6 +1474,27 @@ await clickChoice("What about when I end the story");
                had("sprite left:1:guide-happy.svg sprite right:0:rival.svg")
                   && had("sprite left:0:guide.svg sprite right:0:rival.svg"),
                `${seen.length} samples, now ${stage()}`);
+
+            // design 4.13: the juice markers are display commands too - a
+            // slide, a rattle, a flash, a mirror and a hard cut, all rebuilt
+            // from step zero like the rest of the stage
+            startSampling();
+            await clickNow("How do I juice up sprites");
+            await waitFor(() => activeLabels().length > 0, 400);
+            stopSampling();
+            ck("juice: /move slides the next /show in from the right",
+               had("| entering") && had("sprite right"),
+               `${seen.length} samples, now ${stage()}`);
+            ck("juice: /shake rattles the page",
+               had("| shake"), `${seen.length} samples`);
+            ck("juice: /flash drops a full-screen overlay",
+               had("| flash"), `${seen.length} samples`);
+            ck("juice: /flip mirrors the sprite and it persists",
+               sprites().some(s => s.classList.contains("flipped")),
+               sprites().map(s => s.className).join(" | ") || "empty");
+            ck("juice: /background cut leaves the page cutting",
+               document.body.style.transition.includes("none"),
+               document.body.style.transition || "(unset)");
 
             await resetStory();
             await wait(800);

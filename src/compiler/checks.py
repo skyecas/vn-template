@@ -25,6 +25,8 @@ from .patterns import (
     EFFECT_PATTERN,
     ENDCHOICES_PATTERN,
     EXPR_PATTERN,
+    FLASH_PATTERN,
+    FLIP_PATTERN,
     HEX_COLOURS,
     HIDE_PATTERN,
     INPUT_PATTERN,
@@ -37,10 +39,12 @@ from .patterns import (
     META_PACE_PATTERN,
     META_POV_PATTERN,
     META_WEATHER_PATTERN,
+    MOVE_PATTERN,
     PACE_PATTERN,
     PAUSE_PATTERN,
     POV_PATTERN,
     SFX_PATTERN,
+    SHAKE_PATTERN,
     SHOW_PATTERN,
     VOICE_PATTERN,
     WEATHER_PATTERN,
@@ -314,6 +318,10 @@ STRIPPABLE_MARKERS = [
     SHOW_PATTERN,
     EXPR_PATTERN,
     HIDE_PATTERN,
+    MOVE_PATTERN,
+    FLIP_PATTERN,
+    SHAKE_PATTERN,
+    FLASH_PATTERN,
 ]
 
 
@@ -1920,6 +1928,44 @@ def unlock_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 nodes.append(part)
                 debug(f"{part.pathname}: undeclared unlock ids: {sorted(unknown)}")
     return nodes
+
+
+def juice_config(parts: dict[str, NodeIR]) -> list[str]:
+    """config.yaml juice settings (design 4.13)
+
+    Returns one located message per bad value rather than parts: the problem
+    lives in config.yaml, so the report line and the --github annotation point
+    there instead of at an arbitrary node.
+    """
+    del parts  # the config file is the whole subject
+    try:
+        config = safe_load(Path("config.yaml").read_text()) or {}
+        raw = Path("config.yaml").read_text().splitlines()
+    except OSError:
+        return []
+
+    def line_of(key: str) -> int:
+        return next(
+            (i for i, text in enumerate(raw, 1) if text.strip().startswith(f"{key}:")),
+            1,
+        )
+
+    problems = []
+    flip = config.get("flip", "mirror")
+    if str(flip).lower() not in ("mirror", "scale", "none"):
+        problems.append(
+            f"config.yaml:{line_of('flip')}: flip must be mirror, scale or none"
+            f" (got {flip!r})"
+        )
+    scale = config.get("shakeScale", 9)
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or scale < 0:
+        problems.append(
+            f"config.yaml:{line_of('shakeScale')}: shakeScale must be a number"
+            f" >= 0 (got {scale!r})"
+        )
+    for message in problems:
+        debug(message)
+    return problems
 
 
 def anchor_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
