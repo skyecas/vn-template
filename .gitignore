@@ -211,3 +211,6 @@ __marimo__/
 src/story.dot
 src/story.mmd
 src/report.html
+
+# Render battery scratch build (design 4.12)
+tests/render/_build/

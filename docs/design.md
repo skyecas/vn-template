@@ -1480,6 +1480,57 @@ scalar, so it gets its own reads and writes and one type check.
   (`/set pack + bread` on entry, choice `effects:` remove and clear, `has` gate),
   `list-empty.md` (the empty substitution), `list-full.md` (both gates paid off)
 
+### 4.12 Test suite (P14)
+
+Three layers over the compiler and the two runtimes; every layer runs in CI.
+
+#### Unit suite (`tests/`)
+
+- `pyproject.toml` points pytest at `src` (`pythonpath`) and `tests`
+  (`testpaths`); `python3 -m pytest` runs it, and CI's `test` job builds
+  `story.json` first
+- `conftest.py::build_parts` writes a temp `story/` and returns the parsed
+  parts: a check whose demo cannot live in `story/` (a build-breaking one)
+  gets its demo as a fixture here
+- coverage: the effect grammar (`parse_effect`), the condition grammar
+  (four levels, desugars, bad-node handling), frontmatter desugars, spot
+  checks over the registry (`duplicate_choices`, `list_types`,
+  `unknown_names`), `var_types` (4.5)
+
+#### Mirror parity (`tests/test_parity.py`, `tests/js/parity_run.mjs`)
+
+- 2.2's one-seed diff: `simulate(..., record=True)` logs each seeded walk's
+  action sequence; the runner replays that log through the real `script.js`
+  (`applyTransition`) in a `node:vm` sandbox (node or deno) and both state
+  blobs must match at every step, plus the `computeStepStates` rebuild
+- the sandbox stubs the boot surface (document, Audio, canvas); named
+  colours resolve through a map precomputed from Python's `parse_color`, so
+  the canvas serialisation boundary is shared while the contrast math still
+  runs in each runtime
+- the only excluded state: `/input` vars (4.6) - the simulator's
+  `traveller` placeholder is designed to be simulator-only
+
+#### Render battery (`tests/render/`)
+
+- `setup_build.py` builds `_build/` (gitignored): a scratch copy of the
+  checkout plus driver-only crash fixtures and generated media, the
+  error-capture + `driver.js` injection into `index.html`, and a generator
+  run - the production `story/` never carries a fixture
+- `static_test.py`: DOM assertions over `?state=` dumps (title, malformed
+  states, alt/clear/chance, tunnels, gallery, HUD, committed thumbnails);
+  exits non-zero on any failure
+- `run_drivers.py`: the interaction driver modes with expected PASS counts
+  (`DRIVERS`); `--list` prints the mode array for the CI matrix,
+  `--only MODE` runs one mode (extras2 runs its phase-1 prerequisite
+  first: phase 2 reads the meta phase 1 persisted into the profile)
+- one browser convention with `shots.py` (4.2): `CHROME` overrides, then
+  `google-chrome-stable`, `google-chrome`, `chromium-browser`, `chromium`,
+  then the snap; both scripts serve `_build/` themselves on a loopback
+  ephemeral port, so one command runs anywhere
+- CI: `.github/workflows/render.yml` - a plan job emits the mode array,
+  then one job per mode plus the static job (headless Chrome,
+  `--no-sandbox`); push, PR and dispatch, like Lint
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -1599,10 +1650,6 @@ scalar, so it gets its own reads and writes and one type check.
 
 ### Roadmap (design-first, next waves)
 
-- P14 - engineering: CI render battery (drivers in GitHub Actions);
-  shipped: mirror-parity tests (`tests/test_parity.py` replays recorded
-  walks through `script.js` vs `simulator.py`), pytest suite (`tests/`),
-  var type checking (4.5)
 - P15 - sprite juice: sprite motion (`/move`), flip and scale, screen shake
   and flash, background transition variety, achievement toast
 - P16 - scene atmosphere: lighting and time-of-day, per-node theme

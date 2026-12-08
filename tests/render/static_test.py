@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Dump a set of story states through headless Chromium and assert on the DOM.
+
+Builds tests/render/_build first (setup_build.py); every dump and every
+file read comes from there, except the committed-thumbnail check, which
+reads the checkout's own story.json (design 4.12).
+"""
+
+from __future__ import annotations
+
+import base64
+import html
+import json
+import re
+import subprocess
+import sys
+
+from harness import BUILD, ROOT, find_browser, require_build, served
+
+# set by main() once the scratch copy is being served
+BASE = ""
+
+
+def state(path: list[str], variants: list | None = None) -> str:
+    payload = {"v": 2, "path": path, "variants": variants or [], "povColours": {}}
+    return base64.b64encode(json.dumps(payload).encode()).decode()
+
+
+def raw(payload) -> str:
+    return base64.b64encode(json.dumps(payload).encode()).decode()
+
+
+def dump(browser: str, name: str, query: str = "") -> str:
+    target = f"{BASE}{query}"
+    dest = BUILD / f"static-{name}.html"
+    with dest.open("w") as fh:
+        subprocess.run(
+            [
+                browser,
+                "--headless",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--virtual-time-budget=60000",
+                "--dump-dom",
+                target,
+            ],
+            check=False,
+            stdout=fh,
+            stderr=subprocess.DEVNULL,
+            timeout=90,
+        )
+    return dest.read_text()
+
+
+def main() -> int:
+    global BASE
+    require_build()
+    browser = find_browser()
+    if not browser:
+        print("no browser found - set CHROME=/path/to/chrome")
+        return 1
+
+    checks: list[tuple[str, bool, str]] = []
+
+    def ck(name: str, ok: bool, detail: str = "") -> None:
+        checks.append((name, ok, detail))
+
+    def body_text(doc: str) -> str:
+        doc = re.sub(r"<script.*?</script>", "", doc, flags=re.DOTALL)
+        return html.unescape(re.sub(r"<[^>]+>", " ", doc))
+
+    def status(doc: str) -> tuple[bool, str]:
+        m = re.search(r'<div id="status"([^>]*)>', doc)
+        attrs = m.group(1) if m else ""
+        t = re.search(r'<p id="status-text">([^<]*)', doc)
+        return "hidden" in attrs, (t.group(1) if t else "")
+
+    def errors(doc: str) -> list[str]:
+        return re.findall(r'id="captured-error">([^<]*)', doc)
+
+    cases = {
+        "base": "",
+        "msg": f"?state={state(['msg-nopov'])}",
+        "title": f"?state={state(['title-meta'])}",
+        "povnop": f"?state={state(['pov-nopov'])}",
+        "badvariant": f"?state={state(['colour-test'], [99])}",
+        "arraystate": f"?state={raw([1, 2, 3])}",
+        "garbage": "?state=not-base64!!",
+        "nodenotfound": f"?state={state(['nope-node'])}",
+        "emptylist": f"?state={raw({'v': 2, 'path': [], 'variants': [], 'povColours': {}})}",
+        "nextnode": f"?state={state(['next-test'])}",
+        "nextfall": f"?state={state(['next-test', 'next-test-2'])}",
+        "nextskip": f"?state={state(['flags-test', 'next-test', 'next-test-2'])}",
+        "alt": f"?state={raw({'v': 2, 'path': ['alt-test'] * 4, 'variants': [], 'povColours': {}})}",
+        "clear": f"?state={raw({'v': 2, 'path': ['clear-test', 'clear-room'], 'variants': [], 'povColours': {}})}",
+        "effects": f"?state={state(['effects-test', 'effects-test'])}",
+        "chancehit": f"?state={raw({'v': 2, 'path': ['chance-test', 'chance-gate'], 'variants': [], 'povColours': {}, 'rng': {'seed': 2, 'n': 0}})}",
+        "chancemiss": f"?state={raw({'v': 2, 'path': ['chance-test', 'chance-gate'], 'variants': [], 'povColours': {}, 'rng': {'seed': 1, 'n': 0}})}",
+        "linefx": f"?state={raw({'v': 2, 'path': ['line-effects-test'], 'variants': [], 'povColours': {}, 'rng': {'seed': 2, 'n': 0}})}",
+        "string": f"?state={state(['string-test'])}",
+        "stringfx": f"?state={state(['string-test', 'string-test'])}",
+        "include": f"?state={state(['include-test'])}",
+        "tunnelmid": f"?state={raw({'v': 2, 'path': ['tunnel-test', 'tunnel-search'], 'variants': [0, 0], 'povColours': {}})}",
+        "tunnelpop": f"?state={raw({'v': 2, 'path': ['tunnel-test', 'tunnel-search', 'tunnel-test'], 'variants': [0, 0, 0], 'povColours': {}})}",
+        "tunnelhall": f"?state={raw({'v': 2, 'path': ['tunnel-test', 'tunnel-hall'], 'variants': [0, 0], 'povColours': {}})}",
+        "tunnelret": f"?state={raw({'v': 2, 'path': ['tunnel-test', 'tunnel-hall', 'tunnel-test'], 'variants': [0, 0, 0], 'povColours': {}})}",
+        "tunnelpop2": f"?state={raw({'v': 2, 'path': ['tunnel-test', 'tunnel-hall', 'tunnel-search', 'tunnel-hall', 'tunnel-test'], 'variants': [0, 0, 0, 0, 0], 'povColours': {}})}",
+        "debug": f"?state={state(['effects-test'])}&debug=1",
+        "gallery": f"?meta={raw({'endings': ['end']})}",
+        "metabad": "?meta=not-base64!!",
+        "extrasopen": "?extras=1",
+    }
+    with served(BUILD) as base:
+        BASE = f"{base}/src/index.html"
+        docs = {name: dump(browser, name, query) for name, query in cases.items()}
+
+    for name, doc in docs.items():
+        errs = errors(doc)
+        ck(f"{name}: no captured errors", not errs, str(errs))
+        hidden, text = status(doc)
+        ck(f"{name}: status overlay hidden", hidden, f"text={text!r}")
+
+    # fresh load lands on the title, not auto-starting the story
+    ck(
+        "base shows title",
+        'id="title-screen"' in docs["base"]
+        and not re.search(r'<div id="title-screen"[^>]*hidden', docs["base"]),
+    )
+    ck("base has no story yet", 'class="story-choice"' not in docs["base"])
+    ck(
+        "title heading filled",
+        re.search(r'<h1 id="title-heading">[^<]+', docs["base"]) is not None,
+    )
+
+    ck(
+        "/message without metadata renders",
+        "this used to crash the renderer" in body_text(docs["msg"]),
+    )
+    ck("message-title metadata renders", "Meta Title" in body_text(docs["title"]))
+    ck(
+        "/pov without part metadata renders",
+        "pov marker with no pov metadata" in body_text(docs["povnop"]),
+    )
+    ck(
+        "stale variant index still renders",
+        "different colours" in body_text(docs["badvariant"]),
+    )
+
+    # malformed states fall back to the title rather than a broken render
+    for name in ("arraystate", "garbage", "emptylist"):
+        ck(
+            f"{name} falls back to the title",
+            "pick a scenario" not in body_text(docs[name])
+            and not re.search(r'<div id="title-screen"[^>]*hidden', docs[name]),
+        )
+
+    ck(
+        "unknown node shows placeholder",
+        "Pathway not implemented yet" in body_text(docs["nodenotfound"]),
+    )
+
+    # next: a live continuation offers no choices and is not an ending; the
+    # boundary in the pattern keeps the story-choices container out of count
+    def choice_count(doc: str) -> int:
+        return len(re.findall(r'class="story-choice[" ]', doc))
+
+    def active_count(doc: str) -> int:
+        return len(re.findall(r'class="story-choice active', doc))
+
+    def active_labels(doc: str) -> list[str]:
+        return re.findall(r'class="story-choice active[^"]*"[^>]*>([^<]*)', doc)
+
+    ck(
+        "next: live next node has no choices",
+        choice_count(docs["nextnode"]) == 0,
+        str(choice_count(docs["nextnode"])),
+    )
+    ck(
+        "next: next node text rendered",
+        "Continuing on its own" in body_text(docs["nextnode"]),
+    )
+    ck(
+        "next: false if falls through to the menu",
+        active_count(docs["nextfall"]) >= 10,
+        str(active_count(docs["nextfall"])),
+    )
+    ck(
+        "next: true if suppresses the menu",
+        active_count(docs["nextskip"]) == 0
+        and "Falling through to choices" in body_text(docs["nextskip"]),
+        f"active={active_count(docs['nextskip'])}",
+    )
+
+    # alt: four visits of one page in a single replay - seq clamps, cycle
+    # wraps, shuffle plays its order once before repeating
+    alt_t = body_text(docs["alt"])
+
+    def cnt(sub: str) -> int:
+        return alt_t.count(sub)
+
+    ck(
+        "alt: sequence advances one branch per visit",
+        cnt("first visit.") == 1 and cnt("second visit.") == 1,
+        f"first={cnt('first visit.')} second={cnt('second visit.')}",
+    )
+    ck(
+        "alt: sequence stops on the last branch",
+        cnt("third visit.") == 2,
+        f"third={cnt('third visit.')}",
+    )
+    ck(
+        "alt: cycle wraps back to the start",
+        cnt("The left path curves away.") == 2
+        and cnt("The right path climbs.") == 1
+        and cnt("The road doubles back.") == 1,
+        f"left={cnt('The left path curves away.')}",
+    )
+    shuf = sorted(
+        cnt(t)
+        for t in (
+            "A cat watches from the wall.",
+            "A crow hops along the fence.",
+            "A rat disappears under the stones.",
+        )
+    )
+    ck(
+        "alt: shuffle plays every branch once before repeating",
+        shuf == [1, 1, 2],
+        str(shuf),
+    )
+    ck(
+        "alt: mid-sentence fragment picks too",
+        "this line is the first take. of it" in alt_t,
+    )
+
+    # clear: frontmatter effects run on entry, before lines and choices
+    clear_t = body_text(docs["clear"])
+    ck(
+        "clear: raising page shows the set branch",
+        "The flag is up" in clear_t and "Impossible here" not in clear_t,
+    )
+    ck(
+        "clear: clearing page shows the clear branch",
+        "The flag is gone" in clear_t and "You still carry the flag" not in clear_t,
+    )
+    ck(
+        "clear: gate opens while the flag lives",
+        "Go to the room that clears the flag" in clear_t,
+    )
+    ck(
+        "clear: never-visible choices stay out of the DOM",
+        "This choice never appears either" not in clear_t
+        and "This door never opens on this page" not in clear_t,
+    )
+
+    # P1: choice effects run at click; once consumes the choice for good
+    eff_t = body_text(docs["effects"])
+    ck(
+        "effects: click applies effects before the redraw",
+        "The coin is in your pocket" in eff_t and "Your coin count: 1" in eff_t,
+    )
+    ck(
+        "effects: used once choice leaves the active list",
+        not any("Take the coin" in label for label in active_labels(docs["effects"])),
+        str(active_labels(docs["effects"]))[:160],
+    )
+
+    # chance: a pure offer predicate over the seed decides visibility, and a
+    # fallback takes over when the roll hides everything else
+    hit_t = body_text(docs["chancehit"])
+    ck(
+        "chance: winning roll offers the choice",
+        any("Force the lock" in label for label in active_labels(docs["chancehit"]))
+        and "The wind pushes the door open" not in hit_t,
+        str(active_labels(docs["chancehit"]))[:160],
+    )
+    miss_t = body_text(docs["chancemiss"])
+    ck(
+        "chance: losing roll hides it and the fallback takes over",
+        "Force the lock" not in miss_t and "The wind pushes the door open" in miss_t,
+    )
+
+    # line effects: /clear, /set and /roll all run at entry, so the display
+    # judges every /if against the post-entry state
+    fx_t = body_text(docs["linefx"])
+    ck(
+        "line effects: /clear beats the frontmatter sets",
+        "Your pocket is empty" in fx_t and "key never leaves your pocket" not in fx_t,
+    )
+    ck(
+        "line effects: /set raises a flag nothing else knows",
+        "The door swings open" in fx_t,
+    )
+    ck(
+        "line effects: /roll writes a var the text can read",
+        "You rolled 15 for luck" in fx_t and "The roll smiled" in fx_t,
+    )
+
+    # string vars: substitution, == comparison, choice-effect rewrite
+    str_t = body_text(docs["string"])
+    ck(
+        "strings: frontmatter string substitutes and compares",
+        "You are Ash" in str_t and "is true: both sides quoted" in str_t,
+    )
+    str2_t = body_text(docs["stringfx"])
+    ck(
+        "strings: a choice effect rewrites the value",
+        "You are Skye" in str2_t and "is false now" in str2_t,
+    )
+
+    # includes and macros: everything here happened at build time (design 1.8)
+    inc_t = body_text(docs["include"])
+    ck(
+        "include: plain include splices the file body twice",
+        inc_t.count("A crow watches from the wall") == 2,
+        str(inc_t.count("A crow watches from the wall")),
+    )
+    ck("include: macro argument binds its param", "Well met, Alice" in inc_t)
+    ck(
+        "include: comment never reaches the reader",
+        "this line is a comment" not in inc_t,
+    )
+    ck(
+        "include: unmatched braces keep the text around them",
+        "The crow above came from a single" in inc_t
+        and "The greeting above came from one" in inc_t,
+    )
+
+    # tunnels: the terminator pops instead of restarting, and the caller
+    # reappears as a resume step that renders choices only (design 1.9)
+    mid_t = body_text(docs["tunnelmid"])
+    ck(
+        "tunnel: terminator with a stack offers no restart",
+        "story-choice redo" not in docs["tunnelmid"]
+        and "The study gives up nothing" in mid_t,
+        str(docs["tunnelmid"].count("story-choice redo")),
+    )
+    pop_t = body_text(docs["tunnelpop"])
+    ck(
+        "tunnel: pop replays the caller with its choices active",
+        any("Search the study" in label for label in active_labels(docs["tunnelpop"]))
+        and "story-choice redo" not in docs["tunnelpop"]
+        and docs["tunnelpop"].count('<div class="story-node') == 3,
+        str(docs["tunnelpop"].count('<div class="story-node')),
+    )
+    ck(
+        "tunnel: resume step draws no text of its own",
+        pop_t.count("A tunnel is a scene that borrows you") == 1
+        and "The study gives up nothing" in pop_t,
+        str(pop_t.count("A tunnel is a scene that borrows you")),
+    )
+    ck(
+        "tunnel: hall offers the early return and the nested call",
+        any("Slip back out" in label for label in active_labels(docs["tunnelhall"]))
+        and any(
+            "Peer into the study" in label
+            for label in active_labels(docs["tunnelhall"])
+        ),
+        str(active_labels(docs["tunnelhall"]))[:160],
+    )
+    ret_t = body_text(docs["tunnelret"])
+    ck(
+        "tunnel: return choice replays back to the caller",
+        any("Search the study" in label for label in active_labels(docs["tunnelret"]))
+        and "The hall is deeper than it looks" in ret_t,
+        str(active_labels(docs["tunnelret"]))[:160],
+    )
+    pop2_t = body_text(docs["tunnelpop2"])
+    ck(
+        "tunnel: nested stack pops one level at a time",
+        any("Search the study" in label for label in active_labels(docs["tunnelpop2"]))
+        and pop2_t.count("The hall is deeper than it looks") == 1
+        and pop2_t.count("The study gives up nothing") == 1,
+        str(active_labels(docs["tunnelpop2"]))[:160],
+    )
+
+    # ?debug overlay: node, state dump and the choice table
+    dbg = docs["debug"]
+    ck(
+        "debug: overlay shows node, state and choices",
+        'id="debug-overlay"' in dbg
+        and "choices:" in dbg
+        and "rng: seed" in dbg
+        and "Take the coin" in dbg,
+    )
+
+    # a11y + pins on the healthy page
+    doc = docs["base"]
+    ck(
+        "story container is a log region",
+        'role="log"' in doc and 'aria-live="polite"' in doc,
+    )
+    ck("canvas hidden from AT", 'id="weather-canvas" aria-hidden="true"' in doc)
+    ck("effect overlay hidden from AT", 'id="effect-overlay" aria-hidden="true"' in doc)
+    ck("marked pinned", "marked@15.0.12" in doc)
+    ck("dompurify pinned", "dompurify@3.5.0" in doc)
+    ck("js-yaml pinned", "js-yaml@4.1.0" in doc)
+    ck(
+        "title screen buttons are real buttons",
+        len(re.findall(r'<button id="title-(start|load|settings)"', doc)) == 3,
+    )
+
+    # persistent meta artifacts (design 4.3)
+    repo = BUILD
+    meta_story = json.loads((repo / "src/story.json").read_text())
+    catalogued = [e["id"] for e in meta_story["meta"]["endings"]]
+    ck("meta.endings catalogues the real ending", "end" in catalogued, str(catalogued))
+    ck(
+        "meta.endings excludes tunnel terminators",
+        "tunnel-search" not in catalogued,
+        str(catalogued),
+    )
+    cfg = (repo / "config.yaml").read_text()
+    ck("achievements declared in config", "demo-badge:" in cfg)
+    idx = (repo / "src/index.html").read_text()
+    ck(
+        "extras panel + title button present",
+        'id="extras-panel"' in idx and 'id="title-extras"' in idx,
+    )
+    ck("achievement toast present", 'id="achievement-toast"' in idx)
+    ck("title recap present", 'id="title-recap"' in idx)
+
+    # gallery thumbnails + ?meta= testing hook (design 4.2/4.3)
+    def gallery_list(doc: str) -> str:
+        m = re.search(r'<ul id="gallery-list".*?</ul>', doc, flags=re.DOTALL)
+        return m.group(0) if m else ""
+
+    gal_list = gallery_list(docs["gallery"])
+    total = len(meta_story["meta"]["endings"])
+    ck(
+        "gallery marks the seeded ending reached with its thumbnail",
+        'class="done"' in gal_list
+        and 'src="images/endings/end.png"' in gal_list
+        and "This is just an ending node." in gal_list,
+    )
+    ck(
+        "gallery keeps the other endings as ???",
+        gal_list.count("???") == total - 1 and f">1/{total}<" in docs["gallery"],
+        f"qmarks={gal_list.count('???')} total={total}",
+    )
+    bad_list = gallery_list(docs["metabad"])
+    ck(
+        "garbage ?meta= falls back to the default gallery",
+        'class="done"' not in bad_list and bad_list.count("???") == total,
+        str(bad_list.count("???")),
+    )
+    ck(
+        "?extras=1 opens the Extras panel at boot",
+        re.search(r'<section id="extras-panel"(?![^>]*hidden)', docs["extrasopen"])
+        is not None,
+    )
+    # the template's own catalogue, not the harness's driver-only endings:
+    # a fresh clone must ship a thumbnail for every ending it advertises
+    template_story = json.loads((ROOT / "src/story.json").read_text())
+    for entry in template_story["meta"]["endings"]:
+        ck(
+            f"thumbnail committed for {entry['id']}",
+            (ROOT / "src/images/endings" / f"{entry['id']}.png").exists(),
+        )
+
+    # pacing, sharing and the HUD (design 4.5)
+    ck("share button present", 'id="btn-share"' in idx)
+    ck("hud bar present", 'id="hud"' in idx)
+    ck("auto reading toggle present", 'id="set-auto-read"' in idx)
+    ck("timed choices toggle present", 'id="set-timed-choices"' in idx)
+    ck(
+        "font size range present",
+        'id="set-font-size" type="range" min="80" max="160" step="5"' in idx,
+    )
+    ck("sprite stage present", 'id="sprite-layer" aria-hidden="true"' in idx)
+
+    for name, ok, detail in checks:
+        print(
+            ("PASS " if ok else "FAIL ") + name + ("" if ok else "  -> " + str(detail))
+        )
+    passed = sum(1 for _, ok, _ in checks if ok)
+    print(f"\n{passed}/{len(checks)} passed")
+    return 0 if passed == len(checks) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

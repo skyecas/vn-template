@@ -771,8 +771,9 @@ once your own media goes in.
 
 `python3 src/generate_story.py` runs 67 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
-plus `ruff check` and `ruff format --check`, on every push and pull request, and deploys to
-GitHub Pages from `main`.
+`ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
+over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages
+from `main`.
 
 Among the warnings is `contrast`: every authored colour pair (a `/colour` marker or frontmatter
 `colour:` against a `/background` marker, frontmatter `background:` or the theme) has to reach

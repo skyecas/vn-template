@@ -1,3 +1,7 @@
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+# the render battery's scripts live in tests/render/ but are not tests;
+# _build is the battery's scratch copy of the whole checkout
+python_files = ["test_*.py"]
+addopts = "--ignore=tests/render/_build"

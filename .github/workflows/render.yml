@@ -1,0 +1,79 @@
+# Render battery: static DOM assertions + the interaction drivers (design 4.12)
+name: Render
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # one source of truth for the matrix: run_drivers.py --list reads DRIVERS
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      drivers: ${{ steps.list.outputs.drivers }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: List driver modes
+        id: list
+        run: echo "drivers=$(python tests/render/run_drivers.py --list)" >> "$GITHUB_OUTPUT"
+
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build scratch copy
+        run: python tests/render/setup_build.py
+
+      - name: Build story (thumbnail check reads the checkout)
+        run: python src/generate_story.py
+
+      - name: Static assertions
+        run: python tests/render/static_test.py
+
+  driver:
+    runs-on: ubuntu-latest
+    needs: plan
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJson(needs.plan.outputs.drivers) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build scratch copy
+        run: python tests/render/setup_build.py
+
+      - name: Run ${{ matrix.mode }} driver
+        run: python tests/render/run_drivers.py --only "${{ matrix.mode }}"
