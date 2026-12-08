@@ -28,7 +28,26 @@ jobs:
           pip install ruff==0.17.6
 
       - name: Ruff
-        run: ruff check src/ && ruff format --check src/
+        run: ruff check src/ tests/ && ruff format --check src/ tests/
 
       - name: Validate story
         run: python src/generate_story.py
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Pytest
+        run: python -m pytest -q

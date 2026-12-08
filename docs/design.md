@@ -598,7 +598,7 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
 ```
 
 - **Flags and vars are unified:** one `vars` map holding bool/number/string/list (a list is an array of string atoms, 4.11). `sets:` is sugar for `name = true`; `if: paid_toll` is a truthy check; `not` works on anything; one unknown-name check, one satisfiability domain
-- `visits` auto-tracked (sequences, `visited()`, recap); `used` = once-only choices; `rng` = seeded (saves reproduce; Python sim and JS can be diff-tested on one seed); `call` = tunnel stack
+- `visits` auto-tracked (sequences, `visited()`, recap); `used` = once-only choices; `rng` = seeded (saves reproduce; Python sim and JS are diff-tested on one seed by `tests/test_parity.py`); `call` = tunnel stack
 - `inline` is an array **parallel to `path`** (like `resume`): entry `i` lists the inline picks fired during step `i` in order (`null`/`[]` when none); each record is `{b, c}` = the block's position in the token stream and the chosen index within it - enough for replay to find the exact choice and its effects. A continue-flavor pick appends to the current step's list (no path entry); an exit-flavor pick also appends a path entry for its target, so its record sits on the step it left. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay as before
 - `anchors` is an array **parallel to `path`** (like `resume`): entry `i` is the `/anchor` name step `i`'s display starts at (`null` = from the top); only a choice's `at:` sets it on the entry it leads to, every other entry clears it. State effects never depend on where display starts (2.3 step 4) - only the visible text does
 - `picks` is an array **parallel to `path`** (like `resume`): entry `i` is the index of the choice that entered step `i`, within that node's variant (`null` for `start`, `advance`, pop, resume and inline-exit steps - an inline exit's response rides the record of the step it left). The choice-response echo reads it (4.4); `computeStepStates` derives it while replaying and prefers the recorded index (mapped into the visible list) over the first-choice-to-the-target guess, so a same-target choice echoes its real label on a shared link. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay falls back to that same first-choice guess, so they echo too; `v` stays 2
@@ -994,6 +994,29 @@ you here.
 - **Ship shape:** demos `story/gating-test.md` (hub: a warmth gate with a
   readable reason, interpolated labels, entry echo) and `story/gating-hall.md`
   (inline lock, marked-up labels, thread echo), driver mode `gating`
+
+#### Var type checking (P14)
+
+`vars` holds bool/number/string/list (2.2) and the runtime trusts the author:
+`==`/`!=` compare strict (`===`), so a number never equals a string literal,
+and a relational compare of a string against a number reads `NaN` and stays
+false. `var_types` (check 67, error) pins every name to one scalar type:
+
+- **Write types:** `set` and `= true`/`= false` are bool; `= <number>`, `+N`,
+  `%+ N` and `roll` are number; `= "text"` and `/input` are string. A name
+  written as two different scalars fails at every part contributing a
+  conflicting write. `clear` is neutral (it deletes whatever came before),
+  list writes stay `list_types`' domain (4.11), and thread/unlock ops never
+  touch `vars`
+- **Read types:** a `==`/`!=` between a known-typed name and a literal - or
+  another name - of a different type can never match under strict equality;
+  a relational compare of a string-typed name against a number term reads
+  `NaN`. Both fail at the reading part. Truth reads, `{var}` fills, `has`/
+  `count` and bool-against-number relational (JS coerces `true` to `1`) are
+  left alone; `unknown_names` owns names nothing writes
+- Severity is error like `list_types`; the corpus ships at zero. The demo is
+  the pytest fixture (`tests/test_var_types.py`) - a failing story cannot
+  live in `story/` without breaking the build
 
 ### 4.5 Pacing, sharing and the HUD (P3-C)
 
@@ -1576,9 +1599,10 @@ scalar, so it gets its own reads and writes and one type check.
 
 ### Roadmap (design-first, next waves)
 
-- P14 - engineering: CI render battery (drivers in GitHub Actions),
-  mirror-parity tests (`script.js` vs `simulator.py`), pytest suite for the
-  compiler, var type checking
+- P14 - engineering: CI render battery (drivers in GitHub Actions);
+  shipped: mirror-parity tests (`tests/test_parity.py` replays recorded
+  walks through `script.js` vs `simulator.py`), pytest suite (`tests/`),
+  var type checking (4.5)
 - P15 - sprite juice: sprite motion (`/move`), flip and scale, screen shake
   and flash, background transition variety, achievement toast
 - P16 - scene atmosphere: lighting and time-of-day, per-node theme

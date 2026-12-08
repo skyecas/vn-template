@@ -769,7 +769,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 66 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 67 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 plus `ruff check` and `ruff format --check`, on every push and pull request, and deploys to
 GitHub Pages from `main`.
@@ -780,3 +780,8 @@ WCAG AA's 4.5:1 against the background actually in effect, and the pair is repor
 file and line. The template keeps one deliberate failure as the live demo - `story/colour-test.md`
 puts `/green` on the theme background at 3.75:1. A fresh clone warns three times in all: that
 `contrast` hit plus `invalid_links` and `escapable_looping_nodes`.
+
+The errors include `var_types`: `vars` holds bool/number/string/list and the runtime trusts you,
+but `==`/`!=` compare strict and a string against a number reads `NaN`, so a name written as two
+scalar types - or compared against a literal of the other type - fails the build at the writing
+and reading parts. The compiler's pytest suite lives in `tests/` (`python3 -m pytest`).

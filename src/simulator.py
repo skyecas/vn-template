@@ -1465,8 +1465,12 @@ def display_lines(
 # ---- random walks (design 4.2: --sim N) ------------------------------------
 
 
-def simulate(walks: int, max_steps: int = 300) -> dict[str, Any]:
-    """seeded random walks over the compiled artifact, as data (design 4.2)"""
+def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str, Any]:
+    """seeded random walks over the compiled artifact, as data (design 4.2)
+
+    `record` also returns each walk's action log, the exact sequence the JS
+    runtime replays in the mirror-parity test (design roadmap P14)
+    """
     starts = [node_id for node_id, node in story["nodes"].items() if node.get("start")]
     if not starts:
         raise SystemExit("No starting story nodes defined")
@@ -1476,18 +1480,20 @@ def simulate(walks: int, max_steps: int = 300) -> dict[str, Any]:
     heat: Counter[tuple[str, str]] = Counter()
     reached: set[str] = set()
     routes: dict[str, list[str]] = {}
+    log: list[list[dict[str, Any]]] = []
     capped = 0
 
     for walk in range(walks):
         rng = random.Random(walk)  # the walker's own dice, not the story's
-        state, _ = apply_transition(
-            empty_state(),
-            {
-                "type": "start",
-                "node": starts[int(rng.random() * len(starts))],
-                "seed": walk,
-            },
-        )
+        actions: list[dict[str, Any]] = []
+        start_action: dict[str, Any] = {
+            "type": "start",
+            "node": starts[int(rng.random() * len(starts))],
+            "seed": walk,
+        }
+        if record:
+            actions.append(start_action)
+        state, _ = apply_transition(empty_state(), start_action)
         reached.add(state["path"][-1])
         outcome: tuple[str, str] | None = None
         passed: set[int] = set()  # blocks passed with nothing visible (1.3)
@@ -1508,9 +1514,10 @@ def simulate(walks: int, max_steps: int = 300) -> dict[str, Any]:
             inline_pick = next_inline_block(state, node, variant, passed, rng)
             if inline_pick is not None:
                 b, c = inline_pick
-                state, steps = apply_transition(
-                    state, {"type": "inline", "b": b, "c": c}
-                )
+                inline_action: dict[str, Any] = {"type": "inline", "b": b, "c": c}
+                if record:
+                    actions.append(inline_action)
+                state, steps = apply_transition(state, inline_action)
                 if not steps:
                     outcome = ("stuck", node_id)
                     break
@@ -1547,6 +1554,8 @@ def simulate(walks: int, max_steps: int = 300) -> dict[str, Any]:
                     action["timeout"] = True
             else:
                 action = {"type": "advance"}  # only fallbacks: first is taken
+            if record:
+                actions.append(action)
             state, steps = apply_transition(state, action)
             if not steps:
                 outcome = ("stuck", node_id)
@@ -1562,8 +1571,10 @@ def simulate(walks: int, max_steps: int = 300) -> dict[str, Any]:
             else:
                 stuck[node_id] += 1
                 routes.setdefault(f"stuck:{node_id}", list(state["path"]))
+        if record:
+            log.append(actions)
 
-    return {
+    result = {
         "walks": walks,
         "max_steps": max_steps,
         "endings": endings,
@@ -1573,6 +1584,9 @@ def simulate(walks: int, max_steps: int = 300) -> dict[str, Any]:
         "capped": capped,
         "routes": routes,
     }
+    if record:
+        result["log"] = log
+    return result
 
 
 def run_sim(walks: int, max_steps: int = 300) -> None:

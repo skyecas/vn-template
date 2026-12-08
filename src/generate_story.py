@@ -74,6 +74,7 @@ from compiler.checks import (
     unknown_names,
     unlock_unknown,
     unreachable_nodes,
+    var_types,
     weather_markers,
     weather_metadata,
 )
@@ -269,6 +270,7 @@ def main() -> int:
             storylet_pool, "storylet pools pointing at nodes with no storylet block"
         ),
         StoryCheck(storylet_orphan, "storylet content no pool surfaces", False),
+        StoryCheck(var_types, "parts with conflicting scalar types for a name"),
     ]
 
     func_pad = 0

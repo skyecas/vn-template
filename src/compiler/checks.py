@@ -901,6 +901,159 @@ def list_types(parts: dict[str, NodeIR]) -> list[VariantIR]:
     return nodes
 
 
+_SCALAR_TYPES = ("bool", "number", "string")
+
+
+def _scalar_write_type(effect: dict) -> str | None:
+    """the scalar type one effect writes, or None for neutral/list/domain ops"""
+    op = effect.get("op")
+    if op in {"clear", "append", "remove"}:
+        return None  # clear is neutral; list ops belong to list_types (4.11)
+    if op in THREAD_EFFECT_OPS or op == "unlock":
+        return None  # threads and achievements never touch vars (1.11, 4.3)
+    if op == "set":
+        return "bool"
+    if op in {"add", "fair", "roll"}:
+        return "number"
+    if op == "assign":
+        val = effect.get("val")
+        if isinstance(val, bool):
+            return "bool"
+        if isinstance(val, (int, float)):
+            return "number"
+        if isinstance(val, str):
+            return "string"
+        return None  # a list assign is list_types' domain
+    return None
+
+
+def _scalar_writes(
+    parts: dict[str, NodeIR],
+) -> dict[str, dict[str, list[VariantIR]]]:
+    """how every write site types a name: bool/number/string (design P14)"""
+    sites: dict[str, dict[str, list[VariantIR]]] = {}
+
+    def take(effect: dict, part: VariantIR) -> None:
+        if (kind := _scalar_write_type(effect)) is None:
+            return
+        name = effect.get("var") if effect.get("op") == "roll" else effect.get("name")
+        if name:
+            sites.setdefault(name, {}).setdefault(kind, []).append(part)
+
+    for path in parts.values():
+        for part in path.variants:
+            for effect in part.effects:
+                take(effect, part)
+            for choice in all_choices(part):
+                for effect in choice.effects:
+                    take(effect, part)
+            for token in iter_fx(part.lines):
+                take(token, part)
+            # an /input line writes its var as the reader's text (design 4.6)
+            for token in iter_inputs(part.lines):
+                sites.setdefault(token["var"], {}).setdefault("string", []).append(part)
+    return sites
+
+
+def _cond_term_type(term: Any, single: dict[str, str]) -> str | None:
+    """the type a comparison term reads as, given each name's single type"""
+    if isinstance(term, bool):
+        return "bool"
+    if isinstance(term, (int, float)):
+        return "number"
+    if isinstance(term, str):
+        return single.get(term)  # a bare name: None when unknown or conflicted
+    if isinstance(term, dict):
+        if "str" in term:
+            return "string"
+        if term.get("op") in {"visits", "size", "thread"}:
+            return "number"
+        if term.get("op") == "thread_done":
+            return "bool"
+    return None  # a nested expression side: walked as its own node
+
+
+def var_types(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """one scalar type per name: strict equality and NaN compares (P14)
+
+    `==`/`!=` are `===` and relational compares coerce through Number, so a
+    type the runtime can never match fails the build at the writing and
+    reading parts (design "Var type checking")
+    """
+    sites = _scalar_writes(parts)
+    conflicted = {name for name, kinds in sites.items() if len(kinds) > 1}
+    single = {
+        name: next(iter(kinds)) for name, kinds in sites.items() if len(kinds) == 1
+    }
+    write_parts: dict[int, str] = {}
+    for name in sorted(conflicted):
+        kinds = sorted(sites[name])
+        message = f"{name} is written as both a {kinds[0]} and a {kinds[1]}"
+        for kind in kinds:
+            for part in sites[name][kind]:
+                write_parts.setdefault(id(part), message)
+
+    def read_problems(cond: dict | None) -> list[str]:
+        found: list[str] = []
+        for node in walk_cond(cond):
+            if node.get("op") != "cmp":
+                continue
+            cmp = node.get("cmp")
+            lhs, rhs = node.get("lhs"), node["rhs"]
+            if cmp in {"has", "hasnt"}:
+                continue  # list membership: list_types owns it
+            left = _cond_term_type(lhs, single)
+            right = _cond_term_type(rhs, single)
+            if left is None or right is None or left == right:
+                continue
+            lhs_name = isinstance(lhs, str)
+            rhs_name = isinstance(rhs, str)
+            if cmp in {"==", "!="}:
+                # strict equality: a type the runtime can never match
+                if lhs_name and rhs_name:
+                    found.append(
+                        f"{lhs} is {left} but {rhs} is {right}: {cmp} never matches"
+                    )
+                elif lhs_name or rhs_name:
+                    name = lhs if lhs_name else rhs
+                    mine, other = (left, right) if lhs_name else (right, left)
+                    found.append(
+                        f"{name} is {mine}, so {cmp} against a {other} never matches"
+                    )
+            elif {left, right} != {"bool", "number"} and (lhs_name or rhs_name):
+                # JS relational needs number-ish vs number-ish or string vs
+                # string; a string against a number reads NaN (bool coerces)
+                name = lhs if lhs_name else rhs
+                mine, other = (left, right) if lhs_name else (right, left)
+                found.append(
+                    f"{name} is {mine} but read relationally against a {other}"
+                )
+        return found
+
+    nodes: list[VariantIR] = []
+    seen: set[int] = set()
+    for path in parts.values():
+        node_conds = [path.next_if] if path.next_if else []
+        for part in path.variants:
+            if id(part) in seen:
+                continue
+            message = write_parts.get(id(part))
+            if message is None:
+                message = next(
+                    (
+                        hit
+                        for cond in [*node_conds, *variant_conds(part)]
+                        for hit in read_problems(cond)
+                    ),
+                    None,
+                )
+            if message:
+                seen.add(id(part))
+                debug(f"{part.pathname}: {message}")
+                nodes.append(part)
+    return nodes
+
+
 def chance_only_exit(parts: dict[str, NodeIR]) -> list[VariantIR]:
     """chance on the only statically visible exit (design 4.1)"""
     nodes = []
