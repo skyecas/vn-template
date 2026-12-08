@@ -49,6 +49,8 @@ choices:
       to: sprite-juice
     - label: How do I light a scene
       to: scene-atmosphere
+    - label: How do delayed effects work
+      to: delayed-effects
     - label: How do I make the text type itself
       to: voice-test
     - label: How do I translate the story

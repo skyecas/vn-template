@@ -16,6 +16,8 @@ from .lexer import iter_anchor_tokens, iter_inline_choices
 from .patterns import (
     ACCENT_MOOD_PATTERN,
     ACCENT_PATTERN,
+    AFTER_CLEAR_PATTERN,
+    AFTER_PATTERN,
     ANCHOR_PATTERN,
     ATMOSPHERE_MOOD_PATTERN,
     ATMOSPHERE_PATTERN,
@@ -360,6 +362,8 @@ STRIPPABLE_MARKERS = [
     ACCENT_PATTERN,
     ACCENT_MOOD_PATTERN,
     BARS_PATTERN,
+    AFTER_PATTERN,
+    AFTER_CLEAR_PATTERN,
 ]
 
 
@@ -2087,6 +2091,40 @@ def scene_values(parts: dict[str, NodeIR]) -> list[str]:
                     f"{part.filepath}:{_frontmatter_line(part, 'bars')}:"
                     f" bars must be true or false (got {part.bars!r})"
                 )
+    for message in hits:
+        debug(message)
+    return hits
+
+
+def delayed_effects(parts: dict[str, NodeIR]) -> list[str]:
+    """a `/after` count or frontmatter `in:` below one turn (design 4.15)
+
+    One located message per problem (`story/<file>.md:<line>: ...`): a marker
+    reports the line it sits on, a frontmatter delay the line its `after:`
+    key sits on - the shape scene_values reports in.
+    """
+
+    def turns_ok(value: Any) -> bool:
+        # bool is an int in python; `in: true` is not a turn count
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+    hits: list[str] = []
+    for path in parts.values():
+        for part in path.variants:
+            for lineno, raw in part.src:
+                if (match := AFTER_PATTERN.match(raw.strip())) and not turns_ok(
+                    int(match.group(1))
+                ):
+                    hits.append(
+                        f"{part.filepath}:{lineno}: /after needs at least 1 turn"
+                    )
+            for effect in part.effects:
+                if "after" in effect and not turns_ok(effect["after"]):
+                    hits.append(
+                        f"{part.filepath}:{_frontmatter_line(part, 'after')}:"
+                        " after: needs an integer of at least 1 turn"
+                        f" (got {effect['after']!r})"
+                    )
     for message in hits:
         debug(message)
     return hits

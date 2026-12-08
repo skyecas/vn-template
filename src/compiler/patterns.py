@@ -291,3 +291,10 @@ ACCENT_PATTERN = re.compile(
 ATMOSPHERE_MOOD_PATTERN = re.compile(r"^/atmosphere-mood (.+)$", re.IGNORECASE)
 ACCENT_MOOD_PATTERN = re.compile(r"^/accent-mood (.+)$", re.IGNORECASE)
 BARS_PATTERN = re.compile(r"^/bars(?: (on|off))?$", re.IGNORECASE)
+
+# delayed effects (design 4.15): a plain integer count - arithmetic on it is
+# P18 - and the rest of the line can only be an effect, so it takes the 1.5
+# grammar verbatim; a zero count lexes and delayed_effects rejects it with
+# the line printed, and an effect that does not parse fails at lex time
+AFTER_PATTERN = re.compile(r"^/after (\d+) (.+)$", re.IGNORECASE)
+AFTER_CLEAR_PATTERN = re.compile(r"^/after (clear|none|reset|off)$", re.IGNORECASE)

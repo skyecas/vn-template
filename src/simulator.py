@@ -89,6 +89,7 @@ def empty_state() -> dict[str, Any]:
         "anchors": [],
         "threads": {},
         "povColours": {},
+        "later": [],
     }
 
 
@@ -284,11 +285,22 @@ def eval_cond(cond: Any, state: dict[str, Any]) -> Any:
 
 
 def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
+    # design 4.15: an effect carrying `after` is scheduled, not applied; the
+    # tick strips the delay before it ever comes back here, so a fired effect
+    # can never re-queue itself
+    delay = effect.get("after")
+    if isinstance(delay, int) and not isinstance(delay, bool) and delay > 0:
+        fx = {key: value for key, value in effect.items() if key != "after"}
+        state["later"].append({"n": delay, "fx": fx})
+        return
     op = effect["op"]
     if op == "set":
         state["vars"][effect["name"]] = True
     elif op == "clear":
         state["vars"].pop(effect["name"], None)
+    elif op == "later_clear":
+        # /after clear: wipe everything still pending (4.15)
+        state["later"].clear()
     elif op == "assign":
         val = effect["val"]
         # a list val is copied: the IR must never be mutated in place
@@ -338,6 +350,27 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
             True
         )
     # unlock: meta only (design 4.3) - the state blob never carries badges
+
+
+def tick_later(state: dict[str, Any]) -> None:
+    """one turn: queued effects count down and due ones apply in queue order
+
+    Design 4.15: runs when a step lands (2.3 step 3), before the fresh
+    entry's own effects, so a node overrides what the world did on the way in.
+    """
+    later = state.get("later") or []
+    if not later:
+        return
+    due: list[dict[str, Any]] = []
+    rest: list[dict[str, Any]] = []
+    for entry in later:
+        if entry.get("n", 1) <= 1:
+            due.append(entry["fx"])
+        else:
+            rest.append({"n": entry["n"] - 1, "fx": entry["fx"]})
+    state["later"] = rest
+    for fx in due:
+        apply_effect(fx, state)
 
 
 # ---- pov colours -----------------------------------------------------------
@@ -809,6 +842,7 @@ def enter_node(
         and entry_pick >= 0
         else None
     )
+    tick_later(state)  # the step landed (2.3 step 3); the queue ticks before entry
     node = story["nodes"].get(node_id)
     if node is None:
         state["variants"].append(
@@ -844,6 +878,23 @@ def apply_transition(
         if not isinstance(old, list) or len(old) != len(nxt["path"]):
             kept = old if isinstance(old, list) else []
             nxt[field] = (kept + [None] * len(nxt["path"]))[: len(nxt["path"])]
+    # a save from before delayed effects has no queue; anything malformed in
+    # one drops out (script.js sanitizeState, design 2.2)
+    raw_later = nxt.get("later")
+    nxt["later"] = (
+        [
+            {"n": entry["n"], "fx": entry["fx"]}
+            for entry in raw_later
+            if isinstance(entry, dict)
+            and isinstance(entry.get("n"), int)
+            and not isinstance(entry.get("n"), bool)
+            and entry["n"] >= 1
+            and isinstance(entry.get("fx"), dict)
+            and isinstance(entry["fx"].get("op"), str)
+        ]
+        if isinstance(raw_later, list)
+        else []
+    )
     steps: list[dict[str, Any]] = []
 
     def enter(
@@ -866,6 +917,7 @@ def apply_transition(
         nxt["inline"].append(None)
         nxt["picks"].append(None)  # the pop is no pick, the response inherits
         nxt["anchors"].append(None)
+        tick_later(nxt)  # a pop is still a node entered (4.15)
         steps.append(
             {
                 "index": len(nxt["path"]) - 1,
@@ -887,6 +939,7 @@ def apply_transition(
         nxt["anchors"] = []
         nxt["threads"] = {}
         nxt["povColours"] = dict(config.get("povColours") or {})
+        nxt["later"] = []  # a fresh run starts with nothing pending (4.15)
         seed = action.get("seed")
         nxt["rng"] = {
             "seed": seed if seed is not None else new_seed(),

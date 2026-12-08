@@ -43,6 +43,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `atmosphere` `accent` | str | **new** | scene lighting: the page wash and the UI highlight colour (P16, 4.14) |
 | `atmosphere-mood` `accent-mood` | str/num | **new** | strength term for the two dials (P16, 4.14) |
 | `bars` | bool | **new** | cinematic letterbox bars while the node draws (P16, 4.14) |
+| `after` | list | **new** | effects queued for `in:` turns later: `- in: 2 / effects: [...]` (P17, 4.15) |
 
 Unknown node or choice keys are a **build error** (`unknown_keys`), not silently ignored.
 
@@ -290,8 +291,10 @@ thread mystery done   # complete it (terminal)
 | Site | Spelling |
 |---|---|
 | Node frontmatter | `sets:` / `clear:` / `vars:` / `threads:` (structured YAML; desugars to the same EffectIR) |
+| Node frontmatter, delayed | `after:` - a list of `- in: N` + `effects:`; queued when the node is entered (4.15) |
 | Choice / anywhere in a list | `effects:` - one entry per line, grammar above |
 | Text line | `/set gold -5`, `/clear paid_toll`, `/roll sneaky 1d20`, `/set trust %+ 10`, `/set pack + rope` |
+| Text line, delayed | `/after 3 gold -5`, `/after 1 clear paid_toll`, `/after clear` (4.15) |
 
 Assignment vs delta is never encoded as string punctuation (`"+n"` and `"%+n"` at node level are YAML sugar that desugar to `add` and `fair`; the choice/line spellings are always explicit).
 
@@ -323,6 +326,8 @@ list op.
 | `/accent <colour>` | P16: retint the UI highlight and the sprites' glow (4.14) |
 | `/accent-mood <term>` | P16: the accent's strength, same term grammar (4.14) |
 | `/bars [on\|off]` | P16: cinematic letterbox bars over the page (4.14) |
+| `/after <n> <effect>` | P17: queue one effect to apply `<n>` turns later (4.15) |
+| `/after clear` | P17: wipe every effect still queued (4.15) |
 | `/voice <file>` / `/voice none` | P4: set the typewriter blip for the lines that follow (4.8) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
@@ -564,7 +569,8 @@ section.
           {"op": "set", "name": "met_alice"},
           {"op": "clear", "name": "guard_suspicious"},
           {"op": "assign", "name": "gold", "val": 10},
-          {"op": "add", "name": "trust_alice", "val": 1}
+          {"op": "add", "name": "trust_alice", "val": 1},
+          {"op": "set", "name": "guard_left", "after": 3}
         ],
         "choices": [
           {"label": "Pay the toll", "to": "gate-open",
@@ -585,7 +591,7 @@ section.
 
 Token types: `lit`, `mk` (marker record, incl. `anchor`), `var`, `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`, `choices` (inline block: the block's choice list, one entry at its text position; `/anchor` lines collapse to an `mk` token so `at` can resolve the line index).
 Condition AST ops: `truth`, `not`, `and`, `or`, `cmp` (including the `has`/`hasnt` arms, 4.11), `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded), `size` (the `count(name)` term, 4.11), `thread` (beat count), `thread_open` (presence), `thread_done` (1.11).
-Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `append`, `remove`, `unlock`, `thread_open`, `thread_beat` (`val`), `thread_done` (1.11).
+Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `append`, `remove`, `unlock`, `thread_open`, `thread_beat` (`val`), `thread_done` (1.11), `later_clear` (wipes the queue, 4.15). Any op may carry an extra `after: N` field: the effect is queued for `N` turns instead of applying now (4.15).
 Choice keys gain `at` (anchor name or `null`), `timeout` (seconds or `null`) and
 `timeoutTo` (node id or `null`); frontmatter and inline choices emit as the same
 ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
@@ -606,6 +612,7 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
   "picks": [null, 1],
   "anchors": [null, "gate-mid"],
   "threads": {"mystery": {"n": 3, "done": false}},
+  "later": [{"n": 2, "fx": {"op": "set", "name": "guard_left"}}],
   "povColours": {"alice": "mediumpurple"}
 }
 ```
@@ -617,6 +624,7 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
 - `picks` is an array **parallel to `path`** (like `resume`): entry `i` is the index of the choice that entered step `i`, within that node's variant (`null` for `start`, `advance`, pop, resume and inline-exit steps - an inline exit's response rides the record of the step it left). The choice-response echo reads it (4.4); `computeStepStates` derives it while replaying and prefers the recorded index (mapped into the visible list) over the first-choice-to-the-target guess, so a same-target choice echoes its real label on a shared link. Additive and default-empty: old links/saves without the field sanitize to all-`null` and replay falls back to that same first-choice guess, so they echo too; `v` stays 2
 - Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores. A history entry also names the step it was drawn in, so clicking one selects `stepStates[i]` (4.4); from P12 it also carries its own state snapshot when the blob moved, so a same-step click lands on that exact line (4.4)
 - `sanitizeState` validates every field; string values length-capped (URL bloat guard); a list var survives only when every entry is a string or a number (numbers become their text), anything else drops the var; `v` must equal 2 or the state is refused
+- `later` (P17, 4.15) is the pending effect queue: an array of `{n, fx}` where `n` is the turns left and `fx` one effect. Additive and default-empty: a link or save without it sanitizes to `[]` and replays as before, and `sanitizeState` keeps only an integer `n >= 1` paired with a well-formed effect, so a hand-edited queue degrades to a shorter one instead of a broken run
 
 ### 2.3 Transition sequence
 
@@ -624,9 +632,9 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
 
 1. Consume the choice (`once` -> `used`; `chance` offer predicate from 1.3)
 2. Apply choice `effects`
-3. Flow: push (`call`) / pop (`return` / terminator) / append path / follow `next`
+3. Flow: push (`call`) / pop (`return` / terminator) / append path / follow `next`. Every path append is a **turn** (4.15): the `later` queue ticks down once and every entry that reaches 0 applies there and then, in the order it was queued - before the fresh entry's own work
 4. Fresh entry only: pick variant (stored index wins), apply node `effects`, walk lines applying visible `fx` in source order, `visits++`
-5. Return/resume transitions **skip step 4's effects and variant pick**
+5. Return/resume transitions **skip step 4's effects and variant pick** (the queue still ticks - the reader did enter a node)
 
 **Inline picks** (mid-node): the record is appended to `state.inline[currentStep]` (2.2) and, for an exit-flavor pick, the target is appended to `path` like a normal choice; a continue-flavor pick changes no path entry. A pick carrying a `then` thread walks the thread body right after the choice's effects and before the record: `fx` apply in source order and pov colours assign, through the same walk as step 4 over the thread's lines only (entry never walked them). Render then either cuts the remaining lines (exit) or reveals them (continue) from the recorded position - a continue with a thread draws the thread in place first, then the gather resumes.
 
@@ -723,6 +731,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `choices_from_clash` (extended) | error | duplicate labels after merging, now across frontmatter, `choices_from`, and every inline block in the node |
 | `juice_config` | error | `config.yaml` `flip` outside `mirror`/`scale`/`none`, or `shakeScale` that is not a number >= 0 (4.13) |
 | `scene_values` | error | a bad atmosphere/accent mood term, a frontmatter scene colour outside the named/hex vocabulary, or a `bars:` that is not a bool (4.14) |
+| `delayed_effects` | error | a `/after` or frontmatter `after:` delay of 0 turns, or an `in:` that is not an integer (4.15) |
 
 Weave (`then`, 1.3) adds no checks: its violations fail at lex time. A
 frontmatter `then` reports under `unknown_keys`; `then` with `to`/`return`/
@@ -1667,7 +1676,8 @@ theme's colours.
 
 - Marker moods are lexed as-is (any value after the marker), so the check
   reads the raw lines and reports the bad one as `story/<file>.md:<line>: ...`
-  the way `contrast` does; frontmatter values report at the node's line
+  the way `contrast` does; frontmatter values report at the line their key
+  sits on
 - The var names a mood term reads join `iter_var_names`, so `unknown_names`
   and `set_but_never_read` see them like any `{var}` site - a mood over a
   name nothing writes fails, and a name only a mood reads counts as read
@@ -1680,6 +1690,56 @@ theme's colours.
 - drivers: a new `scene` mode walks `story/scene-atmosphere.md` and samples
   the wash, the accent and the bars across the draw (entry state from
   frontmatter, both moods, the clear words); its count joins `DRIVERS`
+
+### 4.15 Delayed effects (P17)
+
+Some changes have to land later: the toll is paid two scenes on, the guard's temper boils after three more nodes, the amnesty arrives at the end of the chapter. An effect can be **queued** instead of applied, and the queue lives in the state blob (2.2), so Back, a reload and a shared link all rebuild it exactly.
+
+#### Marker
+
+| marker | effect |
+|---|---|
+| `/after <n> <effect>` | queue one effect for `<n>` turns later. `<effect>` is the 1.5 grammar verbatim - `/after 3 gold = 5`, `/after 1 clear paid_toll`, `/after 2 roll sneaky 1d20` - with no `/set` prefix, because everything after the count can only be an effect |
+| `/after clear` | wipe everything still pending; `none`, `reset` and `off` work too |
+
+Both are whole-line `fx` in the `/set` family: they run at entry in source order, inside `/if` blocks and `then` threads like any other line effect, and they draw nothing. `<n>` is a plain integer (arithmetic on it is P18).
+
+#### Turns and the queue
+
+**A turn is one node the reader enters.** Every transition that appends to `state.path` - a choice, an implicit advance, an inline exit, a pop - counts one; an inline continue, which stays on its step, does not. On each turn every queued entry counts down by one, and an entry reaching 0 applies immediately, in the order it was queued.
+
+The tick runs at the end of 2.3 step 3: the step lands, the queue ticks and due effects apply, then the fresh entry picks its variant, applies its `effects:` and walks its lines. A node's own entry therefore overrides what the world did on the way in, and a pop ticks the queue even though it applies no node effects of its own. `start` and `restart` empty the queue.
+
+`state.later` is an array of `{n, fx}`: turns left, and one effect with its delay already stripped (a fired effect must never re-queue itself). Scheduling pushes, the tick decrements and drops what fires, `/after clear` empties it.
+
+One rule makes both spellings work: **an effect carrying an `after` field schedules instead of applying.** The marker's token and the frontmatter's desugared entry are ordinary effects with that extra field, so every write-shaped check - `unknown_names`, `set_but_never_read`, `var_types`, `list_types`, the thread and unlock walks - already sees a queued write as a write.
+
+#### Node frontmatter
+
+```yaml
+after:
+    - in: 2
+      effects:
+          - gold = 5
+          - paid_toll
+```
+
+Each entry queues its `effects:` for `in:` turns when the node is entered, alongside the node's other entry effects - so the countdown starts at this node, not at the last one. `in:` must be an integer of at least 1; the effect strings take the choice `effects:` spelling. An absent `after:` queues nothing, but a queue started earlier keeps ticking while the reader moves through nodes that never mention it.
+
+#### Checks
+
+| check | severity | catches |
+|---|---|---|
+| `delayed_effects` | error | a `/after` or frontmatter `after:` delay of 0 turns, or an `in:` that is not an integer |
+
+- A malformed `/after` line - no count, no effect - never matches its pattern and fails as `unknown_markers` with the line printed; an effect inside it that does not parse fails at lex time as `line N: cannot parse effect ...`, the same net a bad `/set` falls into
+- Frontmatter shape (a list of `{in, effects}` whose effects parse) raises at load like `sets:`; the check owns the numbers and reports them located, at the `/after` line or at the `after:` key's line, the way `contrast` does
+- A queued write joins `iter_fx` and `part.effects` like any other, so a name only a delayed effect writes still counts as written, and one nothing reads still warns
+
+#### Tooling
+
+- parity: the queue is state, never display - `emptyState`/`empty_state`, `sanitizeState`, the `start` reset and the tick mirror each other in `script.js` and `simulator.py`, so the blobs stay equal; `/after` is an `fx` token and never joins `EXCLUSIVE_MARKERS`
+- drivers: a new `after` mode walks `story/delayed-effects.md` and samples `state.later` across four nodes - queued, counting down, fired, wiped - and its count joins `DRIVERS`
 
 ## 5. Feature phases
 
@@ -1800,7 +1860,6 @@ theme's colours.
 
 ### Roadmap (design-first, next waves)
 
-- P17 - delayed effects: "in N turns" scheduled state queue
 - P18 - expression arithmetic: math in conditions and effect assignments
 - P19 - thread tracker panel: reader-visible list of open/done plot threads
   (needs P11)

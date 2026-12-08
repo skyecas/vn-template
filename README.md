@@ -126,6 +126,7 @@ The text of the node goes here.
 | `accent:` | highlight retint on entry, same values as `/accent`; absent keeps the current accent |
 | `accent-mood:` | accent strength on entry, same term grammar as `/accent-mood` |
 | `bars:` | `true` slides the cinematic bars up while the node draws, `false` drops them |
+| `after:` | effects queued for `in:` turns later: `- in: N` plus `effects:` (see Delayed effects) |
 
 Anything referenced by a choice that does not exist is reported as an invalid link.
 
@@ -430,7 +431,8 @@ Back, saves and the URL like flags do. `clear:` in the front matter deletes a na
 var - the moment its page is entered, before any line or choice is built.
 
 Effects are not front-matter-only: `/set name`, `/clear name` and `/roll luck 1d20` are lines,
-so an effect can sit right where it happens in the prose. `/roll` writes the total into the
+so an effect can sit right where it happens in the prose. `/after 3 name` queues any effect
+for three turns later instead, where a turn is one node the reader enters. `/roll` writes the total into the
 named variable and `{luck}` reads it back on the next line. See `story/line-effects-test.md`.
 
 Strings live in the same `vars` map: quote them in the front matter (`home: "Alder Street"`),
@@ -598,6 +600,20 @@ link rebuild them from step zero - and the wash and the bars ease through CSS tr
 to instant. `scene_values` stops a build on a mood term outside the grammar, a frontmatter colour outside the named/hex
 vocabulary or a `bars:` that is not a bool, reporting the real file and line. See `story/scene-atmosphere.md`.
 
+## Delayed effects
+
+Any effect can be written to land later instead of now: `/after 3 gold = 5` queues it for three turns, where a turn
+is one node the reader enters - a choice, an implicit advance, an inline exit or a pop. The count comes first and the
+rest of the line is the effect grammar verbatim (`/after 1 warned`, `/after 2 roll sneaky 1d20`); every queued entry
+counts down on each turn and fires the moment it reaches zero, in the order it was queued. `/after clear` (with
+`none`, `reset` or `off`) wipes everything still pending.
+
+The same queue comes from frontmatter: `after:` is a list of `- in: N` plus `effects:`, queued when the node is
+entered alongside its other entry effects, so the countdown starts at that node. The queue lives in the state blob
+(`later:`), so Back, a reload and a shared link all rebuild it exactly; a node's own entry effects run after the
+turn's tick, so what a page writes on arrival wins over what the world did on the way in. `delayed_effects` stops a
+build on a delay below one turn, reporting the real file and line. See `story/delayed-effects.md`.
+
 ## Typewriter and voice
 
 With `typewriter: true` in `config.yaml`, a line's characters arrive one at a time instead of
@@ -703,7 +719,7 @@ Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
 `/effect reset`, `/weather`, `/sfx`, `/voice`, `/message-title`, `/input`, `/show`, `/expr`,
 `/hide`, `/move`, `/flip`, `/shake`, `/flash`, `/atmosphere`, `/atmosphere-mood`, `/accent`,
-`/accent-mood` and `/bars`. Everything else is inline and can sit anywhere
+`/accent-mood`, `/bars` and `/after`. Everything else is inline and can sit anywhere
 in the text, with the marker itself stripped out.
 
 | marker | effect |
@@ -734,6 +750,7 @@ in the text, with the marker itself stripped out.
 | `/accent name` | retints the UI highlight and the sprites' glow; the clear words return to `theme.accentColour` |
 | `/accent-mood term` | scales the accent with the same term grammar, `0` faded to `1` full |
 | `/bars [on\|off]` | cinematic letterbox bars over the page; bare `/bars` is `on` |
+| `/after <n> <effect>` | queues the effect for `<n>` turns later; `/after clear` wipes the queue |
 | `/voice file` / `/voice none` | sets the blip later lines tap while they type; `none` stops it |
 
 `fastest`, `faster`, `fast`, `slow`, `slower`, `slowest` are the named paces; their multipliers
@@ -817,7 +834,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 69 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 70 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages

@@ -32,6 +32,8 @@ choices:
       to: sprites-test
     - label: Scene demo
       to: scene-atmosphere
+    - label: After demo
+      to: delayed-effects
     - label: Voice demo
       to: voice-test
     - label: Translations demo

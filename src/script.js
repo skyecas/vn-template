@@ -170,6 +170,7 @@ function emptyState() {
         anchors: [],
         threads: {},
         povColours: {},
+        later: [],
     };
 }
 
@@ -306,7 +307,26 @@ function sanitizeState(state) {
         }
     }
 
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours };
+    // the pending effect queue (4.15): [{n, fx}] with n turns left; anything
+    // malformed drops out, so a hand-edited queue degrades to a shorter one
+    const later = [];
+    if (Array.isArray(state.later)) {
+        for (const entry of state.later) {
+            if (
+                entry &&
+                typeof entry === "object" &&
+                Number.isInteger(entry.n) &&
+                entry.n >= 1 &&
+                entry.fx &&
+                typeof entry.fx === "object" &&
+                typeof entry.fx.op === "string"
+            ) {
+                later.push({ n: entry.n, fx: entry.fx });
+            }
+        }
+    }
+
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -495,12 +515,24 @@ function condSide(side, state) {
 // ---- effects (design 1.5): the only writer of state ------------------------
 
 function applyEffect(effect, state) {
+    // design 4.15: an effect carrying `after` is scheduled, not applied; the
+    // tick strips the delay before it ever comes back here, so a fired effect
+    // can never re-queue itself
+    if (Number.isInteger(effect.after) && effect.after > 0) {
+        const { after, ...fx } = effect;
+        state.later.push({ n: after, fx });
+        return;
+    }
     switch (effect.op) {
         case "set":
             state.vars[effect.name] = true;
             break;
         case "clear":
             delete state.vars[effect.name];
+            break;
+        case "later_clear":
+            // /after clear: wipe everything still pending (4.15)
+            state.later = [];
             break;
         case "assign":
             // a list val is copied: story.json must never be mutated in place
@@ -818,6 +850,22 @@ function nodeVariant(node, index) {
     return node.variants[0] || { lines: [], choices: [] };
 }
 
+// one turn: every queued entry counts down and anything due applies now, in
+// the order it was queued (design 4.15); runs when a step lands, before the
+// fresh entry's own effects, so a node overrides what the world did on the
+// way in
+function tickLater(state) {
+    if (!state.later.length) return;
+    const due = [];
+    const rest = [];
+    for (const entry of state.later) {
+        if (entry.n <= 1) due.push(entry.fx);
+        else rest.push({ n: entry.n - 1, fx: entry.fx });
+    }
+    state.later = rest;
+    for (const fx of due) applyEffect(fx, state);
+}
+
 // append a node to the path and run its fresh-entry work (design 2.3 step 4);
 // `at` is the choice's anchor, the one thing that seeds this step's display start;
 // `entryPick` is the picking choice's index in the leaving node's variant
@@ -828,6 +876,7 @@ function enterNode(state, nodeId, at, entryPick) {
     state.inline.push(null);
     state.anchors.push(at || null);
     state.picks.push(Number.isInteger(entryPick) && entryPick >= 0 ? entryPick : null);
+    tickLater(state); // the step landed (2.3 step 3); the queue ticks before entry
     const node = storyData.nodes[nodeId];
     if (!node) {
         state.variants.push(null); // the validator warns; render shows a placeholder
@@ -869,6 +918,7 @@ function applyTransition(state, action) {
         next.inline.push(null);
         next.picks.push(null);
         next.anchors.push(null);
+        tickLater(next); // a pop is still a node entered (4.15)
         steps.push({
             index: next.path.length - 1,
             nodeId: record.id,
@@ -889,6 +939,7 @@ function applyTransition(state, action) {
         next.anchors = [];
         next.threads = {};
         next.povColours = { ...(config.povColours || {}) };
+        next.later = []; // a fresh run starts with nothing pending (4.15)
         next.rng = { seed: action.seed ?? newSeed(), n: 0 };
         const starts = Object.keys(storyData.nodes).filter(id => storyData.nodes[id].start);
         if (!starts.length) error("No starting story nodes defined");

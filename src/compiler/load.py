@@ -44,6 +44,7 @@ NODE_KEYS = {
     "accent",
     "accent-mood",
     "bars",
+    "after",
     "choices",
     "choices_from",
     "storylets",
@@ -296,7 +297,7 @@ def expand_storylets(parts: dict[str, NodeIR]) -> None:
 
 
 def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
-    """sets/clear/vars frontmatter -> one effects list (design 1.2/1.5)"""
+    """sets/clear/vars/threads/after frontmatter -> one effects list (1.2/1.5)"""
     effects: list[dict] = []
 
     raw_sets = metadata.get("sets") or []
@@ -376,6 +377,42 @@ def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
         if not re.fullmatch(r"[\w-]+", name):
             raise ValueError(f"{filepath}: threads: bad thread name {name!r}")
         effects.append({"op": "thread_open", "name": name})
+
+    # delayed effects (design 4.15): queued when the node is entered, so the
+    # effects carry their delay like any other `after` field; the shape is
+    # this list's business, the numbers are delayed_effects'
+    raw_after = metadata.get("after")
+    if raw_after is not None:
+        if not isinstance(raw_after, list):
+            raise ValueError(
+                f"{filepath}: after must be a list of '- in: N / effects: ...'"
+            )
+        for i, entry in enumerate(raw_after):
+            if not isinstance(entry, dict):
+                raise TypeError(
+                    f"{filepath}: after entry {i + 1} must be a mapping"
+                    " with in: and effects:"
+                )
+            if "in" not in entry:
+                raise ValueError(f"{filepath}: after entry {i + 1} needs in: (turns)")
+            raw_fx = entry.get("effects")
+            if isinstance(raw_fx, str):
+                raw_fx = [raw_fx]
+            if not isinstance(raw_fx, list) or not raw_fx:
+                raise ValueError(
+                    f"{filepath}: after entry {i + 1} effects must be a non-empty list"
+                )
+            for effect_text in raw_fx:
+                if not isinstance(effect_text, str):
+                    raise TypeError(
+                        f"{filepath}: after entry {i + 1} effect entries"
+                        " must be strings"
+                    )
+                try:
+                    effect = parse_effect(effect_text)
+                except EffectError as e:
+                    raise ValueError(f"{filepath}: after entry {i + 1} {e}") from e
+                effects.append({**effect, "after": entry["in"]})
     return effects
 
 

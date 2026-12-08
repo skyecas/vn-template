@@ -14,6 +14,8 @@ from .effects import EffectError, parse_effect
 from .patterns import (
     ACCENT_MOOD_PATTERN,
     ACCENT_PATTERN,
+    AFTER_CLEAR_PATTERN,
+    AFTER_PATTERN,
     ANCHOR_PATTERN,
     ATMOSPHERE_MOOD_PATTERN,
     ATMOSPHERE_PATTERN,
@@ -236,6 +238,19 @@ def lex_line(text: str) -> list[dict] | None:
         return [_mk("accentMood", match.group(1).strip())]
     if match := BARS_PATTERN.match(stripped):
         return [_mk("bars", (match.group(1) or "on").lower())]
+
+    # delayed effects (design 4.15): everything after the count can only be
+    # an effect, so it takes the 1.5 grammar verbatim and a bad one fails at
+    # lex time; the delay rides the effect and the runtime queues it instead
+    if match := AFTER_PATTERN.match(stripped):
+        delay = int(match.group(1))
+        try:
+            effect = parse_effect(match.group(2))
+        except EffectError as e:
+            raise ValueError(str(e)) from e
+        return [{"t": "fx", **effect, "after": delay}]
+    if match := AFTER_CLEAR_PATTERN.match(stripped):
+        return [{"t": "fx", "op": "later_clear"}]
 
     # effect lines (design 1.6): /set, /clear and /roll run at entry
     for prefix in EFFECT_LINE_PREFIXES:

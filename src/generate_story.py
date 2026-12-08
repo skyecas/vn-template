@@ -26,6 +26,7 @@ from compiler.checks import (
     contrast,
     count_range,
     dead_ends,
+    delayed_effects,
     duplicate_choices,
     duplicate_nodes,
     duplicate_timeout,
@@ -275,6 +276,7 @@ def main() -> int:
         StoryCheck(var_types, "parts with conflicting scalar types for a name"),
         StoryCheck(juice_config, "config.yaml with a bad flip or shakeScale"),
         StoryCheck(scene_values, "a bad atmosphere, accent or bars value"),
+        StoryCheck(delayed_effects, "a /after or after: delay below one turn"),
     ]
 
     func_pad = 0

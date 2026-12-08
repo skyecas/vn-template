@@ -1634,6 +1634,74 @@ await clickChoice("What about when I end the story");
                `bars=${frame.classList.contains("on")} wash=${washNow().a} accent=${accentVar()}`);
         }
 
+        // design 4.15: the pending effect queue - queued on entry, counting
+        // down each turn, firing in queue order, wiped by /after clear. The
+        // queue is state, so every sample below reads it off the URL blob
+        async function afterTest() {
+            const readState = () => {
+                const p = new URLSearchParams(location.search).get("state");
+                if (!p) return null;
+                try {
+                    const bytes = Uint8Array.from(atob(p), ch => ch.charCodeAt(0));
+                    return JSON.parse(new TextDecoder().decode(bytes));
+                } catch (e) { return null; }
+            };
+            const later = () => (readState() || {}).later || [];
+            const ns = () => later().map(entry => entry.n);
+            const names = () => later().map(entry => (entry.fx || {}).name).join(",");
+            const vars = () => (readState() || {}).vars || {};
+
+            $("title-start").click();
+            for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
+            await wait(1500);
+
+            await clickChoice("After demo");
+            await waitFor(() => storyText().includes("toll_paid"));
+            ck("after: frontmatter and lines queue on entry",
+               ns().join(",") === "2,1,5" && names() === "toll_paid,warned,late_gift",
+               `${ns().join(",")} / ${names()}`);
+            ck("after: every queued entry carries a well-formed effect",
+               later().every(e => Number.isInteger(e.n) && e.n >= 1
+                  && e.fx && typeof e.fx.op === "string"),
+               JSON.stringify(later()));
+
+            await clickChoice("Walk through the gate");
+            await waitFor(() => activeLabels().includes("Follow the road to the tollhouse"));
+            ck("after: the one-turn entry fires at the next node",
+               vars().warned === true && ns().join(",") === "1,4",
+               `warned=${vars().warned} ns=${ns().join(",")}`);
+            ck("after: a fired entry leaves the queue",
+               !later().some(e => (e.fx || {}).name === "warned"), names());
+
+            await clickChoice("Follow the road to the tollhouse");
+            await waitFor(() => storyText().includes("The toll is paid"));
+            ck("after: the two-turn frontmatter entry fires in order",
+               vars().toll_paid === true && ns().join(",") === "3",
+               `toll_paid=${vars().toll_paid} ns=${ns().join(",")}`);
+            ck("after: the fired node draws its own branch",
+               storyText().includes("The toll is paid"), storyText().slice(-160));
+
+            await clickChoice("Pay the toll and reach the crossroads");
+            await waitFor(() => storyText().includes("gift never lands"));
+            ck("after: /after clear wipes what is left",
+               later().length === 0, JSON.stringify(later()));
+            ck("after: the wiped var reads as unset",
+               vars().late_gift === undefined
+                  && storyText().includes("The gift never lands"),
+               `late_gift=${vars().late_gift}`);
+
+            // push, not replace: Back lands on the tollhouse step's own blob;
+            // the path's earlier text is still on screen, so wait for the URL
+            const before = location.search;
+            history.back();
+            await waitFor(() => location.search !== before);
+            await waitFor(() => storyText().includes("counting down"));
+            ck("after: back restores the queue snapshot",
+               ns().join(",") === "3" && vars().toll_paid === true
+                  && !storyText().includes("gift never lands"),
+               `ns=${ns().join(",")} toll_paid=${vars().toll_paid}`);
+        }
+
         // design 4.8: a line types itself out a character at a time, /voice
         // taps a blip while it types, and every node that draws enters with a
         // short fade and rise
@@ -2164,6 +2232,12 @@ await clickChoice("What about when I end the story");
 
                 if (mode === "scene") {
                     await sceneTest();
+                    emit();
+                    return;
+                }
+
+                if (mode === "after") {
+                    await afterTest();
                     emit();
                     return;
                 }

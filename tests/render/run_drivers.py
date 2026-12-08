@@ -35,6 +35,7 @@ DRIVERS = {
     "p3d": 24,
     "sprites": 17,
     "scene": 9,
+    "after": 9,
     "voice": 13,
     "translations": 19,
     "fairmath": 15,
