@@ -147,6 +147,11 @@ def lex_line(text: str) -> list[dict] | None:
     if not stripped:
         return None
 
+    # the choice-response echo (design 4.4): the whole line is the token,
+    # anywhere else `[...]` stays literal text
+    if stripped == "[...]":
+        return [{"t": "echo"}]
+
     # exclusive line markers (design 1.6): the whole line is the marker
     if match := PAUSE_PATTERN.match(stripped):
         return [_mk("pause", match.group(0)[1:].split(" ", 1)[1])]
@@ -252,6 +257,7 @@ INLINE_CHOICE_KEYS = {
     "to",
     "at",
     "if",
+    "lock",
     "effects",
     "once",
     "chance",
@@ -344,6 +350,17 @@ def _parse_inline_choices(
                 f"line {block_line}: choice {i + 1} chance must be an int 0-100"
             )
 
+        # locked-visible choices (design 4.4): the reason pairs with `if`
+        lock = entry.get("lock")
+        if lock is not None:
+            if not isinstance(lock, str) or not lock.strip():
+                raise ValueError(
+                    f"line {block_line}: choice {i + 1} lock must be a "
+                    "non-empty string reason"
+                )
+            if entry.get("if") is None:
+                raise ValueError(f"line {block_line}: choice {i + 1} lock needs if")
+
         choice = {
             "label": str(label),
             "to": str(target) if target else None,
@@ -356,6 +373,8 @@ def _parse_inline_choices(
         cond = parse_condition(entry.get("if"))
         if cond:
             choice["if"] = cond
+        if lock is not None:
+            choice["lock"] = str(lock)
         if effects:
             choice["effects"] = effects
         if at:

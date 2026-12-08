@@ -991,8 +991,9 @@ you here.
   the recorded index (mapped into the visible list) over the
   first-choice-to-the-target guess, so a same-target choice echoes its
   real label on a shared link
-- **Ship shape:** demo `story/gating-test.md` (a trust gate, interpolated
-  and marked-up labels, echo lines), driver mode `gating`
+- **Ship shape:** demos `story/gating-test.md` (hub: a warmth gate with a
+  readable reason, interpolated labels, entry echo) and `story/gating-hall.md`
+  (inline lock, marked-up labels, thread echo), driver mode `gating`
 
 ### 4.5 Pacing, sharing and the HUD (P3-C)
 
@@ -1575,9 +1576,6 @@ scalar, so it gets its own reads and writes and one type check.
 
 ### Roadmap (design-first, next waves)
 
-- P13 - gating and prose UX: locked-visible choices with a reason,
-  interpolated choice labels, inline markup (`*italic*`), choice-response
-  echo (`[...]`)
 - P14 - engineering: CI render battery (drivers in GitHub Actions),
   mirror-parity tests (`script.js` vs `simulator.py`), pytest suite for the
   compiler, var type checking

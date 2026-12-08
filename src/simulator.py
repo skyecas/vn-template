@@ -76,6 +76,7 @@ def empty_state() -> dict[str, Any]:
         "call": [],
         "resume": [],
         "inline": [],
+        "picks": [],
         "anchors": [],
         "threads": {},
         "povColours": {},
@@ -96,6 +97,24 @@ def js_string(value: Any) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)
+
+
+def format_var(value: Any) -> str:
+    """JS formatVar(): lists join, an empty list reads 'nothing' (4.11)"""
+    if isinstance(value, list):
+        return ", ".join(js_string(item) for item in value) if value else "nothing"
+    return js_string(value)
+
+
+def subst_vars(text: str, values: dict[str, Any]) -> str:
+    """JS substVars(): {name} fills, an unset name stays literal (4.4)"""
+    return re.sub(
+        r"\{(\w+)\}",
+        lambda m: (
+            format_var(values[m.group(1)]) if m.group(1) in values else m.group(0)
+        ),
+        text,
+    )
 
 
 def hash32(*parts: Any) -> int:
@@ -762,11 +781,25 @@ def block_label(variant: dict[str, Any], b: int, c: int) -> str:
     return f"inline {b}:{c}"
 
 
-def enter_node(state: dict[str, Any], node_id: str, at: str | None = None) -> None:
+def enter_node(
+    state: dict[str, Any],
+    node_id: str,
+    at: str | None = None,
+    entry_pick: int | None = None,
+) -> None:
     state["path"].append(node_id)
     state["resume"].append(False)  # fresh entries are never resume steps
     state["inline"].append(None)
     state["anchors"].append(at or None)
+    # the picking choice's index in the leaving node's variant, or no pick
+    # (start, next, pop, inline exit); the echo resolves labels from it (4.4)
+    state["picks"].append(
+        entry_pick
+        if isinstance(entry_pick, int)
+        and not isinstance(entry_pick, bool)
+        and entry_pick >= 0
+        else None
+    )
     node = story["nodes"].get(node_id)
     if node is None:
         state["variants"].append(
@@ -795,17 +828,19 @@ def apply_transition(
     nxt = copy.deepcopy(state)
     if not isinstance(nxt.get("resume"), list):  # a save from before tunnels
         nxt["resume"] = [False] * len(nxt["path"])
-    # a save from before mid-node picks has no records or anchors either;
-    # pad both back to the path's length (script.js sanitizeState)
-    for field in ("inline", "anchors"):
+    # a save from before mid-node picks has no records, picks or anchors
+    # either; pad all three back to the path's length (script.js sanitizeState)
+    for field in ("inline", "picks", "anchors"):
         old = nxt.get(field)
         if not isinstance(old, list) or len(old) != len(nxt["path"]):
             kept = old if isinstance(old, list) else []
             nxt[field] = (kept + [None] * len(nxt["path"]))[: len(nxt["path"])]
     steps: list[dict[str, Any]] = []
 
-    def enter(node_id: str, at: str | None = None) -> None:
-        enter_node(nxt, node_id, at)
+    def enter(
+        node_id: str, at: str | None = None, entry_pick: int | None = None
+    ) -> None:
+        enter_node(nxt, node_id, at, entry_pick)
         steps.append(
             {
                 "index": len(nxt["path"]) - 1,
@@ -820,6 +855,7 @@ def apply_transition(
         nxt["variants"].append(record.get("variant"))
         nxt["resume"].append(True)
         nxt["inline"].append(None)
+        nxt["picks"].append(None)  # the pop is no pick, the response inherits
         nxt["anchors"].append(None)
         steps.append(
             {
@@ -915,7 +951,7 @@ def apply_transition(
                 return nxt, steps
             record = nxt["call"].pop()
             if choice.get("to"):
-                enter(choice["to"], choice.get("at"))
+                enter(choice["to"], choice.get("at"), choice_index)
             else:
                 resume_call(record)
             return nxt, steps
@@ -925,9 +961,9 @@ def apply_transition(
         # a clock's expiry (action.timeout) enters timeoutTo with the same
         # effects and bookkeeping; no at lands there (design 4.5)
         if action.get("timeout") and choice.get("timeoutTo"):
-            enter(choice["timeoutTo"])
+            enter(choice["timeoutTo"], None, choice_index)
         else:
-            enter(choice["to"], choice.get("at"))
+            enter(choice["to"], choice.get("at"), choice_index)
         return nxt, steps
 
     if kind == "inline":
@@ -1075,28 +1111,67 @@ def compute_step_states(target: dict[str, Any]) -> list[dict[str, Any]]:
             visible = visible_choices(
                 current, node, variant, current["path"], len(current["path"]) - 1
             )
-            # first visible choice leading to the recorded target; choice
-            # effects are identical across same-target choices (design 1.3)
-            index = next(
-                (
-                    position
-                    for position, (_, choice) in enumerate(visible)
-                    if choice["to"] == target["path"][i]
-                ),
-                -1,
-            )
+            # the blob's recorded pick wins when it still maps into the
+            # visible list and really led here, so a same-target choice
+            # echoes its real label on a shared link (design 4.4)
+            recorded = None
+            picks = target.get("picks")
+            if isinstance(picks, list) and 0 <= i < len(picks):
+                pick = picks[i]
+                if isinstance(pick, int) and not isinstance(pick, bool) and pick >= 0:
+                    recorded = pick
+            index = -1
             timed = False
+            if recorded is not None:
+                chosen = (
+                    (variant.get("choices") or [])[recorded]
+                    if recorded < len(variant.get("choices") or [])
+                    else None
+                )
+                mapped = next(
+                    (
+                        position
+                        for position, (_, choice) in enumerate(visible)
+                        if choice is chosen
+                    ),
+                    -1,
+                )
+                if mapped >= 0 and chosen is not None:
+                    if chosen.get("to") == target["path"][i]:
+                        index = mapped
+                    elif chosen.get("timeoutTo") == target["path"][i]:
+                        index = mapped
+                        timed = True
+                    elif (
+                        chosen.get("return")
+                        and not chosen.get("to")
+                        and stack
+                        and stack["id"] == target["path"][i]
+                    ):
+                        index = mapped
             if index < 0:
-                # a clock's expiry recorded timeoutTo as the next step (4.5)
+                # first visible choice leading to the recorded target; choice
+                # effects are identical across same-target choices (design 1.3)
                 index = next(
                     (
                         position
                         for position, (_, choice) in enumerate(visible)
-                        if choice.get("timeoutTo") == target["path"][i]
+                        if choice["to"] == target["path"][i]
                     ),
                     -1,
                 )
-                timed = index >= 0
+                timed = False
+                if index < 0:
+                    # a clock's expiry recorded timeoutTo as the next step (4.5)
+                    index = next(
+                        (
+                            position
+                            for position, (_, choice) in enumerate(visible)
+                            if choice.get("timeoutTo") == target["path"][i]
+                        ),
+                        -1,
+                    )
+                    timed = index >= 0
             if index >= 0:
                 action: dict[str, Any] = {"type": "choice", "index": index}
                 if timed:
@@ -1138,6 +1213,60 @@ def compute_step_states(target: dict[str, Any]) -> list[dict[str, Any]]:
 # ---- display (mirrors renderLineList / renderLineTokens for play.py) -------
 
 
+def _record_label(variant: dict[str, Any], b: Any, c: Any) -> str | None:
+    """the label of an inline record's pick, or None when it has none"""
+    if not isinstance(b, int) or not isinstance(c, int):
+        return None
+    block = find_inline_block(variant.get("lines"), b)
+    choices = (block or {}).get("choices") or []
+    if 0 <= c < len(choices):
+        label = choices[c].get("label")
+        return str(label) if label else None
+    return None
+
+
+def step_response(state: dict[str, Any], step: int) -> str | None:
+    """the standing choice-response when `step` starts drawing (design 4.4)
+
+    The render walk carries it: each step's entry pick overwrites it, then
+    that step's inline records in order - so a pass that starts mid-route
+    seeds itself from the picks of the steps it does not draw.
+    """
+    response: str | None = None
+    path = state.get("path") or []
+    variants = state.get("variants") or []
+    picks = state.get("picks") or []
+    inline = state.get("inline") or []
+    for i in range(step + 1):
+        if i > 0 and i < len(picks):
+            entry = picks[i]
+            if isinstance(entry, int) and not isinstance(entry, bool) and entry >= 0:
+                prev = story["nodes"].get(path[i - 1]) if i - 1 < len(path) else None
+                if prev is not None:
+                    choices = (
+                        node_variant(
+                            prev, variants[i - 1] if i - 1 < len(variants) else None
+                        ).get("choices")
+                        or []
+                    )
+                    if entry < len(choices):
+                        # a pick overwrites; a labelless one clears (4.4)
+                        label = choices[entry].get("label")
+                        response = str(label) if label else None
+        if i >= step or i >= len(inline) or not isinstance(inline[i], list):
+            continue
+        node = story["nodes"].get(path[i]) if i < len(path) else None
+        if node is None:
+            continue
+        variant = node_variant(node, variants[i] if i < len(variants) else None)
+        for record in inline[i]:
+            if not isinstance(record, dict):
+                continue
+            label = _record_label(variant, record.get("b"), record.get("c"))
+            response = str(label) if label else None
+    return response
+
+
 def display_lines(
     state: dict[str, Any],
     node: dict[str, Any],
@@ -1150,6 +1279,9 @@ def display_lines(
     # pre-increment visit number, matching the walk done while entering
     visit_number = max(0, state["visits"].get(node_id, 1) - 1)
     step = len(state["path"]) - 1
+    # the standing response the `[...]` echo draws: seeded by the picks of
+    # every step this one inherits from, updated as this step's records draw
+    response = step_response(state, step)
     anchors = state.get("anchors") or []
     # entry this step's display starts at, when a choice landed on an anchor
     landing = (
@@ -1167,6 +1299,13 @@ def display_lines(
             return
         if len(entry) == 1 and entry[0].get("t") == "fx":
             return
+        if len(entry) == 1 and entry[0].get("t") == "echo":
+            # brackets around the standing pick's label, or nothing at all
+            # when no response stands: no line, no history (design 4.4)
+            if not response:
+                return
+            lines_out.append((partpov, f"[{subst_vars(response, state['vars'])}]"))
+            return
         text = ""
         pov: str | None = None
         message: str | None = None
@@ -1182,7 +1321,7 @@ def display_lines(
                     name = token["name"]
                     # unknown names stay visible as {name}
                     text += (
-                        js_string(state["vars"][name])
+                        format_var(state["vars"][name])
                         if name in state["vars"]
                         else "{" + name + "}"
                     )
@@ -1270,6 +1409,7 @@ def display_lines(
     def block_stops(token: dict[str, Any]) -> bool:
         """a recorded exit pick ends the display; an unfired block with
         visible choices parks it (design 1.3)"""
+        nonlocal response
         records = state.get("inline")
         record = None
         if (
@@ -1292,6 +1432,11 @@ def display_lines(
                 if isinstance(index, int) and 0 <= index < len(token["choices"])
                 else None
             )
+            if choice:
+                # the recorded pick is the standing response from here on,
+                # so a `then` thread echoes the pick it belongs to (4.4)
+                label = choice.get("label")
+                response = str(label) if label else None
             if choice and (choice.get("to") or choice.get("return")):
                 return True
             if choice and choice.get("then"):

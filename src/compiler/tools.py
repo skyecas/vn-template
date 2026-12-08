@@ -25,6 +25,7 @@ from .checks import (
     contrast,
     iter_conds,
     iter_var_names,
+    label_reads,
     variant_conds,
 )
 from .ir import NodeIR
@@ -297,6 +298,18 @@ def write_report(parts: dict[str, NodeIR], result: dict[str, Any]) -> Path:
         _table(["where", "condition", "example state"], _locked_rows(parts))
     )
 
+    # -- locked-visible choices (4.4) --------------------------------------
+    lock_rows = [
+        [f"{node_id}: choice {choice.label!r}", _cond_source(choice.cond), choice.lock]
+        for node_id, node in sorted(parts.items())
+        for part in node.variants
+        for choice in all_choices(part)
+        if getattr(choice, "lock", None)
+    ]
+    if lock_rows:
+        sections.append("<h2>Locked choices</h2>")
+        sections.append(_table(["where", "condition", "reason"], lock_rows))
+
     generated = time.strftime("%Y-%m-%d %H:%M:%S")
     document = f"""<!DOCTYPE html>
 <html lang="en">
@@ -339,6 +352,7 @@ def _dead_name_rows(parts: dict[str, NodeIR]) -> list[list[str]]:
             for cond in variant_conds(part):
                 reads |= _all_reads(cond)
             reads |= set(iter_var_names(part.lines))
+            reads |= set(label_reads(part))
 
     rows = []
     for path in parts.values():

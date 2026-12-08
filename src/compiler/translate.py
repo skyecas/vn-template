@@ -190,6 +190,9 @@ def _variant_messages(variant: VariantIR, messages: Messages) -> None:
         ref = block_refs.get(choice_block.get("b", -1), _variant_ref(variant))
         for choice in choice_block.get("choices") or []:
             messages.body(str(choice.get("label", "")), ref)
+            if choice.get("lock"):
+                # a lock reason reads like the label it sits under (4.4)
+                messages.body(str(choice["lock"]), ref)
             # thread lines: the token tree is the only place they show (the
             # src scan skips the YAML), referenced by their block's line (1.3)
             for entry in choice.get("then") or []:
@@ -221,6 +224,8 @@ def collect_messages(parts: dict[str, NodeIR]) -> Messages:
                 # choices_from declares its labels in the shared file, so the
                 # reference follows the choice rather than the node offering it
                 messages.soft(choice.label, f"{choice.file}:{choice.line}")
+                if choice.lock:
+                    messages.soft(choice.lock, f"{choice.file}:{choice.line}")
         ref = _variant_ref(node.variants[0]) if node.variants else f"{node.filepath}:1"
         title = node.title or node_title(node)
         if title:

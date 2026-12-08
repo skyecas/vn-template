@@ -49,6 +49,7 @@ CHOICE_KEYS = {
     "to",
     "at",
     "if",
+    "lock",
     "effects",
     "once",
     "chance",
@@ -61,7 +62,7 @@ CHOICE_KEYS = {
 
 
 def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR]:
-    """choices is a list of {label, to, if, effects, once, chance, fallback, call, return, timeout, timeoutTo}"""
+    """choices is a list of {label, to, if, lock, effects, once, chance, fallback, call, return, timeout, timeoutTo}"""
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -113,6 +114,16 @@ def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR
         ):
             raise ValueError(f"choice {i + 1} chance must be an int 0-100")
 
+        # locked-visible choices (design 4.4): the reason pairs with `if`
+        lock = entry.get("lock")
+        if lock is not None:
+            if not isinstance(lock, str) or not lock.strip():
+                raise ValueError(
+                    f"choice {i + 1} lock must be a non-empty string reason"
+                )
+            if entry.get("if") is None:
+                raise ValueError(f"choice {i + 1} lock needs if")
+
         # clocks (design 4.5): frontmatter choices only, one shape per choice
         timeout = entry.get("timeout")
         if timeout is not None:
@@ -146,6 +157,7 @@ def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR
                 call=call,
                 return_=returns,
                 at=str(entry.get("at")) if entry.get("at") else None,
+                lock=str(lock) if lock is not None else None,
                 timeout=timeout,
                 timeoutTo=str(timeout_to) if timeout_to else None,
             )

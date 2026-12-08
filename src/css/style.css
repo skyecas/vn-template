@@ -290,6 +290,21 @@ p {
     opacity: 0.2;
 }
 
+/* a locked choice stays on screen disabled with its reason (design 4.4) */
+.story-choice.locked {
+    opacity: 0.55;
+    border-style: dashed;
+    cursor: default;
+    pointer-events: none;
+}
+
+.story-lock-reason {
+    display: block;
+    margin-top: 0.3rem;
+    font-size: 0.85em;
+    opacity: 0.85;
+}
+
 .story-choice:hover {
     background: color-mix(in srgb, var(--accent) 24%, transparent);
     border-color: var(--accent);
@@ -713,6 +728,10 @@ body.high-contrast #story-container {
 
 body.high-contrast .story-choice {
     background: rgba(255, 255, 255, 0.3);
+}
+
+body.high-contrast .story-choice.locked {
+    opacity: 0.8;
 }
 
 /* ---- title screen ------------------------------------------------------ */

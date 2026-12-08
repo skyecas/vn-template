@@ -63,4 +63,6 @@ choices:
       to: rollback-test
     - label: How do threads and gathers work
       to: weave-test
+    - label: How do choices gate and echo
+      to: gating-test
 ---

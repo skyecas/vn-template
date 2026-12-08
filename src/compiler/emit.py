@@ -41,6 +41,7 @@ def emit_variant(variant: VariantIR) -> dict[str, Any]:
             | ({"if": choice.cond} if choice.cond else {})
             | ({"effects": choice.effects} if choice.effects else {})
             | ({"at": choice.at} if choice.at else {})
+            | ({"lock": choice.lock} if choice.lock else {})
             for choice in variant.choices
         ],
     }

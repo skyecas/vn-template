@@ -13,6 +13,10 @@ let storyData;
 // state after entering each path index; the last entry is the live state
 let currentState;
 let stepStates = [];
+// the standing choice-response the `[...]` echo draws (design 4.4): the
+// most recent pick at or before the line being drawn; a full pass (from
+// step 0) re-derives it, partial passes carry it over from the last draw
+let currentResponse = null;
 
 // ---- language (design 4.9) ------------------------------------------------
 // presentation only: the code never enters the state blob, the graph or a
@@ -44,13 +48,22 @@ function lookup(key) {
     return table[key] || null;
 }
 
-// one-string lookup for choice labels, titles, chapters and message titles
-function t(str) {
+// one-string lookup for choice labels, titles, chapters and message titles;
+// {var} fills on both the translated and raw paths (design 4.4)
+function t(str, vars) {
     if (!str) return str;
     const hit = lookup(str);
-    if (hit === null) return str;
-    const vars = (currentState && currentState.vars) || {};
-    return substVars(hit, vars);
+    const filled = vars || (currentState && currentState.vars) || {};
+    return substVars(hit === null ? str : hit, filled);
+}
+
+// a label as html: translated, vars filled, inline markup rendered and
+// scrubbed, with the lock reason appended under it (design 4.4)
+function choiceHtml(label, reason, vars) {
+    const html = DOMPurify.sanitize(marked.parseInline(t(label, vars)));
+    if (!reason) return html;
+    const why = DOMPurify.sanitize(marked.parseInline(t(reason, vars)));
+    return `${html}<span class="story-lock-reason">${why}</span>`;
 }
 
 // the source form of a line: markers stripped, {name} left literal, only the
@@ -153,6 +166,7 @@ function emptyState() {
         call: [],
         resume: [],
         inline: [],
+        picks: [],
         anchors: [],
         threads: {},
         povColours: {},
@@ -259,6 +273,14 @@ function sanitizeState(state) {
         return typeof name === "string" && name ? name.slice(0, 64) : null;
     });
 
+    // entry i is the choice index that entered step i, in the leaving
+    // node's variant (null = no pick; the echo reads it, design 4.4);
+    // stale indices drop out like every other field
+    const picks = path.map((_, i) => {
+        const pick = Array.isArray(state.picks) ? state.picks[i] : null;
+        return Number.isInteger(pick) && pick >= 0 ? pick : null;
+    });
+
     const povColours = {};
     if (state.povColours && typeof state.povColours === "object" && !Array.isArray(state.povColours)) {
         for (const [key, value] of Object.entries(state.povColours)) {
@@ -284,7 +306,7 @@ function sanitizeState(state) {
         }
     }
 
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, anchors, threads, povColours };
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -723,6 +745,23 @@ function inlineChoiceVisible(state, nodeId, variantIndex, step, b, c, choice) {
     return !alreadyVisited || target.revisit;
 }
 
+// the lock reason when `if` is the gate that failed and nothing else hides
+// this block's choice; null = not locked-visible (design 4.4), the inline
+// twin of lockedChoices
+function inlineLockReason(state, nodeId, variantIndex, step, b, c, choice) {
+    if (!choice.lock || !choice.if) return null;
+    if (choice.once && state.used.includes(inlineUsedKey(nodeId, variantIndex, b, c))) return null;
+    if (evalCond(choice.if, state)) return null;
+    if (!chanceOffered(state, nodeId, `${b}:${c}`, choice.chance)) return null;
+    if (choice.to) {
+        const target = storyData.nodes[choice.to];
+        if (target && state.path.slice(0, step + 1).includes(choice.to) && !target.revisit) {
+            return null;
+        }
+    }
+    return choice.lock;
+}
+
 // chance is a pure offer predicate over the state blob: same seed, node,
 // choice index and visit number = same roll, with no write to state (1.3)
 function chanceOffered(state, nodeId, choiceIndex, chance) {
@@ -747,6 +786,26 @@ function visibleChoices(state, node, variant, path, index) {
     });
 }
 
+// choices whose `if` fails but that carry a `lock` reason: visible but
+// disabled, reason under the label (design 4.4). Every other gate still
+// hides them - only the if gate is rescued, and only when it is the gate
+// that fails - so the filter mirrors visibleChoices exactly
+function lockedChoices(state, node, variant, path, index) {
+    if (liveNext(state, node)) return [];
+    const nodeId = path[index];
+    const variantIndex = variantIndexFor(state, node, index);
+    return (variant.choices || []).filter((choice, choiceIndex) => {
+        if (!choice.lock || !choice.if) return false;
+        if (choice.once && state.used.includes(usedKey(nodeId, variantIndex, choiceIndex))) return false;
+        if (evalCond(choice.if, state)) return false; // open: it is clickable, not locked
+        if (!chanceOffered(state, nodeId, choiceIndex, choice.chance)) return false;
+        const target = storyData.nodes[choice.to];
+        if (!target) return true;
+        const alreadyVisited = path.slice(0, index + 1).includes(choice.to);
+        return !alreadyVisited || target.revisit;
+    });
+}
+
 function liveNext(state, node) {
     return Boolean(node.next && !node.end && (!node.nextIf || evalCond(node.nextIf, state)));
 }
@@ -760,12 +819,15 @@ function nodeVariant(node, index) {
 }
 
 // append a node to the path and run its fresh-entry work (design 2.3 step 4);
-// `at` is the choice's anchor, the one thing that seeds this step's display start
-function enterNode(state, nodeId, at) {
+// `at` is the choice's anchor, the one thing that seeds this step's display start;
+// `entryPick` is the picking choice's index in the leaving node's variant
+// (null = no pick; the echo reads it, design 4.4)
+function enterNode(state, nodeId, at, entryPick) {
     state.path.push(nodeId);
     state.resume.push(false); // fresh entries are never resume steps
     state.inline.push(null);
     state.anchors.push(at || null);
+    state.picks.push(Number.isInteger(entryPick) && entryPick >= 0 ? entryPick : null);
     const node = storyData.nodes[nodeId];
     if (!node) {
         state.variants.push(null); // the validator warns; render shows a placeholder
@@ -794,16 +856,18 @@ function applyTransition(state, action) {
     // a snapshot per entered node so the renderer can draw each step from the
     // state exactly as it was right after that step's entry
     const steps = [];
-    const enter = (nodeId, at) => {
-        enterNode(next, nodeId, at);
+    const enter = (nodeId, at, entryPick) => {
+        enterNode(next, nodeId, at, entryPick);
         steps.push({ index: next.path.length - 1, nodeId, state: structuredClone(next) });
     };
-    // a resume step: the caller reappears with its choices only (design 1.9)
+    // a resume step: the caller reappears with its choices only (design 1.9);
+    // the pop itself is no pick, so its response inherits (design 4.4)
     const resumeCaller = record => {
         next.path.push(record.id);
         next.variants.push(record.variant);
         next.resume.push(true);
         next.inline.push(null);
+        next.picks.push(null);
         next.anchors.push(null);
         steps.push({
             index: next.path.length - 1,
@@ -821,6 +885,7 @@ function applyTransition(state, action) {
         next.call = [];
         next.resume = [];
         next.inline = [];
+        next.picks = [];
         next.anchors = [];
         next.threads = {};
         next.povColours = { ...(config.povColours || {}) };
@@ -869,9 +934,12 @@ function applyTransition(state, action) {
         }
         if (!choice) return { state: next, steps: [] };
 
+        // the picking choice's index in this node's variant: what the echo
+        // resolves the entered step's response from (design 4.4)
+        const choiceIndex = variant.choices.indexOf(choice);
+
         // consume before effects, per the transition order (design 2.3)
         if (choice.once) {
-            const choiceIndex = variant.choices.indexOf(choice);
             const key = usedKey(nodeId, variantIndexFor(next, node, next.path.length - 1), choiceIndex);
             if (!next.used.includes(key)) next.used.push(key);
         }
@@ -882,7 +950,7 @@ function applyTransition(state, action) {
             // effects ran first; an empty stack goes nowhere (design 1.9)
             if (!next.call.length) return { state: next, steps: [] };
             const record = next.call.pop();
-            if (choice.to) enter(choice.to, choice.at);
+            if (choice.to) enter(choice.to, choice.at, choiceIndex);
             else resumeCaller(record);
             return { state: next, steps };
         }
@@ -895,8 +963,8 @@ function applyTransition(state, action) {
         }
         // a clock's expiry (action.timeout) enters timeoutTo with the same
         // effects and bookkeeping; no at lands there (design 4.5)
-        if (action.timeout && choice.timeoutTo) enter(choice.timeoutTo);
-        else enter(choice.to, choice.at);
+        if (action.timeout && choice.timeoutTo) enter(choice.timeoutTo, null, choiceIndex);
+        else enter(choice.to, choice.at, choiceIndex);
         return { state: next, steps };
     }
 
@@ -1016,14 +1084,35 @@ function computeStepStates(target) {
             } else if (node) {
                 const variant = nodeVariant(node, current.variants[current.variants.length - 1]);
                 const visible = visibleChoices(current, node, variant, current.path, current.path.length - 1);
-                // first visible choice leading to the recorded target; choice
-                // effects are identical across same-target choices (design 1.3)
-                let index = visible.findIndex(choice => choice.to === target.path[i]);
+                // the blob's recorded pick wins when it still maps into the
+                // visible list and really led here, so a same-target choice
+                // echoes its real label on a shared link (design 4.4)
+                const recorded = Array.isArray(target.picks) ? target.picks[i] : null;
+                let index = -1;
                 let timed = false;
+                if (Number.isInteger(recorded) && recorded >= 0) {
+                    const chosen = (variant.choices || [])[recorded];
+                    const mapped = chosen ? visible.indexOf(chosen) : -1;
+                    if (mapped >= 0) {
+                        if (chosen.to === target.path[i]) index = mapped;
+                        else if (chosen.timeoutTo === target.path[i]) {
+                            index = mapped;
+                            timed = true;
+                        } else if (chosen.return && !chosen.to && stack && stack.id === target.path[i]) {
+                            index = mapped;
+                        }
+                    }
+                }
                 if (index < 0) {
-                    // a clock's expiry recorded timeoutTo as the next step (4.5)
-                    index = visible.findIndex(choice => choice.timeoutTo === target.path[i]);
-                    timed = index >= 0;
+                    // first visible choice leading to the recorded target; choice
+                    // effects are identical across same-target choices (design 1.3)
+                    index = visible.findIndex(choice => choice.to === target.path[i]);
+                    timed = false;
+                    if (index < 0) {
+                        // a clock's expiry recorded timeoutTo as the next step (4.5)
+                        index = visible.findIndex(choice => choice.timeoutTo === target.path[i]);
+                        timed = index >= 0;
+                    }
                 }
                 if (index >= 0) {
                     const action = { type: "choice", index };
@@ -2163,7 +2252,15 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     }
 
     const marks = newMarks();
-    collectTokens([entry], ctx, lineIndex, marks);
+    if (entry.length === 1 && entry[0].t === "echo") {
+        // the response echo: brackets around the standing pick's label, or
+        // nothing at all when no pick stands yet - no line, no history
+        // entry (design 4.4)
+        if (!currentResponse) return;
+        marks.text = `[${t(currentResponse, ctx.state.vars)}]`;
+    } else {
+        collectTokens([entry], ctx, lineIndex, marks);
+    }
 
     // the same line's source form, so the translation table can be read by
     // what the author wrote rather than by what the state substituted in (4.9)
@@ -2394,18 +2491,32 @@ function applyInlineRender(action) {
 }
 
 // the buttons of one inline block, in the flow where the block sits; live
-// buttons go active and clickable, record buttons freeze as a receipt
-async function renderInlineButtons(block, visible, ctx, mode, onPick) {
+// buttons go active and clickable, record buttons freeze as a receipt, and
+// locked ones (design 4.4) stay disabled among them in source order
+async function renderInlineButtons(block, visible, ctx, mode, onPick, locked = []) {
     const container = document.createElement("div");
     container.className = "story-choices";
     ctx.storyPart.appendChild(container);
 
     const buttons = [];
-    for (const c of visible) {
+    const display = [...new Set([...visible, ...locked])].sort((a, b) => a - b);
+    for (const c of display) {
+        const choice = block.choices[c];
         const button = document.createElement("button");
         button.type = "button";
+        if (locked.includes(c)) {
+            // informational only: disabled for good, reason under the label
+            button.className = "story-choice locked";
+            button.innerHTML = choiceHtml(choice.label, choice.lock, ctx.state.vars);
+            button.title = t(choice.lock, ctx.state.vars);
+            button.disabled = true;
+            container.appendChild(button);
+            keepView();
+            await wait(parseFloat(config.choiceSpeed));
+            continue;
+        }
         button.className = "story-choice";
-        button.textContent = t(block.choices[c].label);
+        button.innerHTML = choiceHtml(choice.label, null, ctx.state.vars);
         button.disabled = true; // not clickable until every choice is on screen
         if (mode.selected !== null && mode.selected !== undefined) {
             button.classList.add(c === mode.selected ? "selected" : "unselected");
@@ -2453,12 +2564,19 @@ async function renderInlineChoices(block, ctx) {
     const record = records ? records.find(r => r.b === block.b) : null;
 
     const visible = [];
+    const lockedVisible = [];
     for (let c = 0; c < block.choices.length; c++) {
+        const choice = block.choices[c];
         if (
             node &&
-            inlineChoiceVisible(state, nodeId, variantIndex, stepIndex, block.b, c, block.choices[c])
+            inlineChoiceVisible(state, nodeId, variantIndex, stepIndex, block.b, c, choice)
         ) {
             visible.push(c);
+        } else if (
+            node &&
+            inlineLockReason(state, nodeId, variantIndex, stepIndex, block.b, c, choice)
+        ) {
+            lockedVisible.push(c);
         }
     }
 
@@ -2468,7 +2586,11 @@ async function renderInlineChoices(block, ctx) {
         const choice = block.choices[record.c];
         if (choice && !visible.includes(record.c)) visible.push(record.c);
         visible.sort((a, b) => a - b);
-        await renderInlineButtons(block, visible, ctx, { live: false, selected: record.c });
+        // the recorded pick is the standing response from here on (4.4),
+        // and it can no longer be one of the locked buttons
+        if (choice) currentResponse = choice.label;
+        const locked = lockedVisible.filter(c => c !== record.c);
+        await renderInlineButtons(block, visible, ctx, { live: false, selected: record.c }, null, locked);
         if (choice && choice.then) {
             // the recorded thread draws in place, then the gather resumes (1.3)
             await renderLineList(choice.then, ctx);
@@ -2479,11 +2601,20 @@ async function renderInlineChoices(block, ctx) {
 
     if (!ctx.isCurrent) {
         // a past step whose block never fired: buttons exist as a record only
-        if (visible.length) await renderInlineButtons(block, visible, ctx, { live: false, selected: null });
+        if (visible.length || lockedVisible.length) {
+            await renderInlineButtons(block, visible, ctx, { live: false, selected: null }, null, lockedVisible);
+        }
         return undefined;
     }
 
-    if (!visible.length) return undefined; // empty set passes through (1.3)
+    if (!visible.length) {
+        // all locked: the block shows its reasons, then passes through like
+        // an empty set (design 4.4)
+        if (lockedVisible.length) {
+            await renderInlineButtons(block, [], ctx, { live: false, selected: null }, null, lockedVisible);
+        }
+        return undefined; // empty set passes through (1.3)
+    }
 
     // a view reset happened underneath this walk: do not park on a dead page
     if (renderGeneration !== ctx.generation) return "stop";
@@ -2505,6 +2636,8 @@ async function renderInlineChoices(block, ctx) {
             picked = false; // the gate closed under us: keep waiting
             return;
         }
+        // the pick is now the standing response (design 4.4)
+        currentResponse = block.choices[c].label;
         if (result.steps.length > 1) {
             settle("stop"); // an exit (or early return): the target draws next
             return;
@@ -2528,7 +2661,7 @@ async function renderInlineChoices(block, ctx) {
     };
 
     if (!fallbackOnly) {
-        await renderInlineButtons(block, visible, ctx, { live: true, selected: null }, pick);
+        await renderInlineButtons(block, visible, ctx, { live: true, selected: null }, pick, lockedVisible);
     }
     // fallback-only shows no buttons: autoAdvance takes the first (design 1.3)
 
@@ -2597,8 +2730,9 @@ function advanceOrReveal() {
 function unselectChoices() {
     const choiceButtons = document.getElementsByClassName("story-choice");
     for (const button of choiceButtons) {
-        // the restart button stays live, everything else becomes a record
-        if (button.classList.contains("redo")) continue;
+        // the restart button stays live and locked buttons keep their reason
+        // (design 4.4), everything else becomes a record
+        if (button.classList.contains("redo") || button.classList.contains("locked")) continue;
         button.removeEventListener("click", button._clickButton);
         button.disabled = true;
         button.classList.remove("active");
@@ -2629,6 +2763,9 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
 
     // the choices this step's state allows
     const choices = visibleChoices(state, node, variant, state.path, storyIndex);
+    // locked-visible ones render beside them, disabled with their reason
+    // (design 4.4); informational only, never exits and never live
+    const locked = lockedChoices(state, node, variant, state.path, storyIndex);
 
     // when only fallbacks remain the node offers no buttons; advance takes
     // the first one (design 1.3)
@@ -2644,18 +2781,28 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
 
     const buttons = [];
 
-    // if this is an ending node, show a redo button
-    if (isEnd) {
-        buttons.push(redoButton());
-    }
-    // otherwise, show the choices
-    else if (!tunneled) {
-        for (let i = 0; i < shown.length; i++) {
-            const choice = shown[i];
+    // clickable and locked buttons interleave in source order; an ending
+    // node still offers no clickable choices of its own
+    if (!tunneled) {
+        const drawn = isEnd ? [] : shown;
+        const drawnSet = new Set(drawn);
+        const lockedSet = new Set(locked);
+        for (const choice of variant.choices || []) {
+            const isLocked = lockedSet.has(choice);
+            if (!isLocked && !drawnSet.has(choice)) continue;
             const choiceButton = document.createElement("button");
             choiceButton.type = "button";
+            if (isLocked) {
+                choiceButton.className = "story-choice locked";
+                choiceButton.innerHTML = choiceHtml(choice.label, choice.lock, state.vars);
+                choiceButton.title = t(choice.lock, state.vars);
+                choiceButton.disabled = true; // stays disabled: never an exit
+                buttons.push(choiceButton);
+                continue;
+            }
+            const i = drawn.indexOf(choice);
             choiceButton.className = "story-choice";
-            choiceButton.textContent = t(choice.label);
+            choiceButton.innerHTML = choiceHtml(choice.label, null, state.vars);
             // not clickable until every choice has finished fading in
             choiceButton.disabled = true;
 
@@ -2685,6 +2832,11 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
         }
     }
 
+    // if this is an ending node, show a redo button
+    if (isEnd) {
+        buttons.push(redoButton());
+    }
+
     const speed = parseFloat(config.choiceSpeed);
     for (const button of buttons) {
         choicesContainer.appendChild(button);
@@ -2693,10 +2845,11 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
     }
 
     // enable the active choices once they are all on screen; disabled buttons
-    // are skipped by the keyboard, so past choices stay out of the tab order
+    // are skipped by the keyboard, so past choices stay out of the tab order;
+    // locked buttons never enable (design 4.4)
     if (isCurrent) {
         for (const button of buttons) {
-            button.disabled = false;
+            if (!button.classList.contains("locked")) button.disabled = false;
         }
 
         const delay = autoDelay();
@@ -2793,6 +2946,18 @@ async function renderForward(fromIndex) {
         const state = stepStates[i];
         const node = storyData.nodes[state.path[i]];
 
+        // the echo's response: a full pass starts from nothing and each
+        // step's entry pick overwrites it, an advance or pop inherits it
+        // (design 4.4); partial passes carry the standing response over
+        if (i === 0) currentResponse = null;
+        const entryPick = Array.isArray(state.picks) ? state.picks[i] : null;
+        if (i > 0 && Number.isInteger(entryPick) && entryPick >= 0) {
+            const fromNode = storyData.nodes[state.path[i - 1]];
+            const fromVariant = fromNode ? nodeVariant(fromNode, state.variants[i - 1]) : null;
+            const chosen = fromVariant && (fromVariant.choices || [])[entryPick];
+            if (chosen) currentResponse = chosen.label;
+        }
+
         // node not implemented
         if (!node) {
             const emptyNode = document.createElement("div");
@@ -2851,6 +3016,7 @@ function clearView() {
     cancelPendingInput();
     stepStates = [];
     currentState = emptyState();
+    currentResponse = null; // the wiped run's response dies with it (4.4)
     appliedImage = null;
     sceneImage.style.opacity = 0;
     sceneImage.style.backgroundImage = "";
@@ -3753,16 +3919,21 @@ function refreshDebug() {
     if (node) {
         const variant = nodeVariant(node, variantIndex);
         lines.push("choices:");
+        const lockedSet = new Set(
+            lockedChoices(state, node, variant, state.path, state.path.length - 1),
+        );
         (variant.choices || []).forEach((choice, i) => {
             const failure = choiceFailure(state, node, choice, i);
+            const locked = !failure && lockedSet.has(choice) ? choice.lock : null;
             const flags = [
                 choice.once ? "once" : "",
                 choice.chance !== undefined && choice.chance < 100 ? `chance ${choice.chance}` : "",
                 choice.fallback ? "fallback" : "",
             ].filter(Boolean).join(",");
             lines.push(
-                `  ${failure ? "[x]" : "[ ]"} ${choice.label} -> ${choice.to}` +
-                `${flags ? ` (${flags})` : ""}${failure ? `  ${failure}` : ""}`,
+                `  ${failure ? "[x]" : locked ? "[~]" : "[ ]"} ${choice.label} -> ${choice.to}` +
+                `${flags ? ` (${flags})` : ""}` +
+                `${failure ? `  ${failure}` : locked ? `  locked: ${t(locked, state.vars)}` : ""}`,
             );
         });
     }

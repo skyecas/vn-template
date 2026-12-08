@@ -96,6 +96,7 @@ class _InlineChoice:
         "effects",
         "fallback",
         "label",
+        "lock",
         "once",
         "return_",
         "target",
@@ -112,6 +113,7 @@ class _InlineChoice:
         self.call = bool(data.get("call", False))
         self.return_ = bool(data.get("return", False))
         self.at = data.get("at")
+        self.lock = data.get("lock")
 
 
 def all_choices(variant: VariantIR) -> list:
@@ -176,6 +178,11 @@ def iter_inputs(lines: list) -> Iterator[dict]:
                         yield from iter_inputs(choice["then"])
 
 
+def _label_vars(text: str) -> Iterator[str]:
+    """{name} substitution sites inside a raw label or lock reason (4.4)"""
+    yield from re.findall(r"\{(\w+)\}", text)
+
+
 def iter_var_names(lines: list) -> Iterator[str]:
     """every {name} substitution site in a token line-list"""
     for line in lines:
@@ -190,8 +197,20 @@ def iter_var_names(lines: list) -> Iterator[str]:
                     yield from iter_var_names(branch)
             elif token["t"] == "choices":
                 for choice in token["choices"]:
+                    # labels and lock reasons are raw text, not tokens (4.4)
+                    yield from _label_vars(str(choice.get("label", "")))
+                    if choice.get("lock"):
+                        yield from _label_vars(str(choice["lock"]))
                     if choice.get("then"):
                         yield from iter_var_names(choice["then"])
+
+
+def label_reads(part: VariantIR) -> Iterator[str]:
+    """{name} sites in the frontmatter choices' labels and lock reasons (4.4)"""
+    for choice in part.choices:
+        yield from _label_vars(choice.label)
+        if choice.lock:
+            yield from _label_vars(choice.lock)
 
 
 def _effect_writes(parts: dict[str, NodeIR]) -> set[str]:
@@ -419,6 +438,7 @@ def unknown_names(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 needed |= _all_reads(cond)
                 needed_threads |= thread_reads(cond)
             needed |= set(iter_var_names(part.lines))
+            needed |= set(label_reads(part))
             missing = (needed - writes) | (needed_threads - thread_writes)
             if missing:
                 nodes.append(part)
@@ -456,6 +476,7 @@ def set_but_never_read(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 reads |= _all_reads(cond)
                 thread_read |= thread_reads(cond)
             reads |= set(iter_var_names(part.lines))
+            reads |= set(label_reads(part))
 
     nodes = []
     for path in parts.values():

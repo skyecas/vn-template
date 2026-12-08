@@ -642,6 +642,22 @@ where the last run stopped, and your endings and achievement counts.
 Demo: `story/achievements-test.md` (claim a badge through a tunnel, then reach an ending) and
 `story/achievements-badge.md` (the tunnel's terminator).
 
+## Gating and prose UX
+
+A choice may carry `lock: <reason>` beside its `if:`: when that `if` is the gate that fails,
+the button stays on screen instead of vanishing - disabled, reason under the label - while
+every other gate (a spent `once`, a failed `chance`, a revisit-blocked target) keeps hiding it
+as before. `lock` needs an `if` (a build error without one) and is display-only, so
+lone-button advance, fallbacks and timeouts behave exactly as they did. Frontmatter and inline
+choices both take it, and `?debug` marks them `[~] label (locked: reason)`.
+
+Labels and reasons format like prose: `t()` fills `{var}` on the translated and untranslated
+paths alike, then `marked.parseInline` + `DOMPurify.sanitize` render `*italic*`, `**bold**`,
+`~~strike~~` and backtick code, with the source string kept as the translation key. A line
+whose whole content is `[...]` draws the label of the pick that brought you here in brackets;
+with no response yet it draws nothing - no text, no history entry, no rollback target. See
+`story/gating-test.md` and `story/gating-hall.md`.
+
 ## Markers
 
 Colours are either a name from `src/named_colours` or a hex value like `#ef0`.

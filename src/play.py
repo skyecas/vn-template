@@ -29,6 +29,7 @@ from simulator import (
     next_inline_block,
     node_variant,
     story,
+    subst_vars,
     visible_choices,
 )
 
@@ -88,7 +89,8 @@ def prompt(
     elif mode == "choice":
         print()
         for number, (_, choice) in enumerate(visible, 1):
-            print(f"  {number}. {choice['label']}")
+            # labels format like prose: vars filled, markup as source (4.4)
+            print(f"  {number}. {subst_vars(choice['label'], state['vars'])}")
         print(f"\npick 1-{len(visible)}  |  {COMMANDS}")
     elif mode == "fallback":
         return mode, None
@@ -97,11 +99,13 @@ def prompt(
     return mode, visible
 
 
-def _inline_reader(block: dict[str, Any], visible: list[int]) -> int:
+def _inline_reader(
+    block: dict[str, Any], visible: list[int], values: dict[str, Any]
+) -> int:
     """prompt for one mid-node pick; returns the raw choice index c"""
     print()
     for number, c in enumerate(visible, 1):
-        print(f"  {number}. {block['choices'][c]['label']}")
+        print(f"  {number}. {subst_vars(block['choices'][c]['label'], values)}")
     print(f"\npick 1-{len(visible)}  |  {COMMANDS}")
     while True:
         try:
@@ -119,7 +123,6 @@ def _inline_reader(block: dict[str, Any], visible: list[int]) -> int:
 def _parked_inline(
     state: dict[str, Any],
     passed: set[int],
-    choose: Any,
 ) -> tuple[int, int] | None:
     """the mid-node block the reader is stopped at, if any (design 1.3)"""
     if not state["path"]:
@@ -128,7 +131,14 @@ def _parked_inline(
     if node is None:
         return None
     variant = node_variant(node, state["variants"][-1] if state["variants"] else None)
-    return next_inline_block(state, node, variant, passed, choose=choose)
+    # labels fill their vars like the browser's buttons do (4.4)
+    return next_inline_block(
+        state,
+        node,
+        variant,
+        passed,
+        choose=lambda blk, vis: _inline_reader(blk, vis, state["vars"]),
+    )
 
 
 def valid_save(target: Any) -> bool:
@@ -191,7 +201,7 @@ def main() -> int:
         if len(state["path"]) != passed_step:
             passed.clear()
             passed_step = len(state["path"])
-        parked = _parked_inline(state, passed, _inline_reader)
+        parked = _parked_inline(state, passed)
         if parked is not None:
             b, c = parked
             result, steps = apply_transition(state, {"type": "inline", "b": b, "c": c})
