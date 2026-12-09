@@ -514,9 +514,28 @@ def _cond_source(cond: dict | None) -> str:
             f"{_cond_side(cond.get('lhs'))} {cond.get('cmp', '')} "
             f"{_cond_side(cond.get('rhs'))}"
         )
+    if op == "math":
+        return _math_source(cond)
     if op == "bad":
         return str(cond.get("raw", "invalid condition"))
     return str(cond.get("raw", op))
+
+
+def _math_source(node: dict) -> str:
+    """level-4 rendering of an arithmetic term, parens by precedence (4.16)"""
+    fn = str(node.get("fn", "+"))
+    prec = 1 if fn in {"+", "-"} else 2
+
+    def side(value: Any, right: bool) -> str:
+        text = _cond_side(value)
+        if isinstance(value, dict) and value.get("op") == "math":
+            sub = str(value.get("fn", "+"))
+            sub_prec = 1 if sub in {"+", "-"} else 2
+            if sub_prec < prec or (sub_prec == prec and right):
+                return f"({text})"
+        return text
+
+    return f"{side(node.get('lhs'), False)} {fn} {side(node.get('rhs'), True)}"
 
 
 def _cond_side(side: Any) -> str:

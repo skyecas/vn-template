@@ -51,6 +51,8 @@ choices:
       to: scene-atmosphere
     - label: How do delayed effects work
       to: delayed-effects
+    - label: How do I do arithmetic in conditions
+      to: expressions-start
     - label: How do I make the text type itself
       to: voice-test
     - label: How do I translate the story

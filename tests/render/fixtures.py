@@ -34,6 +34,8 @@ choices:
       to: scene-atmosphere
     - label: After demo
       to: delayed-effects
+    - label: Math demo
+      to: expressions-start
     - label: Voice demo
       to: voice-test
     - label: Translations demo

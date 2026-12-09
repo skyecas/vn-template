@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .conditions import CondError, math_term, parse_arith
+
 # ---------------------------------------------------------------------------
 # effect grammar (design 1.5): one parser, three spellings
 # ---------------------------------------------------------------------------
@@ -18,6 +20,9 @@ _EFFECT_THREAD_DONE = re.compile(r"^thread\s+([\w-]+)\s+done$")
 _EFFECT_THREAD_BEAT = re.compile(r"^thread\s+([\w-]+)\s*\+\s*([1-9]\d*)$")
 _EFFECT_THREAD_OPEN = re.compile(r"^thread\s+([\w-]+)$")
 _EFFECT_ASSIGN = re.compile(r"^([\w-]+)\s*=\s*(.+)$")
+# compound assignments (4.16): sugar for a self-referencing assign
+_EFFECT_COMPOUND = re.compile(r"^([\w-]+)\s*(\+=|-=|\*=|/=)\s*(.+)$")
+_COMPOUND_FN = {"+=": "+", "-=": "-", "*=": "*", "/=": "/"}
 _EFFECT_ADD = re.compile(r"^([\w-]+)\s*([+-]\s*\d+(?:\.\d+)?)$")
 _EFFECT_FAIR = re.compile(r"^([\w-]+)\s*%\s*([+-])\s*(\d+(?:\.\d+)?)$")
 # a sign before an atom is a list op, a sign before a number stays a delta;
@@ -48,11 +53,21 @@ def parse_effect(text: str) -> dict:
         return {"op": "thread_beat", "name": match.group(1), "val": int(match.group(2))}
     if match := _EFFECT_THREAD_OPEN.match(raw):
         return {"op": "thread_open", "name": match.group(1)}
+    if match := _EFFECT_COMPOUND.match(raw):
+        # name += expr desugars to name = name + expr (4.16): the target
+        # reads its old value, then the assign lands
+        fn = _COMPOUND_FN[match.group(2)]
+        try:
+            rhs = parse_arith(match.group(3).strip())
+            val = math_term(fn, match.group(1), rhs, raw)
+        except CondError as e:
+            raise EffectError(f"cannot parse effect {raw!r}: {e}") from e
+        return {"op": "assign", "name": match.group(1), "val": val}
     if match := _EFFECT_ASSIGN.match(raw):
         return {
             "op": "assign",
             "name": match.group(1),
-            "val": _effect_value(match.group(2)),
+            "val": _assign_value(match.group(2), raw),
         }
     if match := _EFFECT_ADD.match(raw):
         val = float(match.group(2).replace(" ", ""))
@@ -142,3 +157,28 @@ def _effect_value(text: str) -> Any:
         return int(number) if number.is_integer() else number
     except ValueError:
         return value
+
+
+def _assign_value(text: str, raw: str) -> Any:
+    """the right of `=`: a literal as always, an expression from 4.16
+
+    A list, a quoted string and an operator-free word keep their literal
+    spelling exactly; anything else parses as arithmetic, and a bare name
+    that parses alone stays the string assign it has always been
+    """
+    value = text.strip()
+    if len(value) >= 2 and value[0] == "[" and value[-1] == "]":
+        return _effect_value(value)
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return _effect_value(value)
+    if not any(op in value for op in "+-*/("):
+        return _effect_value(value)
+    try:
+        result = parse_arith(value)
+    except CondError as e:
+        raise EffectError(f"cannot parse effect {raw!r}: {e}") from e
+    if isinstance(result, dict) and result.get("op") == "math":
+        return result
+    if isinstance(result, (int, float)) and not isinstance(result, bool):
+        return result  # a folded constant: `5 + 3` stores 8, not "5 + 3"
+    return _effect_value(value)

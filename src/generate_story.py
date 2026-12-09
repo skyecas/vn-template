@@ -35,6 +35,7 @@ from compiler.checks import (
     empty_nodes,
     ending_nodes,
     escapable_looping_nodes,
+    expression,
     fair_bounds,
     fair_mixed,
     fully_conditional,
@@ -277,6 +278,7 @@ def main() -> int:
         StoryCheck(juice_config, "config.yaml with a bad flip or shakeScale"),
         StoryCheck(scene_values, "a bad atmosphere, accent or bars value"),
         StoryCheck(delayed_effects, "a /after or after: delay below one turn"),
+        StoryCheck(expression, "parts with a non-number name in arithmetic"),
     ]
 
     func_pad = 0

@@ -10,7 +10,7 @@ from typing import Any
 
 from yaml import safe_load
 
-from .conditions import thread_reads, walk_cond
+from .conditions import math_names, thread_reads, walk_cond
 from .ir import NodeIR, VariantIR, all_nodes
 from .lexer import iter_anchor_tokens, iter_inline_choices
 from .patterns import (
@@ -244,11 +244,19 @@ def label_reads(part: VariantIR) -> Iterator[str]:
 
 
 def part_var_names(part: VariantIR) -> set[str]:
-    """every name one part reads: {name} sites plus its frontmatter moods (4.14)"""
+    """every name one part reads: {name} sites, moods and effect math (4.16)"""
     names = set(iter_var_names(part.lines))
     for term in (part.atmosphermood, part.accentmood):
         if term is not None:
             names |= set(mood_atoms(term))
+    for effect in [
+        *part.effects,
+        *(e for c in all_choices(part) for e in c.effects),
+        *iter_fx(part.lines),
+    ]:
+        val = effect.get("val")
+        if isinstance(val, dict) and val.get("op") == "math":
+            names |= math_names(val)
     return names
 
 
@@ -309,6 +317,8 @@ def _cmp_reads(cond: dict | None) -> set[str]:
         op = node.get("op")
         if op == "size":
             names.add(node.get("name", ""))
+        elif op == "math":
+            names |= math_names(node)  # arithmetic operands are reads (4.16)
         elif op == "cmp":
             sides = (node.get("lhs"),)
             if node.get("cmp") not in {"has", "hasnt"}:
@@ -967,6 +977,9 @@ def _scalar_write_type(effect: dict) -> str | None:
         return "number"
     if op == "assign":
         val = effect.get("val")
+        if isinstance(val, dict):
+            # an expression always writes a number (4.16)
+            return "number" if val.get("op") == "math" else None
         if isinstance(val, bool):
             return "bool"
         if isinstance(val, (int, float)):
@@ -1016,7 +1029,7 @@ def _cond_term_type(term: Any, single: dict[str, str]) -> str | None:
     if isinstance(term, dict):
         if "str" in term:
             return "string"
-        if term.get("op") in {"visits", "size", "thread"}:
+        if term.get("op") in {"visits", "size", "thread", "math"}:
             return "number"
         if term.get("op") == "thread_done":
             return "bool"
@@ -1100,6 +1113,67 @@ def var_types(parts: dict[str, NodeIR]) -> list[VariantIR]:
             if message:
                 seen.add(id(part))
                 debug(f"{part.pathname}: {message}")
+                nodes.append(part)
+    return nodes
+
+
+def expression(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """arithmetic on a name the story writes as a non-number (design 4.16)
+
+    Shaped like var_types/list_types: a string or bool operand comes from the
+    scalar write map, a never-scalar one from the list sites; conflicted
+    writes stay with var_types, list/scalar mixes with list_types, and names
+    nothing writes with unknown_names
+    """
+    sites = _scalar_writes(parts)
+    single = {
+        name: next(iter(kinds)) for name, kinds in sites.items() if len(kinds) == 1
+    }
+    lists = {
+        name
+        for name, writes in _list_sites(parts).items()
+        if any(kind == "list" for kind, _ in writes)
+    }
+
+    def problem(cond: dict | None) -> str | None:
+        for node in walk_cond(cond):
+            if node.get("op") != "math":
+                continue
+            for side in (node.get("lhs"), node.get("rhs")):
+                if not isinstance(side, str) or not side:
+                    continue
+                if side in lists and side not in single:
+                    return f"{side} is a list but used in arithmetic"
+                if (kind := single.get(side)) in {"string", "bool"}:
+                    return f"{side} is a {kind} but used in arithmetic"
+        return None
+
+    nodes: list[VariantIR] = []
+    for path in parts.values():
+        node_conds = [path.next_if] if path.next_if else []
+        if path.storylet and path.storylet.get("when"):
+            node_conds.append(path.storylet["when"])
+        for part in path.variants:
+            conds = [*node_conds, *variant_conds(part)]
+            hit = None
+            for cond in conds:
+                if hit := problem(cond):
+                    break
+            if hit is None:
+                for effect in [
+                    *part.effects,
+                    *(e for c in all_choices(part) for e in c.effects),
+                    *iter_fx(part.lines),
+                ]:
+                    val = effect.get("val")
+                    if (
+                        isinstance(val, dict)
+                        and val.get("op") == "math"
+                        and (hit := problem(val))
+                    ):
+                        break
+            if hit:
+                debug(f"{part.pathname}: {hit}")
                 nodes.append(part)
     return nodes
 

@@ -1702,6 +1702,78 @@ await clickChoice("What about when I end the story");
                `ns=${ns().join(",")} toll_paid=${vars().toll_paid}`);
         }
 
+        // design 4.16: arithmetic in conditions and effect assignments - the
+        // prelude computes, a gate that opens only once the math clears,
+        // compound deltas landing between nodes, and a Back snapshot
+        async function mathTest() {
+            const readState = () => {
+                const p = new URLSearchParams(location.search).get("state");
+                if (!p) return null;
+                try {
+                    const bytes = Uint8Array.from(atob(p), ch => ch.charCodeAt(0));
+                    return JSON.parse(new TextDecoder().decode(bytes));
+                } catch (e) { return null; }
+            };
+            const vars = () => (readState() || {}).vars || {};
+            const later = () => (readState() || {}).later || [];
+            const advanceUntil = async pred => {
+                for (let i = 0; i < 24 && !pred(); i++) {
+                    document.body.click();
+                    await wait(600);
+                }
+                return pred();
+            };
+
+            $("title-start").click();
+            for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
+            await wait(1500);
+
+            await clickChoice("Math demo");
+            // the prelude is a next: node: one click follows it to the hub
+            await advanceUntil(() => storyText().includes("re-stamps"));
+            for (let i = 0; i < 60 && !activeLabels().some(l => l.includes("Earn ten more")); i++) await wait(250);
+            ck("math: the prelude computes on entry",
+               vars().score === 15 && vars().toll === 5 && vars().gold === 12,
+               JSON.stringify(vars()));
+            ck("math: the gate stays closed below the threshold",
+               !activeLabels().some(l => l.includes("Pay the toll")),
+               activeLabels().join(" | "));
+
+            await clickChoice("Earn ten more (gold += 10)");
+            await waitFor(() => vars().gold === 22);
+            ck("math: compound += raises gold", vars().gold === 22, String(vars().gold));
+            await waitFor(() => activeLabels().some(l => l.includes("Pay the toll")));
+            ck("math: the gate opens once arithmetic clears",
+               activeLabels().some(l => l.includes("Pay the toll")),
+               activeLabels().join(" | "));
+
+            await clickChoice("Pay the toll (needs gold + 5 >= 20)");
+            await waitFor(() => storyText().includes("after the toll"));
+            ck("math: -= debits on entry", vars().gold === 17, String(vars().gold));
+            ck("math: an expression assign recomputes from state",
+               vars().score === 35, String(vars().score));
+            ck("math: true division keeps the decimal",
+               vars().half === 4.25 && vars().doubled === 34,
+               `half=${vars().half} doubled=${vars().doubled}`);
+            ck("math: the text renders the computed values",
+               storyText().includes("4.25") && storyText().includes("34"),
+               storyText().slice(0, 200));
+            ck("math: the delayed expression queues",
+               later().length === 1 && later()[0].n === 2
+                  && later()[0].fx && later()[0].fx.op === "assign"
+                  && later()[0].fx.val && later()[0].fx.val.op === "math",
+               JSON.stringify(later()));
+
+            // push, not replace: Back lands on the hub step's own blob
+            const before = location.search;
+            history.back();
+            await waitFor(() => location.search !== before);
+            await waitFor(() => activeLabels().some(l => l.includes("Earn ten more")));
+            ck("math: back restores the snapshot",
+               vars().gold === 22 && vars().score === 15,
+               `gold=${vars().gold} score=${vars().score}`);
+        }
+
         // design 4.8: a line types itself out a character at a time, /voice
         // taps a blip while it types, and every node that draws enters with a
         // short fade and rise
@@ -2238,6 +2310,12 @@ await clickChoice("What about when I end the story");
 
                 if (mode === "after") {
                     await afterTest();
+                    emit();
+                    return;
+                }
+
+                if (mode === "math") {
+                    await mathTest();
                     emit();
                     return;
                 }

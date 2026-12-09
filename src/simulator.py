@@ -235,6 +235,55 @@ def cond_side(side: Any, state: dict[str, Any]) -> Any:
     return eval_cond(side, state)
 
 
+def math_num(value: Any) -> int | float:
+    """one arithmetic operand (4.16): JS Number semantics, 0 for the rest"""
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if isinstance(value, int):
+        # past the double range JS reads the same literal as Infinity -> 0
+        return value if abs(value) <= 1.7976931348623157e308 else 0
+    if isinstance(value, float):
+        return value if math.isfinite(value) else 0
+    if isinstance(value, str):
+        number = js_number(value)
+        if number is None:
+            return 0
+        return number if math.isfinite(number) else 0
+    return 0
+
+
+def math_operand(operand: Any, state: dict[str, Any]) -> int | float:
+    if isinstance(operand, (bool, int, float)):
+        return math_num(operand)
+    if isinstance(operand, str):
+        return math_num(state["vars"].get(operand, 0))
+    if isinstance(operand, dict):
+        return math_num(eval_cond(operand, state))
+    return 0
+
+
+def eval_math(node: dict[str, Any], state: dict[str, Any]) -> int | float:
+    lhs = math_operand(node.get("lhs"), state)
+    rhs = math_operand(node.get("rhs"), state)
+    fn = node.get("fn")
+    if fn == "+":
+        total: Any = lhs + rhs
+    elif fn == "-":
+        total = lhs - rhs
+    elif fn == "*":
+        total = lhs * rhs
+    else:
+        total = 0 if rhs == 0 else lhs / rhs  # a zero divisor reads 0 (4.16)
+    if isinstance(total, float):
+        if not math.isfinite(total):
+            return 0
+        if total.is_integer():
+            return int(total)  # blobs serialize identically to JS numbers
+    if isinstance(total, int) and abs(total) > 1.7976931348623157e308:
+        return 0
+    return total
+
+
 def eval_cond(cond: Any, state: dict[str, Any]) -> Any:
     if not cond:
         return True
@@ -278,6 +327,8 @@ def eval_cond(cond: Any, state: dict[str, Any]) -> Any:
     if op == "count":
         hits = sum(1 for arg in cond["args"] if eval_cond(arg, state))
         return hits >= cond["min"] and (cond["max"] is None or hits <= cond["max"])
+    if op == "math":
+        return eval_math(cond, state)
     return False  # "bad" never renders: condition_syntax fails the build
 
 
@@ -303,6 +354,8 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         state["later"].clear()
     elif op == "assign":
         val = effect["val"]
+        if isinstance(val, dict) and val.get("op") == "math":
+            val = eval_math(val, state)  # expression assign (4.16)
         # a list val is copied: the IR must never be mutated in place
         state["vars"][effect["name"]] = list(val) if isinstance(val, list) else val
     elif op == "append":

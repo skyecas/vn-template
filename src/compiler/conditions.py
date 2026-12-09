@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -20,6 +21,7 @@ _COND_TOKEN = re.compile(
       | (?P<rparen>\))
       | (?P<cmp>==|!=|>=|<=|>|<)
       | (?P<str>"[^"]*"|'[^']*')
+      | (?P<arith>[+\-*/])
       | (?P<num>-?\d+(?:\.\d+)?)
       | (?P<ident>[A-Za-z_][\w-]*)
     )""",
@@ -103,17 +105,34 @@ class _CondParser:
         if token is None:
             raise CondError(f"unexpected end of condition {self.text!r}")
         if token[0] == "lparen":
+            # a group a term can continue - a comparison, an operator or a
+            # membership test - opens an arithmetic term (4.16); a group
+            # followed by and/or or nothing is the boolean group it always was
+            if self._paren_before_term():
+                return self.parse_comparison_or_truth()
             self.take()
             ast = self.parse_or()
             self.expect("rparen")
             return ast
-        if token[0] in {"num", "str"} or (
-            token[0] == "ident" and token[1] in {"visited", "visits"}
-        ):
-            return self.parse_comparison_or_truth()
-        if token[0] == "ident":
+        if token[0] in {"num", "str", "arith", "ident"}:
             return self.parse_comparison_or_truth()
         raise CondError(f"unexpected {token[1]!r} in {self.text!r}")
+
+    def _paren_before_term(self) -> bool:
+        """whether the group at the cursor sits where a term may continue"""
+        depth = 0
+        for index in range(self.pos, len(self.tokens)):
+            kind = self.tokens[index][0]
+            if kind == "lparen":
+                depth += 1
+            elif kind == "rparen":
+                depth -= 1
+                if depth == 0:
+                    nxt = (
+                        self.tokens[index + 1] if index + 1 < len(self.tokens) else None
+                    )
+                    return bool(nxt and nxt[0] in {"cmp", "has", "hasnt", "arith"})
+        return False
 
     def parse_comparison_or_truth(self) -> dict:
         lhs = self.parse_term()
@@ -144,6 +163,30 @@ class _CondParser:
         raise CondError(f"{self.text!r} needs a comparison operator")
 
     def parse_term(self) -> Any:
+        # the arith level (4.16): + - bind looser than * /, both left-assoc
+        left = self.parse_factor()
+        while (token := self.peek()) and token[0] == "arith":
+            op = self.take()[1]
+            left = math_term(op, left, self.parse_factor(), self.text)
+        return left
+
+    def parse_factor(self) -> Any:
+        token = self.peek()
+        if token is None:
+            raise CondError(f"unexpected end of condition {self.text!r}")
+        if token[0] == "arith":
+            sign = self.take()[1]
+            operand = self.parse_factor()
+            if sign == "+":
+                return operand
+            if isinstance(operand, (int, float)) and not isinstance(operand, bool):
+                return -operand
+            return math_term("-", 0, operand, self.text)
+        if token[0] == "lparen":
+            self.take()
+            grouped = self.parse_term()
+            self.expect("rparen")
+            return grouped
         kind, value = self.take()
         if kind == "num":
             return float(value) if "." in value else int(value)
@@ -192,6 +235,67 @@ def _cond_and(args: list[dict]) -> dict:
     if len(args) == 1:
         return args[0]
     return {"op": "and", "args": args}
+
+
+def _is_literal(value: Any) -> bool:
+    """a plain number, never a bool (true reads as 1 only at runtime, 4.16)"""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _fold_math(op: str, lhs: float, rhs: float) -> float:
+    """constant arithmetic at build time; both runtimes read the same literal"""
+    if op == "+":
+        total = lhs + rhs
+    elif op == "-":
+        total = lhs - rhs
+    elif op == "*":
+        total = lhs * rhs
+    else:
+        total = lhs / rhs
+    if isinstance(total, float):
+        if not math.isfinite(total):  # the runtime's own guard, folded early
+            return 0
+        if total.is_integer():
+            return int(total)
+    return total
+
+
+def math_term(op: str, lhs: Any, rhs: Any, text: str) -> Any:
+    """one arithmetic node (4.16): strings and visited() refuse, constants fold"""
+    for side in (lhs, rhs):
+        if isinstance(side, dict) and "str" in side:
+            raise CondError(f"a string cannot be used in arithmetic in {text!r}")
+        if isinstance(side, dict) and side.get("op") == "cmp":
+            raise CondError(
+                f"visited() cannot be used in arithmetic in {text!r}; use visits()"
+            )
+    if op == "/" and _is_literal(rhs) and rhs == 0:
+        raise CondError(f"division by zero in {text!r}")
+    if _is_literal(lhs) and _is_literal(rhs):
+        return _fold_math(op, lhs, rhs)
+    return {"op": "math", "fn": op, "lhs": lhs, "rhs": rhs}
+
+
+def math_names(node: dict) -> set[str]:
+    """var names an arithmetic term reads; dict terms are walk_cond's domain"""
+    names: set[str] = set()
+    for side in (node.get("lhs"), node.get("rhs")):
+        if isinstance(side, str):
+            names.add(side)
+        elif isinstance(side, dict) and side.get("op") == "math":
+            names |= math_names(side)
+    return names - {""}
+
+
+def parse_arith(text: str) -> Any:
+    """effect-side arithmetic (4.16): one expression, no comparison"""
+    parser = _CondParser(text)
+    if not parser.tokens:
+        raise CondError(f"empty expression {text!r}")
+    ast = parser.parse_term()
+    if (rest := parser.peek()) is not None:
+        raise CondError(f"trailing {rest[1]!r} in {text!r}")
+    return ast
 
 
 def parse_condition(raw: Any) -> dict | None:
@@ -312,6 +416,8 @@ def cond_names(cond: dict | None) -> set[str]:
             names.add(node.get("name", ""))
         elif op == "visits":
             names.add(node.get("id", ""))
+        elif op == "math":
+            names |= math_names(node)
         elif op == "cmp":
             sides = (node.get("lhs"),)
             if node.get("cmp") not in {"has", "hasnt"}:

@@ -442,6 +442,42 @@ function shuffleOrder(seed, nodeId, lineIndex, length) {
 
 // ---- conditions (design 1.4): one evaluator, four levels -------------------
 
+// one arithmetic operand (4.16): JS Number semantics, 0 for the rest. Arrays
+// and other objects read 0 here on purpose - Number([5]) would be 5, while
+// the Python side reads None as 0
+function mathNum(value) {
+    if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+    if (typeof value === "boolean") return value ? 1 : 0;
+    if (typeof value === "string") {
+        const number = Number(value);
+        return Number.isFinite(number) ? number : 0;
+    }
+    return 0;
+}
+
+function mathOperand(operand, state) {
+    if (typeof operand === "number" || typeof operand === "boolean") return mathNum(operand);
+    if (typeof operand === "string") return mathNum(state.vars[operand] ?? 0);
+    if (operand && typeof operand === "object") return mathNum(evalCond(operand, state));
+    return 0;
+}
+
+function evalMath(node, state) {
+    const lhs = mathOperand(node.lhs, state);
+    const rhs = mathOperand(node.rhs, state);
+    let total;
+    switch (node.fn) {
+        case "+": total = lhs + rhs; break;
+        case "-": total = lhs - rhs; break;
+        case "*": total = lhs * rhs; break;
+        default:
+            // a zero divisor reads 0 (4.16); Python guards the same two cases
+            total = rhs === 0 ? 0 : lhs / rhs;
+            break;
+    }
+    return Number.isFinite(total) ? total : 0;
+}
+
 function evalCond(cond, state) {
     if (!cond) return true;
     switch (cond.op) {
@@ -499,6 +535,8 @@ function evalCond(cond, state) {
             const hits = cond.args.filter(arg => evalCond(arg, state)).length;
             return hits >= cond.min && (cond.max === null || hits <= cond.max);
         }
+        case "math":
+            return evalMath(cond, state);
         default:
             return false; // "bad" never renders: condition_syntax fails the build
     }
@@ -534,10 +572,15 @@ function applyEffect(effect, state) {
             // /after clear: wipe everything still pending (4.15)
             state.later = [];
             break;
-        case "assign":
+        case "assign": {
+            // an expression val reads the state before writing (4.16)
+            const val = effect.val && typeof effect.val === "object" && effect.val.op === "math"
+                ? evalMath(effect.val, state)
+                : effect.val;
             // a list val is copied: story.json must never be mutated in place
-            state.vars[effect.name] = Array.isArray(effect.val) ? effect.val.slice() : effect.val;
+            state.vars[effect.name] = Array.isArray(val) ? val.slice() : val;
             break;
+        }
         case "append": {
             const base = Array.isArray(state.vars[effect.name]) ? state.vars[effect.name] : [];
             const list = base.slice();
@@ -4218,6 +4261,12 @@ function condWhy(cond, state) {
             return cond.args.map(arg => condWhy(arg, state)).filter(Boolean).join(" or ") || "or";
         case "count": return `count ${cond.min}..${cond.max}`;
         case "size": return `count(${cond.name})`;
+        case "math": {
+            const leaf = side => (side && typeof side === "object"
+                ? condWhy(side, state) || "?"
+                : String(side));
+            return `${leaf(cond.lhs)} ${cond.fn} ${leaf(cond.rhs)}`;
+        }
         case "visits": return `visits(${cond.id})`;
         case "thread":
         case "thread_open": return `thread(${cond.id})`;

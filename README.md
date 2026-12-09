@@ -614,6 +614,21 @@ entered alongside its other entry effects, so the countdown starts at that node.
 turn's tick, so what a page writes on arrival wins over what the world did on the way in. `delayed_effects` stops a
 build on a delay below one turn, reporting the real file and line. See `story/delayed-effects.md`.
 
+## Expressions
+
+Conditions and effect values take arithmetic: `if: gold + 5 >= 20` on a choice, `/set score = gold * 2 + 1`
+on a line, where `+`/`-` bind looser than `*`/`/`, both associate left, and `(...)` groups. Operands are
+numbers, names, `visits()`/`count()`/`thread()` terms and nested groups; `/` is true division, constant
+folds at build time (`5 + 3` stores `8`), and a divisor the state holds as `0` reads as `0` on both sides.
+A string literal in arithmetic and a literal `/0` fail the parse, like any malformed condition or effect.
+
+Compound assignments `+=`, `-=`, `*=` and `/=` desugar to a self-referencing assign - `gold += toll` is
+exactly `gold = gold + toll`, one assign whose value reads the old gold before writing it. The legacy
+digits-only deltas (`gold +5`) and frontmatter `vars:` stay literal: a quoted string there is a value, not
+code. `expression` stops a build on a name used in arithmetic that the story writes as a string, a bool or
+a list, and `unknown_names`/`set_but_never_read`/`var_types` all walk into expressions. See
+`story/expressions.md`.
+
 ## Typewriter and voice
 
 With `typewriter: true` in `config.yaml`, a line's characters arrive one at a time instead of
@@ -834,7 +849,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 70 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 71 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages

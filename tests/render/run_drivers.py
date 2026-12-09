@@ -36,6 +36,7 @@ DRIVERS = {
     "sprites": 17,
     "scene": 9,
     "after": 9,
+    "math": 10,
     "voice": 13,
     "translations": 19,
     "fairmath": 15,

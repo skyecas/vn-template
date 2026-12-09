@@ -32,7 +32,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `chapter` | str | **new** | sticky status-bar label until another `chapter:` is set (P3) |
 | `sets` | str/list | keep | sugar for effect `name` (set true) |
 | `clear` | str/list | **new** | sugar for effect `clear name` |
-| `vars` | map | keep | assign (`n`, `"str"`, `[atom, ...]`) or delta (`"+n"`/`"-n"`); strings now allowed |
+| `vars` | map | keep | assign (`n`, `"str"`, `[atom, ...]`) or delta (`"+n"`/`"-n"`); strings now allowed; values are literals - arithmetic lives in the `effects:`/`/set` spellings (P18, 4.16) |
 | `threads` | list | **new** | plot threads opened on entry; lifecycle and conditions in 1.11 |
 | `next` | node id | **new** | unconditional continuation (structural edge for the validator) |
 | `if` (alongside `next`) | cond | **new** | conditional fall-through; false = fall through to choices; accepts all 4 levels |
@@ -246,11 +246,25 @@ and      := not ("and" not)*
 not      := "not" not | primary
 primary  := "(" expr ")" | comparison | truth | visited(id) | thread_done(id)
 comparison := term (==|!=|>|>=|<|<=) term | term (has|hasnt) atom
-term     := number | string | name | visits(id) | count(name) | thread(id)
+term     := arith
+arith    := mul (("+" | "-") mul)*
+mul      := factor (("*" | "/") factor)*
+factor   := number | string | name | "(" arith ")" | ("+" | "-") factor
+          | visits(id) | count(name) | thread(id) | thread_done(id) | visited(id)
 atom     := ident | string          # a list item (4.11), never a variable
 truth    := name                  # bare name = non-zero / non-empty / true
 ```
 
+- **Arithmetic (P18)** sits inside a comparison's terms: `+`/`-` bind looser than
+  `*`/`/`, both associate left, and `(...)` groups (`(gold + 5) * 2 >= 20`).
+  Operands are numbers, names, `visits()`/`count()`/`thread()` terms and other
+  groups. A string literal never appears in arithmetic and a literal `0` divisor
+  fails the parse - both land as `bad` nodes under `condition_syntax`. A `-`
+  between a name and a number needs the space: `gold - 5` is subtraction while
+  `gold-5` is one hyphenated name. A `(` whose matching `)` is followed by a
+  comparison operator opens an arithmetic group; anywhere else it opens a
+  boolean group as before. A bare arithmetic term (`if: gold + 5`) still needs
+  its comparison, like any other non-name primary
 - `visited(id)` desugars to `visits(id) >= 1`; `visits(id)` is a number term
   (P11 fixes the desugar: the old parser demanded a second comparison after
   the already-desugared node, so a bare `visited(id)` failed as
@@ -277,6 +291,8 @@ paid_toll            # set true
 clear paid_toll      # delete
 gold = 10            # assign (number, bool, string)
 gold -5 / gold +1    # delta
+gold += 5            # assign an expression: sugar for gold = gold + 5
+gold -= toll         # the same with - * / : score = gold * 2 + 1, hp /= 2
 player = "Ash"       # string assign
 roll sneaky 1d20     # seeded RNG write (dice: NdM with optional +/- K)
 trust %+ 10 / trust %- 5   # fairmath: delta clamped into 0..100 (4.10)
@@ -293,7 +309,7 @@ thread mystery done   # complete it (terminal)
 | Node frontmatter | `sets:` / `clear:` / `vars:` / `threads:` (structured YAML; desugars to the same EffectIR) |
 | Node frontmatter, delayed | `after:` - a list of `- in: N` + `effects:`; queued when the node is entered (4.15) |
 | Choice / anywhere in a list | `effects:` - one entry per line, grammar above |
-| Text line | `/set gold -5`, `/clear paid_toll`, `/roll sneaky 1d20`, `/set trust %+ 10`, `/set pack + rope` |
+| Text line | `/set gold -5`, `/clear paid_toll`, `/roll sneaky 1d20`, `/set trust %+ 10`, `/set pack + rope`, `/set score += gold * 2` |
 | Text line, delayed | `/after 3 gold -5`, `/after 1 clear paid_toll`, `/after clear` (4.15) |
 
 Assignment vs delta is never encoded as string punctuation (`"+n"` and `"%+n"` at node level are YAML sugar that desugar to `add` and `fair`; the choice/line spellings are always explicit).
@@ -302,6 +318,18 @@ A sign before a number is a delta, a sign before an atom is a list append or
 remove: the two never match the same regex, so `pack + 5` stays the numeric
 delta (and `list_types` rejects it on a list, 4.11) while `pack + rope` is the
 list op.
+
+**Expressions (P18, 4.16):** the right side of `=` and every compound
+assignment (`+=`, `-=`, `*=`, `/=`) takes an arithmetic expression over names
+and numbers - the 1.4 grammar's `arith` level, so `score = gold * 2 + 1` and
+`gold += toll` work wherever an effect does. `name += expr` desugars to
+`name = name + expr` (one `assign` whose value reads the target's old value),
+and a right side with no operator keeps today's literal spelling exactly, so
+`player = "Ash"` and `gold = 10` never became expressions. Frontmatter `vars:`
+stays literal - its quoted strings are values, not code - and the legacy
+`gold +5` delta stays digits-only; a value that parses as arithmetic but names
+nothing the story writes fails `unknown_names`, and a literal used where a
+number is needed later fails `expression`.
 
 ### 1.6 Text markup
 
@@ -569,6 +597,8 @@ section.
           {"op": "set", "name": "met_alice"},
           {"op": "clear", "name": "guard_suspicious"},
           {"op": "assign", "name": "gold", "val": 10},
+          {"op": "assign", "name": "score",
+           "val": {"op": "math", "fn": "*", "lhs": "gold", "rhs": 2}},
           {"op": "add", "name": "trust_alice", "val": 1},
           {"op": "set", "name": "guard_left", "after": 3}
         ],
@@ -590,8 +620,8 @@ section.
 ```
 
 Token types: `lit`, `mk` (marker record, incl. `anchor`), `var`, `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`, `choices` (inline block: the block's choice list, one entry at its text position; `/anchor` lines collapse to an `mk` token so `at` can resolve the line index).
-Condition AST ops: `truth`, `not`, `and`, `or`, `cmp` (including the `has`/`hasnt` arms, 4.11), `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded), `size` (the `count(name)` term, 4.11), `thread` (beat count), `thread_open` (presence), `thread_done` (1.11).
-Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `append`, `remove`, `unlock`, `thread_open`, `thread_beat` (`val`), `thread_done` (1.11), `later_clear` (wipes the queue, 4.15). Any op may carry an extra `after: N` field: the effect is queued for `N` turns instead of applying now (4.15).
+Condition AST ops: `truth`, `not`, `and`, `or`, `cmp` (including the `has`/`hasnt` arms, 4.11), `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded), `size` (the `count(name)` term, 4.11), `thread` (beat count), `thread_open` (presence), `thread_done` (1.11), `math` (an arithmetic term: `fn` one of `+ - * /` over `lhs`/`rhs`, P18/4.16 - constant subexpressions fold at build time, so `gold >= 5 + 5` carries `rhs: 10`).
+Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `append`, `remove`, `unlock`, `thread_open`, `thread_beat` (`val`), `thread_done` (1.11), `later_clear` (wipes the queue, 4.15). An `assign`'s `val` is a literal or a `math` expression evaluated against the state when it applies (P18, 4.16). Any op may carry an extra `after: N` field: the effect is queued for `N` turns instead of applying now (4.15).
 Choice keys gain `at` (anchor name or `null`), `timeout` (seconds or `null`) and
 `timeoutTo` (node id or `null`); frontmatter and inline choices emit as the same
 ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
@@ -732,6 +762,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `juice_config` | error | `config.yaml` `flip` outside `mirror`/`scale`/`none`, or `shakeScale` that is not a number >= 0 (4.13) |
 | `scene_values` | error | a bad atmosphere/accent mood term, a frontmatter scene colour outside the named/hex vocabulary, or a `bars:` that is not a bool (4.14) |
 | `delayed_effects` | error | a `/after` or frontmatter `after:` delay of 0 turns, or an `in:` that is not an integer (4.15) |
+| `expression` | error | a name used in arithmetic that the story writes as a string, a bool or a list, at a condition site or inside an effect's expression (4.16) |
 
 Weave (`then`, 1.3) adds no checks: its violations fail at lex time. A
 frontmatter `then` reports under `unknown_keys`; `then` with `to`/`return`/
@@ -1702,7 +1733,7 @@ Some changes have to land later: the toll is paid two scenes on, the guard's tem
 | `/after <n> <effect>` | queue one effect for `<n>` turns later. `<effect>` is the 1.5 grammar verbatim - `/after 3 gold = 5`, `/after 1 clear paid_toll`, `/after 2 roll sneaky 1d20` - with no `/set` prefix, because everything after the count can only be an effect |
 | `/after clear` | wipe everything still pending; `none`, `reset` and `off` work too |
 
-Both are whole-line `fx` in the `/set` family: they run at entry in source order, inside `/if` blocks and `then` threads like any other line effect, and they draw nothing. `<n>` is a plain integer (arithmetic on it is P18).
+Both are whole-line `fx` in the `/set` family: they run at entry in source order, inside `/if` blocks and `then` threads like any other line effect, and they draw nothing. `<n>` is a plain integer - the arithmetic of 4.16 covers the effect, not the count.
 
 #### Turns and the queue
 
@@ -1740,6 +1771,89 @@ Each entry queues its `effects:` for `in:` turns when the node is entered, along
 
 - parity: the queue is state, never display - `emptyState`/`empty_state`, `sanitizeState`, the `start` reset and the tick mirror each other in `script.js` and `simulator.py`, so the blobs stay equal; `/after` is an `fx` token and never joins `EXCLUSIVE_MARKERS`
 - drivers: a new `after` mode walks `story/delayed-effects.md` and samples `state.later` across four nodes - queued, counting down, fired, wiped - and its count joins `DRIVERS`
+
+### 4.16 Arithmetic expressions (P18)
+
+Stats compose: half the gold, twice the base, a toll that scales with what the
+reader carries. Arithmetic is a **term-level** feature - it lives wherever a
+comparison term or an effect value lives (1.4, 1.5), never in text substitution
+(`{gold + 5}` stays literal text) and never in an `/after` count (4.15).
+
+#### Grammar and spelling
+
+The condition grammar gains the `arith`/`mul`/`factor` levels (1.4): `+`/`-`
+bind looser than `*`/`/`, both associate left, `(...)` groups, a leading `-`
+negates (`-gold >= 0`), and operands are numbers, names, `visits()`/`count()`/
+`thread()` terms and nested groups. The effect grammar takes the same levels on
+the right of `=` and through the compound assignments `+=`, `-=`, `*=`, `/=`,
+which desugar to a self-referencing assign: `gold += toll` is exactly
+`gold = gold + toll`, one `assign` whose `math` value reads the target's old
+value before writing it. The legacy digits-only deltas (`gold +5`) and the
+frontmatter `vars:` map are untouched: frontmatter values are quoted strings
+and numbers, so `vars: {gold: "gold + 5"}` assigns that string - the `expression`
+check turns the mistake into a build error the moment the name is read as a
+number.
+
+Two spellings stop at the parser rather than the check: a string literal inside
+arithmetic (`gold + "x"`) and a literal `0` divisor (`gold / (2 - 2)` folds to
+one first) raise where every malformed condition and effect already fails -
+`bad` nodes under `condition_syntax`, `cannot parse effect` at lex or load
+time. A `-` between a name and a number needs its space (`gold - 5` reads as
+subtraction; `gold-5` is one hyphenated name), the same gotcha the list
+remove spelling documents in 1.5.
+
+#### Numbers
+
+- Values are the state's own: integers stay integers, authored decimals stay
+  decimals, and `/` is true division - `7 / 2` is `3.5`, not `3`. A constant
+  expression folds at build time (`score = 2 * 3` stores `6`), so folding never
+  disagrees between the two runtimes
+- A name operand reads through JS `Number` semantics on both sides: a number is
+  itself, a bool reads `1`/`0`, a string that names a number reads that number,
+  and anything else - unset, a list, a non-numeric string - reads `0`. The
+  Python side runs the same rule through `js_number` and normalizes an
+  integral result back to `int`, so `story.json`, the URL blob and the saves
+  serialize identically
+- A divisor the state holds as `0` reads as `0` (the parser already rejected a
+  literal one), and a result too large to hold reads as `0` rather than `Infinity`
+ - both runtimes guard the same two cases, because Python would otherwise
+  raise where JS would not. This differs from 4.14's mood dial on purpose: a
+  mood term that cannot evaluate leaves the display alone, while arithmetic
+  always produces a number the state can store
+- A `math` node inside `state.later` evaluates when the queue fires it (4.15),
+  against the state as it stands on that turn, not the state that queued it
+
+#### Checks
+
+| check | severity | catches |
+|---|---|---|
+| `expression` | error | a name used as an arithmetic operand that the story writes as a string, a bool or a list - at a condition site (`next if`, choice gates, `/if`, `{cond:}`, storylet `when`) or inside an effect's expression |
+
+- `expression` reads the same single-type map `var_types` builds and the list
+  write sites `list_types` builds, so a name with no writes or conflicting
+  writes is already owned by `unknown_names`/`var_types` and stays out of the
+  arithmetic report; the message names the part like those two do
+- `var_types` grows one rule rather than a check: a `math` term reads as a
+  number, so a comparison pairing it against a string (`player + 1 == "2"`)
+  fails there with the usual type message
+- `unknown_names` and `set_but_never_read` walk into expressions - every name
+  inside a condition's `math` nodes and inside an effect's `val` - so a stat
+  only arithmetic ever reads is read, and one arithmetic reads but nothing
+  writes is flagged like anywhere else
+- `fair_bounds` and `satisfiability` keep their current discipline: a
+  comparison whose side is an expression cannot be decided from the 0..100
+  bound or the flag domain alone, so neither reports it (no false positives;
+  no new proofs either)
+
+#### Tooling
+
+- `--report` renders expressions back level-4 style in its condition column
+  (parenthesized by precedence), and the example-state solver leaves a locked
+  condition with an arithmetic side without an example rather than guess a
+  value for it
+- drivers: a `math` mode walks `story/expressions*.md` - initial assigns, a
+  gate that opens only once the arithmetic clears, compound deltas landing
+  between nodes, and a Back snapshot - and its count joins `DRIVERS`
 
 ## 5. Feature phases
 
@@ -1860,7 +1974,6 @@ Each entry queues its `effects:` for `in:` turns when the node is entered, along
 
 ### Roadmap (design-first, next waves)
 
-- P18 - expression arithmetic: math in conditions and effect assignments
 - P19 - thread tracker panel: reader-visible list of open/done plot threads
   (needs P11)
 
