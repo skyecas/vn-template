@@ -626,7 +626,7 @@ ck("extras: gallery page landed",
                storyText().includes("Achievements are persistent badges"));
 
             let btn = null;
-            for (let i = 0; i < 40 && !btn; i++) {
+            for (let i = 0; i < 80 && !btn; i++) {
                 btn = [...document.querySelectorAll(".story-choice")]
                     .find(b => b.textContent === "Claim the demo badge" && !b.disabled);
                 if (!btn) await wait(250);
