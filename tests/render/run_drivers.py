@@ -56,6 +56,7 @@ LONG_BUDGET = (
     "next",
     "sprites",
     "scene",
+    "after",
     "voice",
     "translations",
     "fairmath",
