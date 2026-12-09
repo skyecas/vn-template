@@ -522,6 +522,15 @@ name; the domains never meet. `unknown_names` and `set_but_never_read` cover thr
 `satisfiability` skips any condition mentioning one. Old links default to no threads. See
 `story/thread-test.md`.
 
+## Thread tracker
+
+The toolbar's **Threads** button opens a tracker over that same state: every open thread
+with its beat count (`mystery - 3 beats`), completed rows after them struck through and
+marked `done`, and an empty note until the story opens the first one. Ids render raw the
+way the HUD shows vars, the panel repaints on Back, jump-to-step and load the way the
+history panel does, and it reads only - no effect, condition or check touches it. See
+`story/thread-test.md`.
+
 ## Rollback
 
 The toolbar's **Rollback** button (or `Ctrl+Z` / `Cmd+Z`) steps the story back one line at a

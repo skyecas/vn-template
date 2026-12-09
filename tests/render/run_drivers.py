@@ -43,7 +43,7 @@ DRIVERS = {
     "lists": 16,
     "storylets": 14,
     "weave": 15,
-    "thread": 23,
+    "thread": 27,
     "rollback": 18,
     "gating": 20,
 }

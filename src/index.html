@@ -29,6 +29,7 @@
         <button id="btn-back" type="button" disabled>Back</button>
         <button id="btn-rollback" type="button" disabled>Rollback</button>
         <button id="btn-history" type="button" aria-expanded="false" aria-controls="history-panel">History</button>
+        <button id="btn-threads" type="button" aria-expanded="false" aria-controls="threads-panel">Threads</button>
         <button id="btn-skip" type="button">Skip</button>
         <button id="btn-save" type="button" aria-expanded="false" aria-controls="save-panel">Save</button>
         <button id="btn-share" type="button">Share</button>
@@ -43,6 +44,14 @@
             <button type="button" class="panel-close" data-close="history-panel" aria-label="Close history">&times;</button>
         </div>
         <ol id="history-list"></ol>
+    </section>
+
+    <section id="threads-panel" class="panel" aria-label="Plot threads" hidden>
+        <div class="panel-head">
+            <h2>Threads</h2>
+            <button type="button" class="panel-close" data-close="threads-panel" aria-label="Close threads">&times;</button>
+        </div>
+        <ul id="threads-list"></ul>
     </section>
 
     <section id="save-panel" class="panel" aria-label="Save slots" hidden>

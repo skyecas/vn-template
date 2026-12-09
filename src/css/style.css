@@ -836,6 +836,29 @@ body.screen-shake .screen-flash {
     font-style: italic;
 }
 
+/* the thread tracker (4.17): open rows plain, done rows struck through */
+#threads-list {
+    margin: 0;
+    padding-left: 1.4rem;
+}
+
+#threads-list li {
+    margin-bottom: 0.5rem;
+    opacity: 0.85;
+}
+
+#threads-list li.thread-done {
+    opacity: 0.6;
+    text-decoration: line-through;
+}
+
+.threads-empty {
+    list-style: none;
+    margin-left: -1.4rem;
+    opacity: 0.6;
+    font-style: italic;
+}
+
 .save-slot {
     display: flex;
     align-items: center;

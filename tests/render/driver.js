@@ -339,12 +339,26 @@
             ck("thread: entry line reads the absent thread",
                storyText().includes("No thread yet"), tail());
 
+            // tracker panel (4.17): the empty state before anything opens
+            $("btn-threads").click();
+            await waitFor(() => !$("threads-panel").hidden);
+            ck("thread: tracker starts empty",
+               $("threads-list").textContent.includes("No plot threads yet."),
+               $("threads-list").textContent);
+            $("btn-threads").click();
+
             await clickChoice("Open the case file");
             await waitFor(() => idx("Follow the first clue") >= 0);
             ck("thread: open lands",
                has("mystery") && th().mystery.n === 0 && !th().mystery.done,
                JSON.stringify(th()));
             ck("thread: open hides its own choice", idx("Open the case file") < 0);
+            $("btn-threads").click();
+            await waitFor(() => !$("threads-panel").hidden);
+            ck("thread: tracker lists the open thread",
+               $("threads-list").textContent.includes("mystery - 0 beats"),
+               $("threads-list").textContent);
+            $("btn-threads").click();
             ck("thread: bare presence gate opens the first beat",
                idx("Follow the first clue") >= 0, activeLabels().join(" | "));
             ck("thread: zero beats keep count gates shut",
@@ -365,6 +379,12 @@
             await clickChoice("Chase the second lead");
             await waitFor(() => th().mystery.n === 3);
             ck("thread: multi-beat effect", th().mystery.n === 3, JSON.stringify(th().mystery));
+            $("btn-threads").click();
+            await waitFor(() => !$("threads-panel").hidden);
+            ck("thread: tracker counts the beats",
+               $("threads-list").textContent.includes("mystery - 3 beats"),
+               $("threads-list").textContent);
+            $("btn-threads").click();
             await waitFor(() => idx("Close the case") >= 0);
             ck("thread: >=3 opens the close", idx("Close the case") >= 0,
                activeLabels().join(" | "));
@@ -382,6 +402,14 @@
             ck("thread: frontmatter opens the epilogue",
                has("epilogue") && th().epilogue.n === 0 && !th().epilogue.done,
                JSON.stringify(th().epilogue));
+            $("btn-threads").click();
+            await waitFor(() => !$("threads-panel").hidden);
+            const rows = $("threads-list").textContent;
+            ck("thread: tracker splits done from open",
+               rows.includes("epilogue - 0 beats") && rows.includes("mystery - done")
+                  && rows.indexOf("epilogue") < rows.indexOf("mystery - done"),
+               rows);
+            $("btn-threads").click();
             ck("thread: done gate renders", storyText().includes("beats are frozen"), tail());
             ck("thread: frontmatter gate renders",
                storyText().includes("opened itself on entry"), tail());

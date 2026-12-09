@@ -562,7 +562,8 @@ as satisfiable): the flag solver cannot see the thread domain, so
 `not thread(x)` must never be reported never-true, and losing a
 never-true verdict on a mixed cond is accepted.
 
-**Not in this wave:** the reader-visible tracker panel (roadmap P19).
+**Tracker panel:** the reader-visible list of open and done threads ships as
+its own wave, 4.17; P11 is the state and the gates over it.
 
 **Demo:** `story/thread-test.md` -> `story/thread-after.md`: a
 presence-gated choice (`if: not thread(mystery)`), beats chained behind
@@ -1855,6 +1856,37 @@ remove spelling documents in 1.5.
   gate that opens only once the arithmetic clears, compound deltas landing
   between nodes, and a Back snapshot - and its count joins `DRIVERS`
 
+### 4.17 Thread tracker panel (P19)
+
+Reader UI over P11's thread state (2.2): the panel only reads - no compiler,
+walker, check, simulator or blob change anywhere in this wave.
+
+**Surface:** a **Threads** toolbar button, after History, opens
+`threads-panel` through the panel machinery every other panel uses
+(`openPanel`, the close button, Escape, the clock pausing while a panel holds,
+4.5). The button is always present; it has no hotkey, and an empty state
+answers for itself rather than hiding the control.
+
+**Listing:** the open threads first, each as `id - n beats` (`1 beat` for
+one), then the done ones as `id - done`, insertion order inside each group.
+Ids render raw, the way the HUD renders var names (4.5), and a thread the
+story has not opened does not appear; before the first open the panel reads
+`No plot threads yet.` in the history panel's empty-row style (4.4). The
+split follows `done` directly, so the moment `thread ... done` runs the row
+moves groups on the next repaint.
+
+**Freshness:** rendered when the panel opens and repainted wherever the
+history panel repaints (jump-to-step, Back and popstate, the language
+redraw, the rollback park), so a panel left open never shows a stale list.
+The overlay covers the story column, so no pick can land underneath one.
+
+**Demo and tests:** the `story/thread-test.md` chain already walks every
+state the panel shows - absent, open at zero beats, beats banking, done plus
+the frontmatter `epilogue` opening behind it - so the `thread` driver mode
+grows four panel checks (23 -> 27) and `static_test.py` grows a button and
+panel presence check (132 -> 133). README gains a `## Thread tracker`
+section.
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
@@ -1971,11 +2003,6 @@ remove spelling documents in 1.5.
 
 - return values (vars cover it), `<<script>>`-style moddable JS (breaks the
   purity rule)
-
-### Roadmap (design-first, next waves)
-
-- P19 - thread tracker panel: reader-visible list of open/done plot threads
-  (needs P11)
 
 ## 6. Migration (old stories -> v2)
 

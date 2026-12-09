@@ -460,6 +460,13 @@ def main() -> int:
 
     # pacing, sharing and the HUD (design 4.5)
     ck("share button present", 'id="btn-share"' in idx)
+    # thread tracker panel (design 4.17)
+    ck(
+        "threads button + panel present",
+        'id="btn-threads"' in idx
+        and 'id="threads-panel"' in idx
+        and 'id="threads-list"' in idx,
+    )
     ck("hud bar present", 'id="hud"' in idx)
     ck("auto reading toggle present", 'id="set-auto-read"' in idx)
     ck("timed choices toggle present", 'id="set-timed-choices"' in idx)

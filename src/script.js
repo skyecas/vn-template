@@ -136,6 +136,7 @@ function redrawForLanguage() {
     if (!state || !state.path.length) {
         showTitle();
         refreshHistoryList();
+        refreshThreadsList();
         renderExtras();
         return;
     }
@@ -146,6 +147,7 @@ function redrawForLanguage() {
     renderForward(0)
         .then(() => {
             refreshHistoryList();
+            refreshThreadsList();
             renderExtras();
         })
         .catch(e => error(e.message));
@@ -1438,6 +1440,7 @@ function disarmRollbackGate() {
 async function maybeParkRollback(ctx) {
     while (rollbackGate && storyHistory.length >= rollbackGate.target) {
         refreshHistoryList(); // the panel repaints at the park, not at release
+        refreshThreadsList();
         await new Promise(resolve => parkWaiters.push(resolve));
         if (ctx.generation !== renderGeneration) return;
     }
@@ -1486,7 +1489,7 @@ function rollbackTo(index) {
     }
     if (!snap) return;
     const carry = storyHistory.slice(0, index + 1).map(e => e.state || null);
-    restoreState(snap, index + 1, carry).then(refreshHistoryList);
+    restoreState(snap, index + 1, carry).then(refreshHistoryList).then(refreshThreadsList);
 }
 
 // the toolbar button and Ctrl+Z both step back one line; inert while a
@@ -3445,6 +3448,7 @@ window.addEventListener("popstate", () => {
         updateBackButton();
         showTitle();
         refreshHistoryList();
+        refreshThreadsList();
         return;
     }
     hideTitle();
@@ -3453,7 +3457,7 @@ window.addEventListener("popstate", () => {
     stepStates = computeStepStates(state);
     currentState = stepStates[stepStates.length - 1] || state;
     updateBackButton();
-    renderForward(0).then(refreshHistoryList).catch(e => error(e.message));
+    renderForward(0).then(refreshHistoryList).then(refreshThreadsList).catch(e => error(e.message));
 });
 
 // a hidden tab holds the countdown like an open panel does (design 4.5)
@@ -3769,7 +3773,7 @@ function jumpToStep(step) {
     const snapshot = stepStates[step];
     // already on that step: nothing to drop, nothing to redraw
     if (!snapshot || step >= stepStates.length - 1) return;
-    restoreState(snapshot).then(refreshHistoryList);
+    restoreState(snapshot).then(refreshHistoryList).then(refreshThreadsList);
 }
 
 // repaint the history panel once a jump or a Back has rewritten the story
@@ -3826,6 +3830,40 @@ function renderHistoryList() {
                 rollbackTo(i);
             });
         }
+        list.appendChild(li);
+    }
+}
+
+// the thread tracker (4.17): repaint only while the panel is open, the
+// same discipline as the history list it sits next to
+function refreshThreadsList() {
+    const panel = document.getElementById("threads-panel");
+    if (panel && !panel.hidden) renderThreadsList();
+}
+
+function renderThreadsList() {
+    const list = document.getElementById("threads-list");
+    list.textContent = "";
+    const threads = (currentState && currentState.threads) || {};
+    const ids = Object.keys(threads);
+    if (!ids.length) {
+        const li = document.createElement("li");
+        li.className = "threads-empty";
+        li.textContent = "No plot threads yet.";
+        list.appendChild(li);
+        return;
+    }
+    // open first, done after, insertion order inside each group (4.17)
+    for (const id of ids.filter(key => !threads[key].done)) {
+        const li = document.createElement("li");
+        const beats = threads[id].n;
+        li.textContent = `${id} - ${beats} ${beats === 1 ? "beat" : "beats"}`;
+        list.appendChild(li);
+    }
+    for (const id of ids.filter(key => threads[key].done)) {
+        const li = document.createElement("li");
+        li.className = "thread-done";
+        li.textContent = `${id} - done`;
         list.appendChild(li);
     }
 }
@@ -3904,7 +3942,7 @@ function loadQuicksave() {
         return false;
     }
     closeAllPanels();
-    restoreState(sanitizeState(slot)).then(refreshHistoryList);
+    restoreState(sanitizeState(slot)).then(refreshHistoryList).then(refreshThreadsList);
     showToast("Quicksave loaded");
     return true;
 }
@@ -3964,7 +4002,7 @@ function renderSaveSlots() {
             const latest = readStore(SAVES_KEY, {})[i];
             if (!latest) return;
             closeAllPanels();
-            restoreState(sanitizeState(latest)).then(refreshHistoryList);
+            restoreState(sanitizeState(latest)).then(refreshHistoryList).then(refreshThreadsList);
         });
         slot.appendChild(loadBtn);
 
@@ -4017,6 +4055,7 @@ function openPanel(btnId) {
     panel.hidden = false;
     btn.setAttribute("aria-expanded", "true");
     if (panel.id === "history-panel") renderHistoryList();
+    if (panel.id === "threads-panel") renderThreadsList();
     if (panel.id === "save-panel") renderSaveSlots();
     if (panel.id === "extras-panel") renderExtras();
     pauseCountdown(); // an open panel holds the clock (design 4.5)
@@ -4033,6 +4072,7 @@ function initControls() {
 
     const toggles = [
         ["btn-history", "history-panel"],
+        ["btn-threads", "threads-panel"],
         ["btn-save", "save-panel"],
         ["btn-settings", "settings-panel"],
     ];
