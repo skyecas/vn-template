@@ -110,9 +110,13 @@ def run_driver(
         # run on Back with that menu redrawn at every step; sprites waits out a
         # full node reveal three times over; voice types whole pages out four
         # times over
+        # the floor is 150000 because fairmath needs ~59000 virtual ms on its
+        # own (every hub return redraws the whole menu at choiceSpeed); the
+        # budget is only a cap - the dump fires when the driver finishes, so
+        # headroom costs no wall time
         "--virtual-time-budget=400000"
         if mode in LONG_BUDGET
-        else "--virtual-time-budget=60000",
+        else "--virtual-time-budget=150000",
         "--window-size=1280,2600",
         "--dump-dom",
     ]
