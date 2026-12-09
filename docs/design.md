@@ -776,6 +776,11 @@ Plot threads (1.11) add no checks either: `unknown_names` and
 condition mentioning a thread read, and the var-domain collectors skip
 thread ops by construction; the total stays 66.
 
+The accepted warning baseline for the repo story is exactly three warnings
+(`contrast`, `invalid_links`, `escapable_looping_nodes` - 7 lists the causes);
+`tests/test_baseline.py` locks the set, and a fourth warning means a story
+change moved the baseline along with the README.
+
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
 (these are design 2.x facts, pinned here so the check and the player agree):
 
@@ -1555,7 +1560,9 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
 - coverage: the effect grammar (`parse_effect`), the condition grammar
   (four levels, desugars, bad-node handling), frontmatter desugars, spot
   checks over the registry (`duplicate_choices`, `list_types`,
-  `unknown_names`), `var_types` (4.5)
+  `unknown_names`), `var_types` (4.5), and the accepted warning baseline -
+  only `contrast`, `invalid_links` and `escapable_looping_nodes` may fire
+  (design 7)
 
 #### Mirror parity (`tests/test_parity.py`, `tests/js/parity_run.mjs`)
 
@@ -1878,7 +1885,9 @@ moves groups on the next repaint.
 **Freshness:** rendered when the panel opens and repainted wherever the
 history panel repaints (jump-to-step, Back and popstate, the language
 redraw, the rollback park), so a panel left open never shows a stale list.
-The overlay covers the story column, so no pick can land underneath one.
+It floats over the story column the way the history panel does - no input
+guard, no pick blocked; a choice outside its box lands exactly as it does
+with any panel open.
 
 **Demo and tests:** the `story/thread-test.md` chain already walks every
 state the panel shows - absent, open at zero beats, beats banking, done plus
@@ -2018,8 +2027,12 @@ section.
 
 ## 7. Verification (every wave)
 
-1. `ruff check src/ && ruff format --check src/`
-2. Generator: exit 0, baseline warnings only (repo story)
-3. Render drivers (`main` / `flags` / `media`) + `static_test.py`, counts re-baselined at P0
+1. `ruff check src/ tests/ && ruff format --check src/ tests/`
+2. Generator: exit 0 with only the three baseline warnings the README's Checks
+   section records - `contrast` (colour-test's deliberate `/green`),
+   `invalid_links` (the menu's `not-done` demo link), and
+   `escapable_looping_nodes` (the shared-menu hub)
+3. Render battery: `setup_build.py`, `static_test.py` and every mode in
+   `run_drivers.py`'s `DRIVERS` (CI runs the matrix per mode)
 4. Headless Chromium screenshots for every new demo effect
-5. Commit (one sentence, no prefix) + push; watch Lint + Deploy CI; verify live site
+5. Commit (one sentence, no prefix) + push; watch Lint + Render + Deploy CI; verify live site

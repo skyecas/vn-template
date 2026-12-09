@@ -105,9 +105,11 @@ def run_driver(
         "--run-all-compositor-stages-before-draw",
         # the inline driver replays five nodes on Back, which re-types all of them;
         # p3c holds clocks paused across multi-second waits; p3d replays a run
-        # that already holds its answers; next redraws a 25-entry menu twice
-        # before the live copy accepts a click; sprites waits out a full node
-        # reveal three times over; voice types whole pages out four times over
+        # that already holds its answers; next redraws the whole shared menu
+        # twice before the live copy accepts a click; after replays its whole
+        # run on Back with that menu redrawn at every step; sprites waits out a
+        # full node reveal three times over; voice types whole pages out four
+        # times over
         "--virtual-time-budget=400000"
         if mode in LONG_BUDGET
         else "--virtual-time-budget=60000",

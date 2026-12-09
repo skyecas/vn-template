@@ -440,11 +440,3 @@ def thread_reads(cond: dict | None) -> set[str]:
         for node in walk_cond(cond)
         if node.get("op") in {"thread", "thread_open", "thread_done"}
     } - {""}
-
-
-def cond_is_comparison(cond: dict | None) -> bool:
-    """whether a condition reads names through comparisons (vs truth checks)"""
-    for node in walk_cond(cond):
-        if node.get("op") == "cmp":
-            return True
-    return False

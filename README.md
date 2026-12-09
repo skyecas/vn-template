@@ -869,7 +869,9 @@ Among the warnings is `contrast`: every authored colour pair (a `/colour` marker
 WCAG AA's 4.5:1 against the background actually in effect, and the pair is reported with its
 file and line. The template keeps one deliberate failure as the live demo - `story/colour-test.md`
 puts `/green` on the theme background at 3.75:1. A fresh clone warns three times in all: that
-`contrast` hit plus `invalid_links` and `escapable_looping_nodes`.
+`contrast` hit, `invalid_links` from the shared menu's deliberate `to: not-done` choice (the
+no-implementation demo, which the runtime answers with a placeholder page), and
+`escapable_looping_nodes` because every demo page cycles back through that same menu.
 
 The errors include `var_types`: `vars` holds bool/number/string/list and the runtime trusts you,
 but `==`/`!=` compare strict and a string against a number reads `NaN`, so a name written as two
