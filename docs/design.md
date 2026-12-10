@@ -245,6 +245,7 @@ or       := and ("or" and)*
 and      := not ("and" not)*
 not      := "not" not | primary
 primary  := "(" expr ")" | comparison | truth | visited(id) | thread_done(id)
+          | unlocked(id)
 comparison := term (==|!=|>|>=|<|<=) term | term (has|hasnt) atom
 term     := arith
 arith    := mul (("+" | "-") mul)*
@@ -266,6 +267,10 @@ truth    := name                  # bare name = non-zero / non-empty / true
   boolean group as before. A bare arithmetic term (`if: gold + 5`) still needs
   its comparison, like any other non-name primary
 - `visited(id)` desugars to `visits(id) >= 1`; `visits(id)` is a number term
+- `unlocked(id)` stands alone like `thread_done(id)` and reads the persistent
+  content gate that an `unlock <id>` effect grants when `config.yaml`
+  `unlocks:` declares the id (4.3); the id is never a variable name, so no
+  var check sees it - `unlocked_unknown` owns undeclared ids
   (P11 fixes the desugar: the old parser demanded a second comparison after
   the already-desugared node, so a bare `visited(id)` failed as
   `condition_syntax` despite the grammar; it now parses wherever `primary`
@@ -298,7 +303,7 @@ roll sneaky 1d20     # seeded RNG write (dice: NdM with optional +/- K)
 trust %+ 10 / trust %- 5   # fairmath: delta clamped into 0..100 (4.10)
 pack + rope / pack - rope  # list: append / remove one atom (4.11)
 pack = [rope, lantern]     # list: assign a literal (items are atoms)
-unlock gallery_gate  # achievement unlock (4.3)
+unlock gallery_gate  # grants whichever registry declares the id (4.3)
 thread mystery        # open a plot thread (1.11)
 thread mystery +2     # advance it by two beats
 thread mystery done   # complete it (terminal)
@@ -656,6 +661,7 @@ ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
 - Everything (URL, save slots, history step, Back, jump-to-step, share permalink) is **selecting a blob**; one code path; each inline pick pushes its own history entry like any choice, so the blob itself is the snapshot Back restores. A history entry also names the step it was drawn in, so clicking one selects `stepStates[i]` (4.4); from P12 it also carries its own state snapshot when the blob moved, so a same-step click lands on that exact line (4.4)
 - `sanitizeState` validates every field; string values length-capped (URL bloat guard); a list var survives only when every entry is a string or a number (numbers become their text), anything else drops the var; `v` must equal 2 or the state is refused
 - `later` (P17, 4.15) is the pending effect queue: an array of `{n, fx}` where `n` is the turns left and `fx` one effect. Additive and default-empty: a link or save without it sanitizes to `[]` and replays as before, and `sanitizeState` keeps only an integer `n >= 1` paired with a well-formed effect, so a hand-edited queue degrades to a shorter one instead of a broken run
+- `unlocks` (4.3) is runtime-only: the grant an `unlock` effect writes into run state so `unlocked(id)` reads the same thing on both the Python simulator and the browser; `sanitizeState` never takes it from a blob - a shared link or save cannot hand over gates - it is rebuilt from the reader's own `meta.unlocks`, so it is absent from the serialized example above
 
 ### 2.3 Transition sequence
 
@@ -756,7 +762,8 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `macro_params` | error | macro called with the wrong number of arguments |
 | `next_targets` | error | `next`/`next if` pointing at missing nodes (folded into `invalid_links`) |
 | `contrast` | warning | authored `colour`/`background` pairs below WCAG AA ratio (computed from `named_colours` luminance) |
-| `unlock_unknown` | error | `unlock <id>` effect ids not declared in `config.yaml` `achievements:` (4.3) |
+| `unlock_unknown` | error | `unlock <id>` effect ids not declared in `config.yaml` `achievements:` or `unlocks:` (4.3) |
+| `unlocked_unknown` | error | `unlocked(id)` condition ids not declared in `config.yaml` `unlocks:` (4.3) |
 | `anchor_unknown` | error | choice `at:` naming a `/anchor` the target node lacks, or `at:` without `to:` |
 | `anchor_duplicate` | error | two `/anchor <name>` markers with the same name in one node |
 | `missing_sprites` | error | `/show` or `/expr` naming a sprite with no file in `src/sprites/`, or a value that tries to leave the folder (4.7) |
@@ -866,19 +873,25 @@ localStorage `vn-template.meta`:
 ```
 
 - `endings` - ids of finished endings; `achievements` - ids granted by the
-  `unlock` effect; `unlocks` - persistent content gates (reserved for NG+);
-  `read` - node ids whose text has fully revealed (skip stops at the first
-  node not in it); a mid-node exit-flavor pick leaves its node out of `read`
-  (the rest never showed), so skip stops there next run; `lastRun` -
-  `{path, at, title}` of the previous session, saved on unload; `playtime` -
-  seconds the tab was visible, across runs
+  `unlock` effect; `unlocks` - persistent content gates (the NG+ half):
+  `config.yaml` `unlocks:` maps id -> title, an `unlock <id>` whose id that
+  block declares writes the gate (the `achievements:` block declares the
+  badge registry instead), and `unlocked(id)` reads it at any condition
+  site; the grant persists in localStorage like the badges, so a gate
+  opened in one session stays open in every later one, and a shared link
+  never carries it; `read` - node ids whose text has fully revealed (skip
+  stops at the first node not in it); a mid-node exit-flavor pick leaves its
+  node out of `read` (the rest never showed), so skip stops there next run;
+  `lastRun` - `{path, at, title}` of the previous session, saved on unload;
+  `playtime` - seconds the tab was visible, across runs
 
-Achievement ids must be declared in `config.yaml` under `achievements:`
-(id -> title) or the build fails `unlock_unknown`. The endings gallery is
-driven by `story.json` `meta.endings` (the `end: true` nodes that are not
-exclusively call targets - a tunnel terminator is not an ending); a finishing
-is recorded when the runtime reaches an ending state with an empty call stack
-(1.9), and only on the live path.
+Ids must be declared: `achievements:` for badges, `unlocks:` for gates. An
+`unlock <id>` naming neither block fails `unlock_unknown`; an `unlocked(id)`
+naming anything outside `unlocks:` fails `unlocked_unknown`. The endings
+gallery is driven by `story.json` `meta.endings` (the `end: true` nodes that
+are not exclusively call targets - a tunnel terminator is not an ending); a
+finishing is recorded when the runtime reaches an ending state with an empty
+call stack (1.9), and only on the live path.
 
 Feeds, all from the live transition path only - replaying (Back, load,
 jump-to-step, a shared link) recomputes effects for the state blob but never
@@ -892,7 +905,9 @@ grants meta, so a shared link cannot hand over the sharer's badges:
   with a shine sweep, 4.13)
 - returning-reader recap (title-screen line: previous run's node title and
   date plus gallery/achievement counts, shown when `lastRun` exists)
-- skip-read (skip stops at first node not in `read`), NG+ unlocks (later)
+- skip-read (skip stops at first node not in `read`), unlocks list in
+  Extras (id -> title behind `???` until granted, exactly like achievements;
+  the first grant pops an `Unlocked: <title>` toast)
 
 ### 4.4 Reading surface - history jump, skip, saves (P3-B)
 

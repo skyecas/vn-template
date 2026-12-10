@@ -75,4 +75,6 @@ choices:
       to: gating-test
     - label: How do line effects meet an /if
       to: divergence-test
+    - label: How do unlocks persist
+      to: unlock-test
 ---

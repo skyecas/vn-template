@@ -729,6 +729,29 @@ where the last run stopped, and your endings and achievement counts.
 Demo: `story/achievements-test.md` (claim a badge through a tunnel, then reach an ending) and
 `story/achievements-badge.md` (the tunnel's terminator).
 
+## NG+ unlocks
+
+Alongside badges, `config.yaml` declares persistent content gates - the NG+ half of design
+4.3: finish once, keep the content. Same `unlock` effect, own registry:
+
+```yaml
+unlocks:
+    secret-door: "The secret door"
+```
+
+The declaration decides which registry takes the grant, and `unlocked(id)` reads gates back
+anywhere a condition works: choice `if:` with an optional `lock:` reason, `/if` blocks, inline
+`{unlocked(id): ...|...}` fragments, `next if:`. The grant writes `localStorage` like a badge,
+so a gate opened in one session stays open in every later one; a shared link replays its run's
+gates like any flag but never writes your meta. **Extras** lists unlocks behind `???` until
+earned, exactly like achievements, and the first grant pops an `Unlocked: <title>` toast. An id
+no block declares fails the build: `unlock_unknown` for effects, `unlocked_unknown` for
+conditions.
+
+Demo: `story/unlock-test.md` (the hall: wedge the door, reload, it is still open),
+`story/unlock-wedge.md` (the wedge moment on the way back) and `story/unlock-bonus.md` (the
+room behind it).
+
 ## Gating and prose UX
 
 A choice may carry `lock: <reason>` beside its `if:`: when that `if` is the gate that fails,
@@ -867,7 +890,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 72 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 73 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages

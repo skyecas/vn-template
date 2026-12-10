@@ -46,6 +46,7 @@ DRIVERS = {
     "thread": 27,
     "rollback": 18,
     "gating": 20,
+    "unlocks": 23,
 }
 PREREQS = {"extras2": ["extras"]}
 # drivers whose pages wait out multi-second reveals under virtual time
@@ -66,6 +67,7 @@ LONG_BUDGET = (
     "thread",
     "rollback",
     "gating",
+    "unlocks",
 )
 
 
@@ -128,9 +130,10 @@ def run_driver(
         check=False,
         capture_output=True,
         text=True,
-        # translations loads the page twice (?lang= redirect), so its virtual
-        # budget spans two documents; a full pass measures ~600s wall clock
-        timeout=660 if mode == "translations" else 180,
+        # translations loads the page twice (?lang= redirect) and unlocks
+        # twice (?phase=2 redirect), so their virtual budget spans two
+        # documents; a full pass measures ~600s wall clock
+        timeout=660 if mode in ("translations", "unlocks") else 180,
     )
     m = re.search(r'<pre id="test-out">([^<]*)', proc.stdout)
     if not m:

@@ -171,6 +171,9 @@ function emptyState() {
         picks: [],
         anchors: [],
         threads: {},
+        // persistent content gates (4.3): a fresh state takes this reader's
+        // own unlocks - blobs can never supply them (sanitizeState rebuilds)
+        unlocks: { ...(loadMeta().unlocks || {}) },
         povColours: {},
         later: [],
     };
@@ -328,7 +331,11 @@ function sanitizeState(state) {
         }
     }
 
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later };
+    // persistent content gates (4.3): never taken from a blob - a shared
+    // link or a save cannot hand over gates - only this reader's own meta
+    const unlocks = { ...(loadMeta().unlocks || {}) };
+
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -533,6 +540,10 @@ function evalCond(cond, state) {
             const thread = state.threads[cond.id];
             return Boolean(thread && thread.done);
         }
+        case "unlocked":
+            // run state, not meta: the walk and simulator.py must agree on
+            // visibility; meta only ever seeds state.unlocks (4.3)
+            return Boolean(state.unlocks && state.unlocks[cond.id]);
         case "count": {
             const hits = cond.args.filter(arg => evalCond(arg, state)).length;
             return hits >= cond.min && (cond.max === null || hits <= cond.max);
@@ -612,8 +623,10 @@ function applyEffect(effect, state) {
             break;
         }
         case "unlock":
-            // meta is outside the state blob: queue for the live path only,
+            // the gate lives in state so the walk and its mirror agree; meta
+            // is outside the state blob and queued for the live path only,
             // replay recomputes effects without granting (design 4.3)
+            state.unlocks[effect.id] = true;
             if (!replayingMeta) pendingUnlocks.push(effect.id);
             break;
         case "thread_open":
@@ -3529,15 +3542,24 @@ function grantUnlocks() {
     if (!pendingUnlocks.length) return;
     const meta = loadMeta();
     let newest = null;
+    const gates = config.unlocks || {};
+    const badges = config.achievements || {};
     for (const id of pendingUnlocks) {
-        if (!meta.achievements.includes(id)) {
-            meta.achievements.push(id);
-            newest = id;
+        let granted = false;
+        if (id in gates && !meta.unlocks[id]) {
+            // a persistent content gate (4.3): its own registry
+            meta.unlocks[id] = true;
+            granted = true;
         }
+        if (id in badges && !meta.achievements.includes(id)) {
+            meta.achievements.push(id);
+            granted = true;
+        }
+        if (granted) newest = id;
     }
     pendingUnlocks = [];
     saveMeta();
-    if (newest) showAchievementToast(newest);
+    if (newest) showGrantToast(newest);
 }
 
 // an ending only counts with an empty call stack (design 1.9/4.3)
@@ -3575,6 +3597,13 @@ function showToast(text) {
 function showAchievementToast(id) {
     const title = (config.achievements || {})[id] || id;
     showToast(`Achievement unlocked: ${title}`);
+}
+
+// a content gate announces itself as Unlocked, a badge as Achievement (4.3)
+function showGrantToast(id) {
+    const gates = config.unlocks || {};
+    if (id in gates) showToast(`Unlocked: ${gates[id]}`);
+    else showAchievementToast(id);
 }
 
 // a node counts as read once its text fully revealed on the live path; a
@@ -3632,6 +3661,21 @@ function renderExtras() {
             li.className = has ? "done" : "locked";
             li.textContent = has ? title : "???";
             alist.appendChild(li);
+        }
+    }
+
+    // content gates list exactly like badges: title behind ??? until the
+    // reader's own meta holds the grant (4.3)
+    const gates = config.unlocks || {};
+    const glist = document.getElementById("unlocks-list");
+    if (glist) {
+        glist.innerHTML = Object.keys(gates).length ? "" : '<li class="locked">none yet</li>';
+        for (const [id, title] of Object.entries(gates)) {
+            const li = document.createElement("li");
+            const has = Boolean(meta.unlocks[id]);
+            li.className = has ? "done" : "locked";
+            li.textContent = has ? title : "???";
+            glist.appendChild(li);
         }
     }
 }
@@ -3875,6 +3919,10 @@ function renderThreadsList() {
 function restoreState(restored, historyTarget, carry) {
     clearView();
     rollbackCarry = carry || null;
+    // gates only ever come from this reader's own meta (4.3): a snapshot
+    // from before a grant never closes one, a replayed shared link never
+    // opens one the reader has not earned
+    restored.unlocks = { ...(loadMeta().unlocks || {}) };
     if (!restored.path.length) {
         updateBackButton();
         updateRollbackButton();

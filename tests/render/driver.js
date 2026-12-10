@@ -643,6 +643,176 @@
             catch (e) { return {}; }
         };
 
+        // NG+ unlocks (4.3): the gate starts behind ??? in Extras, a live
+        // pick grants it, and the hall re-reads it; the reload half runs as
+        // phase 2 after a redirect, carrying this log in sessionStorage
+        async function unlocksTest() {
+            // fresh slate: this reader must not already hold the gate - the
+            // storage removal plus a cache reset is what actually clears it
+            try { localStorage.removeItem("vn-template.meta"); } catch (e) {}
+            metaCache = null;
+
+            const live = () => {
+                const nodes = document.querySelectorAll(".story-node");
+                return nodes[nodes.length - 1] || document;
+            };
+            const gated = () => [...live().querySelectorAll(".story-choice")]
+                .find(b => b.textContent.startsWith("Slip through to the other side"));
+            // one line per check: a raw slice can carry a text node's newline
+            // and split into an extra log line (the counts in DRIVERS are
+            // split lines)
+            const snip = (t, n) => t.replace(/\s+/g, " ").slice(0, n);
+
+            // pre-grant: the gate lists behind ??? like an unreached badge
+            $("title-extras").click();
+            await wait(300);
+            ck("unlocks: extras panel opens", !$("extras-panel").hidden);
+            const pre = [...$("unlocks-list").children];
+            ck("unlocks: the gate starts behind ???",
+               pre.length === 1 && pre[0].textContent === "???" && pre[0].className === "locked",
+               pre.map(li => li.textContent).join(" | "));
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+            await wait(200);
+            ck("unlocks: extras closes", $("extras-panel").hidden);
+
+            $("title-start").click();
+            for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
+            await wait(1500);
+            ck("unlocks: title dismissed", $("title-screen").hidden);
+
+            // the scratch build's scenario hub links the demo (the production
+            // story reaches it from the shared menu instead)
+            await clickChoice("Unlocks demo");
+            await waitFor(() => live().textContent.includes("persistent unlocks"));
+            ck("unlocks: the hall lands", live().textContent.includes("persistent unlocks"),
+               snip(live().textContent, 80));
+
+            // closed: the shut branch draws, the gated pick sits disabled;
+            // the /if sits deeper in the prose than the opening line, and
+            // choices only start drawing once the prose finishes
+            await waitFor(() => live().textContent.includes("The door is shut"));
+            ck("unlocks: the shut branch draws",
+               live().textContent.includes("The door is shut"),
+               snip(live().textContent, 120));
+            for (let i = 0; i < 80 && !gated(); i++) await wait(250);
+            ck("unlocks: the gated pick renders disabled",
+               !!gated() && gated().disabled, gated() ? snip(gated().textContent, 120) : "missing");
+            ck("unlocks: the lock reason sits under the label",
+               !!gated() && !!gated().querySelector(".story-lock-reason"),
+               gated() ? snip(gated().textContent, 120) : "missing");
+
+            // the grant: a live pick, its toast and the meta write
+            let wedge = null;
+            for (let i = 0; i < 80 && !wedge; i++) {
+                wedge = [...live().querySelectorAll(".story-choice")]
+                    .find(b => b.textContent.startsWith("Wedge the door open") && !b.disabled);
+                if (!wedge) await wait(250);
+            }
+            ck("unlocks: the wedge pick is offered", !!wedge,
+               wedge ? snip(wedge.textContent, 80) : "missing");
+            if (wedge) wedge.click();
+            const toast = $("achievement-toast");
+            let toastText = "";
+            for (let i = 0; i < 30 && !toastText; i++) {
+                if (!toast.hidden && toast.textContent) toastText = toast.textContent;
+                await wait(150);
+            }
+            ck("unlocks: the Unlocked toast pops",
+               /Unlocked: The secret door/.test(toastText), toastText || "(none)");
+            let granted = false;
+            for (let i = 0; i < 20 && !granted; i++) {
+                granted = (metaNow().unlocks || {})["secret-door"] === true;
+                if (!granted) await wait(150);
+            }
+            ck("unlocks: the grant persisted to meta", granted,
+               JSON.stringify(metaNow().unlocks));
+
+            // the wedging page echoes the pick, then its next: walks back
+            await waitFor(() => live().textContent.includes("The wedge bites"));
+            ck("unlocks: the wedging page arrives",
+               live().textContent.includes("The wedge bites"), snip(live().textContent, 80));
+            ck("unlocks: the echo draws the wedge pick",
+               live().textContent.includes("[Wedge the door open]"),
+               snip(live().textContent, 80));
+            for (let i = 0; i < 20 && !live().textContent.includes("The door stands open"); i++) {
+                document.body.click();
+                await wait(500);
+            }
+            ck("unlocks: the way back swaps to the open branch",
+               live().textContent.includes("The door stands open"),
+               snip(live().textContent, 120));
+            // choices draw one button at a time after the prose; wait the
+            // pick through its fade-in before judging whether it went live
+            for (let i = 0; i < 80 && !(gated() && !gated().disabled); i++) await wait(250);
+            ck("unlocks: the gated pick goes live",
+               !!gated() && !gated().disabled, gated() ? snip(gated().textContent, 120) : "missing");
+            const wedgeLive = [...live().querySelectorAll(".story-choice")]
+                .find(b => b.textContent.startsWith("Wedge the door open") && !b.disabled);
+            ck("unlocks: the wedge pick is spent", !wedgeLive,
+               wedgeLive ? snip(wedgeLive.textContent, 80) : "gone");
+        }
+
+        // phase 2: the same reader after a reload - meta outlives the
+        // session, so the gate opens from persistence alone
+        async function unlocksPhase2() {
+            try {
+                const prior = JSON.parse(sessionStorage.getItem("unlocks-log") || "[]");
+                prior.forEach(l => log.push(l));
+            } catch (e) { /* nothing carried over */ }
+
+            for (let i = 0; i < 100 && $("title-heading").textContent === ""; i++) await wait(100);
+            await wait(500);
+
+            const live = () => {
+                const nodes = document.querySelectorAll(".story-node");
+                return nodes[nodes.length - 1] || document;
+            };
+            const snip = (t, n) => t.replace(/\s+/g, " ").slice(0, n);
+
+            ck("unlocks2: the title returns after reload", visible($("title-screen")));
+            ck("unlocks2: the grant survived the reload",
+               (metaNow().unlocks || {})["secret-door"] === true,
+               JSON.stringify(metaNow().unlocks));
+
+            $("title-extras").click();
+            await wait(300);
+            ck("unlocks2: extras panel opens", !$("extras-panel").hidden);
+            const rows = [...$("unlocks-list").children];
+            ck("unlocks2: the gate lists by its full title",
+               rows.some(li => li.textContent === "The secret door" && li.className === "done"),
+               rows.map(li => li.textContent).join(" | "));
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+            await wait(200);
+
+            $("title-start").click();
+            for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
+            await wait(1500);
+            await clickChoice("Unlocks demo");
+            await waitFor(() => live().textContent.includes("persistent unlocks"));
+            // the open /if sits deeper in the prose than the opening line
+            await waitFor(() => live().textContent.includes("The door stands open"));
+            ck("unlocks2: the open branch draws from persisted meta",
+               live().textContent.includes("The door stands open"),
+               snip(live().textContent, 120));
+            // choices draw one button at a time after the prose; a live pick
+            // finishes drawing and enables, a locked one never would
+            let gated = null;
+            for (let i = 0; i < 80 && !gated; i++) {
+                gated = [...live().querySelectorAll(".story-choice")]
+                    .find(b => b.textContent.startsWith("Slip through to the other side")
+                        && !b.disabled);
+                if (!gated) await wait(250);
+            }
+            ck("unlocks2: the gated pick opens without re-granting",
+               !!gated, gated ? snip(gated.textContent, 120) : "missing");
+
+            await clickChoice("Slip through to the other side");
+            await waitFor(() => live().textContent.includes("proof the gate worked"));
+            ck("unlocks2: the room behind the gate lands",
+               live().textContent.includes("proof the gate worked"),
+               snip(live().textContent, 120));
+        }
+
         async function extrasTest() {
             // fresh slate; the playtime ticker may have cached defaults already,
             // so the removal plus a cache reset is what actually clears it
@@ -2274,6 +2444,19 @@ await clickChoice("What about when I end the story");
                 if (mode === "gating") {
                     await gatingTest();
                     emit();
+                    return;
+                }
+
+                if (mode === "unlocks") {
+                    if (new URLSearchParams(location.search).get("phase") === "2") {
+                        await unlocksPhase2();
+                        emit();
+                        return;
+                    }
+                    await unlocksTest();
+                    // phase 1's log rides across the redirect (like translations)
+                    sessionStorage.setItem("unlocks-log", JSON.stringify(log));
+                    location.search = "?driver=unlocks&phase=2";
                     return;
                 }
 

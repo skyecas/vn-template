@@ -56,6 +56,8 @@ choices:
       to: rollback-test
     - label: Gating demo
       to: gating-test
+    - label: Unlocks demo
+      to: unlock-test
 ---
 
 pick a scenario

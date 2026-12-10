@@ -88,6 +88,7 @@ def empty_state() -> dict[str, Any]:
         "picks": [],
         "anchors": [],
         "threads": {},
+        "unlocks": {},
         "povColours": {},
         "later": [],
     }
@@ -324,6 +325,8 @@ def eval_cond(cond: Any, state: dict[str, Any]) -> Any:
     if op == "thread_done":
         thread = state["threads"].get(cond["id"])
         return bool(thread and thread["done"])
+    if op == "unlocked":
+        return cond["id"] in state.get("unlocks", {})
     if op == "count":
         hits = sum(1 for arg in cond["args"] if eval_cond(arg, state))
         return hits >= cond["min"] and (cond["max"] is None or hits <= cond["max"])
@@ -402,7 +405,11 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         state["threads"].setdefault(effect["name"], {"n": 0, "done": False})["done"] = (
             True
         )
-    # unlock: meta only (design 4.3) - the state blob never carries badges
+    elif op == "unlock":
+        # badges stay meta (outside the blob), but a content gate is run
+        # state the unlocked() condition reads (4.3); a fresh session - and
+        # so every parity walk - starts with none
+        state["unlocks"][effect["id"]] = True
 
 
 def tick_later(state: dict[str, Any]) -> None:

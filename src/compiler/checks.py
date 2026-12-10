@@ -10,7 +10,7 @@ from typing import Any
 
 from yaml import safe_load
 
-from .conditions import math_names, thread_reads, walk_cond
+from .conditions import math_names, thread_reads, unlock_reads, walk_cond
 from .ir import NodeIR, VariantIR, all_nodes
 from .lexer import iter_anchor_tokens, iter_inline_choices
 from .patterns import (
@@ -2124,12 +2124,14 @@ def orphan_return(parts: dict[str, NodeIR]) -> list[VariantIR]:
 
 
 def unlock_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
-    """unlock ids not declared in config achievements (design 4.3)"""
+    """unlock ids not declared in config achievements or unlocks (design 4.3)"""
     try:
         config = safe_load(Path("config.yaml").read_text()) or {}
     except OSError:
         config = {}
-    declared = set((config.get("achievements") or {}).keys())
+    declared = set((config.get("achievements") or {}).keys()) | set(
+        (config.get("unlocks") or {}).keys()
+    )
 
     nodes = []
     for path in parts.values():
@@ -2144,6 +2146,30 @@ def unlock_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 if effect.get("op") == "unlock"
             }
             if unknown := granted - declared:
+                nodes.append(part)
+                debug(f"{part.pathname}: undeclared unlock ids: {sorted(unknown)}")
+    return nodes
+
+
+def unlocked_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """unlocked() ids not declared in config unlocks (design 4.3)
+
+    The condition reads meta.unlocks only, so a badge id is not enough -
+    gates live in their own registry.
+    """
+    try:
+        config = safe_load(Path("config.yaml").read_text()) or {}
+    except OSError:
+        config = {}
+    declared = set((config.get("unlocks") or {}).keys())
+
+    nodes = []
+    for path in parts.values():
+        for part in path.variants:
+            reads: set[str] = set()
+            for cond in [path.next_if, *variant_conds(part)]:
+                reads |= unlock_reads(cond)
+            if unknown := reads - declared:
                 nodes.append(part)
                 debug(f"{part.pathname}: undeclared unlock ids: {sorted(unknown)}")
     return nodes

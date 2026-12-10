@@ -156,7 +156,11 @@ class _CondParser:
         # desugars to presence (1.11); anything else needs a comparison
         if isinstance(lhs, str):
             return {"op": "truth", "name": lhs}
-        if isinstance(lhs, dict) and lhs.get("op") in {"cmp", "thread_done"}:
+        if isinstance(lhs, dict) and lhs.get("op") in {
+            "cmp",
+            "thread_done",
+            "unlocked",
+        }:
             return lhs
         if isinstance(lhs, dict) and lhs.get("op") == "thread":
             return {"op": "thread_open", "id": lhs["id"]}
@@ -221,6 +225,17 @@ class _CondParser:
             name = self.expect("ident")
             self.expect("rparen")
             return {"op": "thread" if value == "thread" else "thread_done", "id": name}
+        if (
+            kind == "ident"
+            and value == "unlocked"
+            and (nxt := self.peek())
+            and nxt[0] == "lparen"
+        ):
+            # call form only: a bare `unlocked` name stays a var (4.3)
+            self.take()
+            name = self.expect("ident")
+            self.expect("rparen")
+            return {"op": "unlocked", "id": name}
         if kind == "ident":
             return value
         raise CondError(f"unexpected {value!r} in {self.text!r}")
@@ -439,4 +454,11 @@ def thread_reads(cond: dict | None) -> set[str]:
         node.get("id", "")
         for node in walk_cond(cond)
         if node.get("op") in {"thread", "thread_open", "thread_done"}
+    } - {""}
+
+
+def unlock_reads(cond: dict | None) -> set[str]:
+    """every persistent unlock a condition reads (4.3); its own domain, never vars"""
+    return {
+        node.get("id", "") for node in walk_cond(cond) if node.get("op") == "unlocked"
     } - {""}

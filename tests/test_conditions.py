@@ -171,3 +171,15 @@ def test_walk_cond_reaches_sides() -> None:
 def test_cond_names() -> None:
     ast = parse_condition_str('gold >= 5 and player == "Ash" and seen')
     assert cond_names(ast) == {"gold", "player", "seen"}
+
+
+def test_unlocked_is_a_standalone_gate() -> None:
+    assert parse_condition_str("unlocked(secret-door)") == {
+        "op": "unlocked",
+        "id": "secret-door",
+    }
+
+
+def test_unlocked_bare_name_stays_a_var() -> None:
+    # the call form only: a name that happens to be `unlocked` is a var read
+    assert parse_condition_str("unlocked") == {"op": "truth", "name": "unlocked"}

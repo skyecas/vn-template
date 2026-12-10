@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from compiler.checks import (
     duplicate_choices,
     line_effect_divergence,
     list_types,
+    satisfiability,
     unknown_names,
+    unlock_unknown,
+    unlocked_unknown,
 )
 
 
@@ -303,3 +307,97 @@ Toasty.
         }
     )
     assert flagged(line_effect_divergence, parts) == []
+
+
+def write_config(text: str) -> None:
+    Path("config.yaml").write_text(text, encoding="utf-8")
+
+
+GATED = """---
+choices:
+    - label: Slip through
+      to: alpha
+      if: unlocked(secret-door)
+---
+
+The door.
+"""
+
+
+def test_unlocked_unknown_fires_when_undeclared(build_parts) -> None:
+    parts = build_parts({"alpha.md": GATED})
+    assert flagged(unlocked_unknown, parts) == ["alpha"]
+
+
+def test_unlocked_unknown_silent_when_declared(build_parts) -> None:
+    parts = build_parts({"alpha.md": GATED})
+    write_config('unlocks:\n  secret-door: "The secret door"\n')
+    assert flagged(unlocked_unknown, parts) == []
+
+
+def test_unlocked_unknown_never_reads_the_badge_registry(build_parts) -> None:
+    # the condition reads meta.unlocks only: a badge id is the wrong map,
+    # however the effect side would have accepted it
+    parts = build_parts({"alpha.md": GATED})
+    write_config('achievements:\n  secret-door: "Secret"\n')
+    assert flagged(unlocked_unknown, parts) == ["alpha"]
+
+
+def test_unlocked_unknown_covers_text_sites(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+---
+
+/if unlocked(secret-door)
+The door swings wide.
+/endif
+
+{unlocked(secret-door): open|shut}
+"""
+        }
+    )
+    assert flagged(unlocked_unknown, parts) == ["alpha"]
+
+
+def test_unlock_effect_accepts_either_registry(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+choices:
+    - label: Claim
+      to: alpha
+      effects:
+        - unlock secret-door
+---
+
+Text.
+"""
+        }
+    )
+    assert flagged(unlock_unknown, parts) == ["alpha"]  # no config at all
+    write_config('unlocks:\n  secret-door: "The secret door"\n')
+    assert flagged(unlock_unknown, parts) == []
+    write_config('achievements:\n  secret-door: "Secret"\n')
+    assert flagged(unlock_unknown, parts) == []
+
+
+def test_unlocked_gate_never_trips_satisfiability(build_parts) -> None:
+    # the solver cannot see meta (4.3): an unlocked() half must never make
+    # an otherwise reachable condition look never-true
+    parts = build_parts(
+        {
+            "alpha.md": """---
+---
+
+/set warmth = 1
+
+/choices
+- label: Warm the room
+  to: alpha
+  if: unlocked(secret-door) and warmth
+/endchoices
+"""
+        }
+    )
+    assert flagged(satisfiability, parts) == []

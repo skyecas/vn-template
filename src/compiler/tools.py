@@ -509,6 +509,8 @@ def _cond_source(cond: dict | None) -> str:
     if op in {"thread", "thread_open", "thread_done"}:
         prefix = "thread_done" if op == "thread_done" else "thread"
         return f"{prefix}({cond.get('id', '')})"
+    if op == "unlocked":
+        return f"unlocked({cond.get('id', '')})"
     if op == "cmp":
         return (
             f"{_cond_side(cond.get('lhs'))} {cond.get('cmp', '')} "

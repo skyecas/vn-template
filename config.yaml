@@ -36,6 +36,12 @@ paceMultipliers:
 achievements:
   demo-badge: "Demo badge"
 
+# persistent content gates (design 4.3): `unlock <id>` grants a declared id
+# to whichever block lists it, and `unlocked(id)` reads gates back; an id no
+# block declares fails the build
+unlocks:
+  secret-door: "The secret door"
+
 theme:
   font: "Georgia, 'Iowan Old Style', 'Times New Roman', serif"   # story text
   uiFont: "system-ui, -apple-system, 'Segoe UI', sans-serif"     # toolbar, panels, buttons
