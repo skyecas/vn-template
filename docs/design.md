@@ -795,6 +795,12 @@ The accepted warning baseline for the repo story is exactly four warnings
 locks the set, and a fifth warning means a story change moved the baseline
 along with the README.
 
+A check's detail line prints the first eight names it reports, sorted and
+deduplicated, then `... and N more` over that same set. The count runs over
+names rather than raw hits because some checks report paths: a loop check
+returns whole cycles, so one part sitting in thousands of them would claim
+thousands of extra problems in a story that has none.
+
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
 (these are design 2.x facts, pinned here so the check and the player agree):
 

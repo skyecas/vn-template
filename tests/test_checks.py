@@ -14,6 +14,7 @@ from compiler.checks import (
     unlock_unknown,
     unlocked_unknown,
 )
+from compiler.report import pretty_print_paths
 
 
 def flagged(check: Any, parts: dict[str, Any]) -> list[str]:
@@ -470,3 +471,16 @@ def test_gate_contradicting_itself_is_still_never_true(build_parts) -> None:
         }
     )
     assert flagged(satisfiability, parts) == ["alpha"]
+
+
+def test_detail_line_counts_names_rather_than_hits(capsys) -> None:
+    # a loop check returns whole paths, so the raw hits outnumber the parts
+    # a reader can act on: the "more" must not claim more than the story has
+    loops = [["a.md", "b.md"], ["b.md", "a.md"], ["a.md", "b.md"]] * 4
+    pretty_print_paths(loops, 4)
+    assert capsys.readouterr().out == "     - a.md, b.md\n"
+
+    pretty_print_paths([[f"{index}.md"] for index in range(10)])
+    assert capsys.readouterr().out == (
+        " - 0.md, 1.md, 2.md, 3.md, 4.md, 5.md, 6.md, 7.md, ... and 2 more\n"
+    )

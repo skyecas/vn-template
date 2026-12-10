@@ -27,36 +27,27 @@ def debug(msg: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def pretty_print_paths(
-    value: Any, indent: int = 0, separators: list[str] | None = None, limit: int = 8
-):
+def pretty_print_paths(value: Any, indent: int = 0, limit: int = 8) -> None:
+    """one indented detail line: the first `limit` names, then the count
+
+    Checks return hits, and some return paths rather than parts - a loop
+    check hands back whole cycles, so a single part can sit in thousands of
+    them. The cap and the count both run over the distinct names a reader
+    can act on (design 4.1), or the "more" claims more problems than the
+    story has nodes.
     """
-    Nicely prints VariantIR(s) or nested paths with custom separators per depth.
-    """
-    if separators is None:
-        separators = [", ", "; ", " - "]
-
-    def format_paths(val: Any, depth: int = 0) -> str:
-        sep = separators[depth] if depth < len(separators) else separators[-1]
-
-        if isinstance(val, VariantIR):
-            return val.filepath.name
-        elif isinstance(val, list):
-            return sep.join(sorted({format_paths(v, depth + 1) for v in val}))
-        else:
-            return str(val)
-
-    # a check can return hundreds of hits; printing them all produced a single
-    # multi-thousand character line that was impossible to read
-    extra = 0
-    if isinstance(value, list) and len(value) > limit:
-        extra = len(value) - limit
-        value = value[:limit]
-
-    formatted = format_paths(value)
-    if extra:
-        formatted += f", ... and {extra} more"
-    print(" " * indent + f" - {formatted}")
+    hits = value if isinstance(value, list) else [value]
+    names = sorted(
+        {
+            item.filepath.name if isinstance(item, VariantIR) else str(item)
+            for item in _flatten(hits)
+        }
+    )
+    extra = len(names) - limit
+    line = ", ".join(names[:limit])
+    if extra > 0:
+        line += f", ... and {extra} more"
+    print(" " * indent + f" - {line}")
 
 
 def success(text: str) -> None:
