@@ -660,23 +660,53 @@ def _cond_numeric(cond: dict | None) -> bool:
     return any(node.get("op") in {"cmp", "visits", "size"} for node in walk_cond(cond))
 
 
-def _eval_flag_cond(cond: dict, assignment: dict[str, bool]) -> bool:
-    """concrete eval over a flag assignment (names absent are stuck false)"""
+def _runtime_gates(cond: dict | None) -> list[str]:
+    """searched runtime keys a cond reads: meta gates and thread state
+
+    Each is achievable in some session (a gate can be granted, a thread
+    opened, beaten or completed), so the solver picks the state it needs
+    rather than assuming the domain away (4.3, 1.11).
+    """
+    gates: set[str] = set()
+    for node in walk_cond(cond):
+        op = node.get("op")
+        node_id = str(node.get("id", ""))
+        if op == "unlocked":
+            gates.add(f"unlocked:{node_id}")
+        elif op == "thread_open":
+            gates.add(f"thread_open:{node_id}")
+        elif op == "thread_done":
+            gates.add(f"thread_done:{node_id}")
+        elif op == "thread":
+            gates.add(f"thread:{node_id}")
+    return sorted(gates)
+
+
+def _eval_flag_cond(
+    cond: dict, assignment: dict[str, bool], gates: dict[str, bool]
+) -> bool:
+    """concrete eval over a flag assignment and searched runtime gates"""
     op = cond.get("op")
     if op == "truth":
         return assignment.get(cond.get("name", ""), False)
     if op == "not":
-        return not _eval_flag_cond(cond.get("arg") or {}, assignment)
+        return not _eval_flag_cond(cond.get("arg") or {}, assignment, gates)
     if op == "and":
-        return all(_eval_flag_cond(arg, assignment) for arg in cond.get("args", []))
+        return all(
+            _eval_flag_cond(arg, assignment, gates) for arg in cond.get("args", [])
+        )
     if op == "or":
-        return any(_eval_flag_cond(arg, assignment) for arg in cond.get("args", []))
+        return any(
+            _eval_flag_cond(arg, assignment, gates) for arg in cond.get("args", [])
+        )
     if op == "count":
         hits = sum(
-            1 for arg in cond.get("args", []) if _eval_flag_cond(arg, assignment)
+            1 for arg in cond.get("args", []) if _eval_flag_cond(arg, assignment, gates)
         )
         high = cond.get("max")
         return hits >= cond.get("min", 0) and (high is None or hits <= high)
+    if op in {"unlocked", "thread_open", "thread_done", "thread"}:
+        return gates.get(f"{op}:{cond.get('id', '')}", False)
     return True  # bad/numeric conds never disprove satisfiability
 
 
@@ -689,9 +719,15 @@ def _cond_satisfiable(cond: dict | None, maybe: set[str]) -> bool:
     names = sorted(_truth_reads(cond) & maybe)
     if len(names) > 8:
         return True  # bail out of big conjunctions rather than guess
+    gates = _runtime_gates(cond)
+    if len(names) + len(gates) > 8:
+        return True  # same bail, now across both searched domains
     for bits in itertools.product((False, True), repeat=len(names)):
-        if _eval_flag_cond(cond, dict(zip(names, bits))):
-            return True
+        assignment = dict(zip(names, bits))
+        for gate_bits in itertools.product((False, True), repeat=len(gates)):
+            gate_state = dict(zip(gates, gate_bits))
+            if _eval_flag_cond(cond, assignment, gate_state):
+                return True
     return False
 
 

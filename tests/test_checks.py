@@ -401,3 +401,72 @@ def test_unlocked_gate_never_trips_satisfiability(build_parts) -> None:
         }
     )
     assert flagged(satisfiability, parts) == []
+
+
+def test_negated_unlock_gate_is_searched_not_assumed(build_parts) -> None:
+    # a negated half opens by leaving the gate shut, so the solver searches
+    # unlocked() rather than reading it as always-true (4.3)
+    parts = build_parts(
+        {
+            "alpha.md": """---
+---
+
+/set warmth = 1
+
+/choices
+- label: Keep the draught
+  to: alpha
+  if: not unlocked(secret-door) and warmth
+/endchoices
+"""
+        }
+    )
+    assert flagged(satisfiability, parts) == []
+
+
+def test_thread_guard_still_lets_its_flag_stay_settable(build_parts) -> None:
+    # _settable_names runs without the thread bail: a flag written only
+    # behind a negated thread gate has to stay in the domain, or the flag
+    # gated on it reads never-true (1.11, 4.3)
+    parts = build_parts(
+        {
+            "alpha.md": """---
+---
+
+/choices
+- label: Warm the room
+  if: not thread(mystery)
+  then: |
+    The fire catches.
+    /set warmth
+- label: Sit in the cold
+  to: alpha
+  if: warmth
+/endchoices
+
+Brr.
+"""
+        }
+    )
+    assert flagged(satisfiability, parts) == []
+
+
+def test_gate_contradicting_itself_is_still_never_true(build_parts) -> None:
+    # the searched domain is not a blind pass: one gate read both ways in a
+    # single condition can never hold, and that stays an error (4.3)
+    parts = build_parts(
+        {
+            "alpha.md": """---
+---
+
+/set warmth = 1
+
+/choices
+- label: Impossible
+  to: alpha
+  if: warmth and unlocked(secret-door) and not unlocked(secret-door)
+/endchoices
+"""
+        }
+    )
+    assert flagged(satisfiability, parts) == ["alpha"]

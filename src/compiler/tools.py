@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import functools
 import html
-import itertools
+import math
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -17,10 +17,8 @@ from .checks import (
     STRIPPABLE_MARKERS,
     _all_reads,
     _cond_satisfiable,
-    _eval_flag_cond,
     _part_writes,
     _settable_names,
-    _truth_reads,
     all_choices,
     contrast,
     iter_conds,
@@ -363,85 +361,376 @@ def _dead_name_rows(parts: dict[str, NodeIR]) -> list[list[str]]:
     return rows
 
 
-def _numeric_wishes(cond: dict | None) -> dict[str, Any]:
-    """{var: value} and visits counts making every numeric node pass
+# polarity: making a comparison false flips it, negating a whole side flips the
+# relational pair the other way, and swapping sides flips only the relational
+# ones (a == b is the same as b == a) (4.2)
+NEGATED_CMP = {"<": ">=", "<=": ">", ">": "<=", ">=": "<", "==": "!=", "!=": "=="}
+NEGATE_SIDE = {"<": ">", ">": "<", "<=": ">=", ">=": "<="}
+SWAPPED_CMP = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+ITEM = "item"  # filler atom for a list the example only needs to be long enough
+
+
+def _fresh_state() -> dict[str, Any]:
+    return {
+        "vars": {},
+        "visits": {},
+        "bounds": {},
+        "lengths": {},
+        "atoms": {},
+        "beats": {},
+        "open": set(),
+        "done": set(),
+        "unlocks": set(),
+    }
+
+
+def _bound_value(direction: str, value: float) -> float | None:
+    """the boundary opening `... {direction} value`, None for `!=`"""
+    if direction == ">=":
+        return math.ceil(value)
+    if direction == ">":
+        return math.floor(value) + 1
+    if direction == "<=":
+        return math.floor(value)
+    if direction == "<":
+        return math.ceil(value) - 1
+    if direction == "==":
+        return value
+    return None
+
+
+def _resolve(
+    constraints: list[tuple[str, float]],
+    floor: float | None = None,
+    prefer_low: bool = False,
+) -> float | None:
+    """one value meeting every bound, or None when they contradict
+
+    `prefer_low` keeps counts at the smallest opening value (0 unless a floor
+    asks for more), so an example never claims a visit or beat it need not.
+    """
+    low: float | None = None
+    high: float | None = None
+    avoid: set[float] = set()
+    for direction, value in constraints:
+        if direction == "!=":
+            avoid.add(value)
+            continue
+        bound = _bound_value(direction, value)
+        if bound is None:
+            continue
+        if direction in {">=", ">"}:
+            low = bound if low is None else max(low, bound)
+        else:
+            high = bound if high is None else min(high, bound)
+    if low is not None and high is not None and low > high:
+        return None
+    if low is not None:
+        pick = low
+    elif high is not None and not prefer_low:
+        pick = high
+    else:
+        pick = 0.0 if floor is None else floor
+    if floor is not None:
+        pick = max(pick, floor)
+    while pick in avoid:
+        pick += 1
+    return pick
+
+
+def _count_bound(direction: str, value: float) -> int | None:
+    """the visit/beat count opening `... {direction} value`, else None"""
+    if direction == "!=":
+        return 0 if value else 1
+    bound = _bound_value(direction, value)
+    if bound is None or not float(bound).is_integer():
+        return None  # no whole count sits on that boundary
+    return max(0, int(bound))
+
+
+def _linear(node: Any) -> tuple[dict[str, float], float] | None:
+    """(coefficient per var, constant) for an affine operand, else None
+
+    A cond operand (`visited(x)`, a flag) reads as 0/1 and a second variable
+    leaves two unknowns: neither is guessed (4.16).
+    """
+    if _is_number(node):
+        return {}, float(node)
+    if isinstance(node, str):
+        return {node: 1.0}, 0.0
+    if not isinstance(node, dict) or node.get("op") != "math":
+        return None
+    lhs, rhs = _linear(node.get("lhs")), _linear(node.get("rhs"))
+    if lhs is None or rhs is None:
+        return None
+    fn = node.get("fn")
+    if fn in {"+", "-"}:
+        coef = dict(lhs[0])
+        for name, amount in rhs[0].items():
+            coef[name] = coef.get(name, 0.0) + (amount if fn == "+" else -amount)
+        return coef, lhs[1] + (rhs[1] if fn == "+" else -rhs[1])
+    if fn == "*":
+        if not lhs[0]:
+            coef = {name: amount * lhs[1] for name, amount in rhs[0].items()}
+            return coef, rhs[1] * lhs[1]
+        if not rhs[0]:
+            coef = {name: amount * rhs[1] for name, amount in lhs[0].items()}
+            return coef, lhs[1] * rhs[1]
+        return None  # two variables: not affine in one unknown
+    if rhs[1] == 0:
+        return {}, 0.0  # a zero divisor reads 0 whatever the left holds (4.16)
+    if rhs[0]:
+        return None  # dividing by a variable is not affine
+    return {name: amount / rhs[1] for name, amount in lhs[0].items()}, lhs[1] / rhs[1]
+
+
+def _constant_holds(direction: str, value: float) -> bool:
+    return {
+        ">=": value >= 0,
+        ">": value > 0,
+        "<=": value <= 0,
+        "<": value < 0,
+        "==": value == 0,
+        "!=": value != 0,
+    }.get(direction, True)
+
+
+def _wish_visits(state: dict[str, Any], node_id: str, count: int | None) -> None:
+    if count and count > 0:  # zero visits is the start state already
+        state["visits"][node_id] = max(state["visits"].get(node_id, 0), count)
+
+
+def _solve_count(
+    node: dict, state: dict[str, Any], want: bool, maybe: set[str], offset: int
+) -> dict[str, Any] | None:
+    """the arms opening a count group, rotated by `offset` when greedy fails"""
+    args = node.get("args", [])
+    low = node.get("min", 0)
+    high = node.get("max")
+    total = len(args)
+    if want:
+        if low == 0 and (high is None or high >= total):
+            return state  # whatever the arms do, the count already passes
+        if low > total:
+            return None  # more arms required than the group holds
+        true = {(offset + index) % total for index in range(low)}
+    elif high is None:
+        if low == 0:
+            return None  # no ceiling and no floor: the count never fails
+        true = set()  # all-false already fails a floor of at least one arm
+    elif low == 0:
+        if high >= total:
+            return None  # the ceiling clears the group: never fails
+        true = {(offset + index) % total for index in range(high + 1)}
+    else:
+        true = set()  # a floor of one is failed by all-false too
+    for index, arg in enumerate(args):
+        state = _solve(arg, state, index in true, maybe, offset)
+        if state is None:
+            return None
+    return state
+
+
+def _solve(
+    node: Any, state: dict[str, Any], want: bool, maybe: set[str], offset: int
+) -> dict[str, Any] | None:
+    """state parts making `node` evaluate to `want`, or None if unsolvable"""
+    if not isinstance(node, dict):
+        return None if want else state
+    op = node.get("op")
+    if op == "not":
+        return _solve(node.get("arg"), state, not want, maybe, offset)
+    if op in {"and", "or"}:
+        args = node.get("args", [])
+        if (op == "or") == bool(want):
+            # one arm is enough: the first that can do it wins, so the example
+            # carries only what a single branch needs
+            for arg in args:
+                done = _solve(arg, state, want, maybe, offset)
+                if done is not None:
+                    return done
+            return None
+        branch = want if op == "and" else not want
+        for arg in args:
+            state = _solve(arg, state, branch, maybe, offset)
+            if state is None:
+                return None
+        return state
+    if op == "count":
+        return _solve_count(node, state, want, maybe, offset)
+    if op == "truth":
+        name = str(node.get("name", ""))
+        if not want:
+            return state  # an unset name already reads false
+        if name not in maybe:
+            return None  # nothing writes it, so no session ever opens this
+        state["vars"][name] = True
+        return state
+    if op == "visits":
+        if want:
+            _wish_visits(state, str(node.get("id", "")), 1)
+        return state
+    if op == "size":
+        if want:
+            state["lengths"].setdefault(str(node.get("name", "")), []).append((">=", 1))
+        return state
+    if op in {"unlocked", "thread_open", "thread_done"}:
+        if want:
+            node_id = str(node.get("id", ""))
+            if op == "unlocked":
+                state["unlocks"].add(node_id)
+            else:
+                state["done" if op == "thread_done" else "open"].add(node_id)
+        return state
+    if op != "cmp":
+        return None if want else state
+
+    raw = str(node.get("cmp", ""))
+    lhs, rhs = node.get("lhs"), node.get("rhs")
+    if raw in {"has", "hasnt"}:
+        # membership: wish the item in (or out of) the list; an absent name
+        # already holds nothing, so a negated has needs no wish
+        atom = rhs.get("str") if isinstance(rhs, dict) else rhs
+        if isinstance(lhs, str) and isinstance(atom, str):
+            held = state["atoms"].get(lhs)
+            if (raw == "has") == want:
+                if held is None:
+                    held = state["atoms"][lhs] = []
+                if atom not in held:
+                    held.append(atom)
+            elif held and atom in held:
+                held.remove(atom)
+        return state
+    direction = raw if want else NEGATED_CMP.get(raw, raw)
+
+    visits_lhs = isinstance(lhs, dict) and lhs.get("op") == "visits"
+    visits_rhs = isinstance(rhs, dict) and rhs.get("op") == "visits"
+    if visits_lhs and _is_number(rhs):
+        _wish_visits(state, str(lhs["id"]), _count_bound(direction, float(rhs)))
+        return state
+    if visits_rhs and _is_number(lhs):
+        swapped = SWAPPED_CMP.get(direction, direction)
+        _wish_visits(state, str(rhs["id"]), _count_bound(swapped, float(lhs)))
+        return state
+
+    size_lhs = isinstance(lhs, dict) and lhs.get("op") == "size"
+    size_rhs = isinstance(rhs, dict) and rhs.get("op") == "size"
+    if size_lhs and _is_number(rhs):
+        lengths = state["lengths"].setdefault(str(lhs["name"]), [])
+        lengths.append((direction, float(rhs)))
+        return state
+    if size_rhs and _is_number(lhs):
+        swapped = SWAPPED_CMP.get(direction, direction)
+        lengths = state["lengths"].setdefault(str(rhs["name"]), [])
+        lengths.append((swapped, float(lhs)))
+        return state
+
+    thread_lhs = isinstance(lhs, dict) and lhs.get("op") == "thread"
+    thread_rhs = isinstance(rhs, dict) and rhs.get("op") == "thread"
+    if thread_lhs and _is_number(rhs):
+        state["beats"].setdefault(str(lhs["id"]), []).append((direction, float(rhs)))
+        return state
+    if thread_rhs and _is_number(lhs):
+        swapped = SWAPPED_CMP.get(direction, direction)
+        state["beats"].setdefault(str(rhs["id"]), []).append((swapped, float(lhs)))
+        return state
+
+    if isinstance(lhs, str) and isinstance(rhs, dict) and "str" in rhs:
+        if direction in {"==", "!="}:
+            state["vars"][lhs] = rhs["str"] if direction == "==" else rhs["str"] + "!"
+        return state
+    if isinstance(rhs, str) and isinstance(lhs, dict) and "str" in lhs:
+        if direction in {"==", "!="}:
+            state["vars"][rhs] = lhs["str"] if direction == "==" else lhs["str"] + "!"
+        return state
+    if isinstance(lhs, str) and _is_number(rhs):
+        state["bounds"].setdefault(lhs, []).append((direction, float(rhs)))
+        return state
+    if isinstance(rhs, str) and _is_number(lhs):
+        swapped = SWAPPED_CMP.get(direction, direction)
+        state["bounds"].setdefault(rhs, []).append((swapped, float(lhs)))
+        return state
+
+    # arithmetic sides (4.16): solve the one affine unknown to its boundary
+    sides = _linear(lhs), _linear(rhs)
+    if sides[0] is None or sides[1] is None:
+        return None if want else state
+    left, right = sides
+    coef = dict(left[0])
+    for name, amount in right[0].items():
+        coef[name] = coef.get(name, 0.0) - amount
+    const = left[1] - right[1]
+    active = {name: amount for name, amount in coef.items() if amount}
+    if not active:
+        holds = _constant_holds(direction, const)
+        return state if holds == bool(want) else None
+    if len(active) > 1:
+        return None if want else state  # two variables: not affine in one unknown
+    name, amount = next(iter(active.items()))
+    if amount < 0:
+        # dividing by a negative flips the comparison; == and != are symmetric
+        direction = NEGATE_SIDE.get(direction, direction)
+    state["bounds"].setdefault(name, []).append((direction, -const / amount))
+    return state
+
+
+def _numeric_wishes(cond: dict | None, maybe: set[str]) -> Iterator[dict[str, Any]]:
+    """vars, visits, threads and unlocks opening `cond` (4.2)
 
     Polarity matters: inside a `not` the comparisons flip, so a locked
-    `not (score >= 0)` unlocks with score = -1 rather than 0.
+    `not (score >= 0)` opens with score = -1 rather than 0. Siblings share one
+    state, so `exactly N` can force the earlier arms true and the later ones
+    false in the same pass; when that greedy arm choice fights another branch
+    the arms rotate and the caller keeps whichever candidate evaluates.
     """
-    # negating flips relational ops and equality; swapping sides flips only
-    # the relational ones (a == b is the same as b == a)
-    negated_cmp = {"<": ">=", "<=": ">", ">": "<=", ">=": "<", "==": "!=", "!=": "=="}
-    swapped_cmp = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
-    offset = {">=": 0, ">": 1, "<=": 0, "<": -1, "==": 0, "!=": 1}
-    wishes: dict[str, Any] = {}
-    visits: dict[str, int] = {}
+    for offset in range(6):
+        state = _solve(cond, _fresh_state(), True, maybe, offset)
+        if state is None:
+            continue
+        wishes = _resolve_wishes(state)
+        if wishes is not None:
+            yield wishes
 
-    def scalar(value: float) -> int | float:
-        return int(value) if isinstance(value, float) and value.is_integer() else value
 
-    def wish_visits(node_id: str, count: int) -> None:
-        if count:  # zero visits is the start state already
-            visits[node_id] = max(visits.get(node_id, 0), count)
+def _resolve_wishes(state: dict[str, Any]) -> dict[str, Any] | None:
+    """concrete vars, visits, threads and unlocks, or None if they contradict"""
+    values = state["vars"]
+    for name, constraints in state["bounds"].items():
+        value = _resolve(constraints)
+        if value is None:
+            return None
+        values[name] = _scalar(value)
+    for name, constraints in state["lengths"].items():
+        length = _resolve(constraints, floor=0.0, prefer_low=True)
+        if length is None or not float(length).is_integer():
+            return None
+        atoms = state["atoms"].get(name, [])
+        total = max(int(length), len(atoms))
+        values[name] = atoms[:total] + [ITEM] * (total - len(atoms))
+    for name, atoms in state["atoms"].items():
+        values.setdefault(name, list(atoms))
+    threads: dict[str, Any] = {}
+    for node_id in sorted(state["open"] | state["done"] | set(state["beats"])):
+        beats = _resolve(state["beats"].get(node_id, []), floor=0.0, prefer_low=True)
+        if beats is None or not float(beats).is_integer():
+            return None
+        count = int(beats)
+        done = node_id in state["done"]
+        if not count and not done and node_id not in state["open"]:
+            continue  # an absent thread reads the same (n = 0, closed)
+        if node_id in state["open"] and not done:
+            count = max(count, 1)  # a thread opens by being beaten, never at zero
+        threads[node_id] = {"n": count, "done": done}
+    return {
+        "vars": values,
+        "visits": state["visits"],
+        "threads": threads,
+        "unlocks": {node_id: True for node_id in sorted(state["unlocks"])},
+    }
 
-    def walk(node: Any, neg: bool) -> None:
-        if not isinstance(node, dict):
-            return
-        op = node.get("op")
-        if op == "not":
-            walk(node.get("arg"), not neg)
-            return
-        if op in {"and", "or", "count"}:
-            for arg in node.get("args", []):
-                walk(arg, neg)
-            return
-        if op == "visits":
-            wish_visits(str(node.get("id", "")), 0 if neg else 1)
-            return
-        if op != "cmp":
-            return
-        raw_cmp = str(node.get("cmp", ""))
-        if raw_cmp in {"has", "hasnt"}:
-            # membership: wish the item in (or out of) the list; an absent
-            # name already holds nothing, so a negated has needs no wish
-            name, atom = node.get("lhs"), node.get("rhs")
-            if isinstance(atom, dict):
-                atom = atom.get("str")
-            needs = (raw_cmp == "has") != neg
-            if needs and isinstance(name, str) and isinstance(atom, str):
-                wishes[name] = [atom]
-            return
-        direction = negated_cmp.get(raw_cmp, raw_cmp) if neg else raw_cmp
-        lhs, rhs = node.get("lhs"), node.get("rhs")
-        visits_lhs = isinstance(lhs, dict) and lhs.get("op") == "visits"
-        visits_rhs = isinstance(rhs, dict) and rhs.get("op") == "visits"
 
-        if visits_lhs and _is_number(rhs):
-            wish_visits(str(lhs["id"]), max(0, int(rhs) + offset.get(direction, 0)))
-        elif visits_rhs and _is_number(lhs):
-            name_side = swapped_cmp.get(direction, direction)
-            wish_visits(str(rhs["id"]), max(0, int(lhs) + offset.get(name_side, 0)))
-        elif isinstance(lhs, str) and isinstance(rhs, dict) and "str" in rhs:
-            if direction == "==":
-                wishes[lhs] = rhs["str"]
-            elif direction == "!=":
-                wishes[lhs] = rhs["str"] + "!"
-        elif isinstance(rhs, str) and isinstance(lhs, dict) and "str" in lhs:
-            if direction == "==":
-                wishes[rhs] = lhs["str"]
-            elif direction == "!=":
-                wishes[rhs] = lhs["str"] + "!"
-        elif isinstance(lhs, str) and _is_number(rhs) and direction in offset:
-            wishes[lhs] = scalar(rhs + offset[direction])
-        elif isinstance(rhs, str) and _is_number(lhs):
-            name_side = swapped_cmp.get(direction, direction)
-            if name_side in offset:
-                wishes[rhs] = scalar(lhs + offset[name_side])
-
-    walk(cond, False)
-    if visits:
-        wishes["visits"] = visits
-    return wishes
+def _scalar(value: float) -> int | float:
+    return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
 def _is_number(value: Any) -> bool:
@@ -452,31 +741,17 @@ def _example_state(cond: dict, maybe: set[str]) -> dict[str, Any] | None:
     """a state eval_cond accepts, for a condition locked at the start (4.2)"""
     from simulator import empty_state, eval_cond
 
-    names = sorted(_truth_reads(cond) & maybe)
-    if len(names) > 8:
-        return None  # same bail as satisfiability rather than guess
-    flags: set[str] = set()
-    found = False
-    for bits in itertools.product((False, True), repeat=len(names)):
-        assignment = dict(zip(names, bits, strict=True))
-        if _eval_flag_cond(cond, assignment):
-            flags = {name for name, ok in assignment.items() if ok}
-            found = True
-            break
-    if not found:
-        return None
-
-    wishes = _numeric_wishes(cond)
-    visits = wishes.pop("visits", {})
-    state = empty_state()
-    state["vars"] = {**{name: True for name in flags}, **wishes}
-    state["visits"] = visits
-    if not eval_cond(cond, state):
-        return None
-    example: dict[str, Any] = dict(sorted(state["vars"].items()))
-    if visits:
-        example["visits"] = visits
-    return example
+    for wishes in _numeric_wishes(cond, maybe):
+        state = empty_state()
+        state.update(wishes)
+        if not eval_cond(cond, state):
+            continue  # the solver's pick missed: no example beats a wrong one
+        example: dict[str, Any] = dict(sorted(state["vars"].items()))
+        for key in ("visits", "threads", "unlocks"):
+            if state[key]:
+                example[key] = state[key]
+        return example
+    return None
 
 
 def _cond_source(cond: dict | None) -> str:

@@ -563,9 +563,14 @@ like every other writer.
 `thread(x)` / `thread_done(x)` read nothing opens, beats or completes;
 `set_but_never_read` flags a thread written and never read;
 `satisfiability` bails on any condition mentioning a thread read (treated
-as satisfiable): the flag solver cannot see the thread domain, so
-`not thread(x)` must never be reported never-true, and losing a
-never-true verdict on a mixed cond is accepted.
+as satisfiable), so `not thread(x)` is never reported never-true and
+losing a never-true verdict on a mixed cond is accepted. The shared walk
+under it does read the runtime domains though: `unlocked(id)` and every
+thread read are searched as free gates rather than assumed, which is what
+keeps a flag written only behind a negated gate settable. That half has
+no bail of its own - `_settable_names` decides whether a name can become
+true at all, and a name it drops reads never-true at every `if:` naming
+it.
 
 **Tracker panel:** the reader-visible list of open and done threads ships as
 its own wave, 4.17; P11 is the state and the gates over it.
@@ -753,7 +758,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `unknown_names` | warning | flags/vars/`{vars}` in text that nothing sets, and `thread()`/`thread_done()` reads nothing opens or advances (replaces `unknown_flags`+`unknown_vars`; thread domain added in 1.11) |
 | `set_but_never_read` | warning | names set but never tested or displayed, threads included |
 | `line_effect_divergence` | warning | an `/if` reading a var that a later line `fx` in the same walk mutates, so entry and display can pick different branches (1.7) |
-| `satisfiability` | error | never-true conditions: `a and not a`, `exactly N` > len, flags only set behind their own negation (memoised walk over the flag/var domain; `count` nodes are cheap predicates inside it) |
+| `satisfiability` | error | never-true conditions: `a and not a`, `exactly N` > len, flags only set behind their own negation (memoised walk over the flag/var domain, with `unlocked()` reads searched as free gates, 4.3; `count` nodes are cheap predicates inside it) |
 | `chance_only_exit` | warning | `chance` on the node's only visible exit |
 | `tunnel_no_end` | error | `call` target with no path to `end:` or a `return` |
 | `orphan_return` | warning | `return` choice in a node no `call` targets |
@@ -840,8 +845,10 @@ Tool notes:
   given); asset weight = bytes of every referenced image/music/sfx file summed
   over each simulated route; reading time = story words / 200 wpm; for every
   condition that is false at the start state but satisfiable it shows an
-  example flag/var assignment that would unlock it (never-true conditions are
-  the `satisfiability` errors, not examples)
+  example state that would unlock it - flags and vars, `visits` counts, list
+  membership and length, thread progress, the `unlocks` a gate reads, and
+  linear arithmetic solved to its boundary value (4.16) - while never-true
+  conditions are the `satisfiability` errors, not examples
 - `--github` runs with the checks and prints one annotation per failing part,
   `::error` for required checks and `::warning` otherwise, keyed to the IR
   `(file, line)`; results with only a node id resolve the line through that node
@@ -887,11 +894,14 @@ localStorage `vn-template.meta`:
 
 Ids must be declared: `achievements:` for badges, `unlocks:` for gates. An
 `unlock <id>` naming neither block fails `unlock_unknown`; an `unlocked(id)`
-naming anything outside `unlocks:` fails `unlocked_unknown`. The endings
-gallery is driven by `story.json` `meta.endings` (the `end: true` nodes that
-are not exclusively call targets - a tunnel terminator is not an ending); a
-finishing is recorded when the runtime reaches an ending state with an empty
-call stack (1.9), and only on the live path.
+naming anything outside `unlocks:` fails `unlocked_unknown`. The static
+solver reads `unlocked(id)` as a free gate - searched, never assumed - so a
+negated gate beside a flag stays satisfiable rather than falsely never-true,
+while a gate contradicting itself inside one condition is still never-true.
+The endings gallery is driven by `story.json` `meta.endings` (the `end: true`
+nodes that are not exclusively call targets - a tunnel terminator is not an
+ending); a finishing is recorded when the runtime reaches an ending state with
+an empty call stack (1.9), and only on the live path.
 
 Feeds, all from the live transition path only - replaying (Back, load,
 jump-to-step, a shared link) recomputes effects for the state blob but never
@@ -1874,9 +1884,11 @@ remove spelling documents in 1.5.
 #### Tooling
 
 - `--report` renders expressions back level-4 style in its condition column
-  (parenthesized by precedence), and the example-state solver leaves a locked
-  condition with an arithmetic side without an example rather than guess a
-  value for it
+  (parenthesized by precedence), and its example-state solver solves a
+  locked condition with a linear side - one variable, affine (`a * n + b`
+  against a constant, either side) - to the boundary value that opens it;
+  a side that is not linear (two variables, a variable in a divisor, a flag
+  or `visited()` operand) still yields no example rather than guess
 - drivers: a `math` mode walks `story/expressions*.md` - initial assigns, a
   gate that opens only once the arithmetic clears, compound deltas landing
   between nodes, and a Back snapshot - and its count joins `DRIVERS`
