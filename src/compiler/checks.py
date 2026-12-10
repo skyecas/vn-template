@@ -524,6 +524,109 @@ def _part_writes(part: VariantIR) -> set[str]:
     return names
 
 
+def _fx_writes(effect: dict) -> set[str]:
+    """vars a line fx mutates right now (4.15 delays and thread ops never do)"""
+    if effect.get("after") or effect.get("op") in THREAD_EFFECT_OPS:
+        return set()
+    if "name" in effect:
+        return {effect["name"]}
+    if effect.get("op") == "roll":
+        return {effect["var"]}
+    return set()
+
+
+def _draws(lines: list) -> bool:
+    """whether any line here can put something on screen (1.7)
+
+    An fx-only subtree is the lazy-init idiom: display may pick the other
+    branch but nobody sees it, and entry already settled the state.
+    """
+    for line in lines:
+        for token in line:
+            if token["t"] == "fx":
+                continue
+            if token["t"] == "if":
+                if _draws(token["then"]) or _draws(token["else"]):
+                    return True
+                continue
+            return True  # lit, var, alt, mk, choices, input, echo, ...
+    return False
+
+
+def _walk_events(lines: list) -> Iterator[tuple[str, Any]]:
+    """(if | fx) events of one walk in source order (1.7)
+
+    Inline choice `then` blocks are skipped here: a pick walks those later,
+    each as its own domain (`_iter_choice_blocks` enumerates them).
+    """
+    for line in lines:
+        for token in line:
+            if token["t"] == "fx":
+                yield ("fx", token)
+            elif token["t"] == "if":
+                yield ("if", token)
+                yield from _walk_events(token["then"])
+                yield from _walk_events(token["else"])
+            elif token["t"] == "alt":
+                for branch in token["branches"]:
+                    yield from _walk_events(branch)
+
+
+def _iter_choice_blocks(lines: list) -> Iterator[list]:
+    """every inline choice `then` block, nested ones included (1.7)"""
+    for line in lines:
+        for token in line:
+            if token["t"] == "if":
+                yield from _iter_choice_blocks(token["then"])
+                yield from _iter_choice_blocks(token["else"])
+            elif token["t"] == "alt":
+                for branch in token["branches"]:
+                    yield from _iter_choice_blocks(branch)
+            elif token["t"] == "choices":
+                for choice in token["choices"]:
+                    if block := choice.get("then"):
+                        yield block
+                        yield from _iter_choice_blocks(block)
+
+
+def _divergent_lines(lines: list) -> bool:
+    """whether an /if here reads a var a later fx in this walk mutates (1.7)"""
+    conds: list[tuple[int, set[str]]] = []
+    writers: list[tuple[int, set[str]]] = []
+    for pos, (kind, token) in enumerate(_walk_events(lines)):
+        if kind == "if":
+            if not (_draws(token["then"]) or _draws(token["else"])):
+                continue  # an fx-only /if draws nothing to disagree about
+            if reads := _all_reads(token["cond"]):
+                conds.append((pos, reads))
+        elif writes := _fx_writes(token):
+            writers.append((pos, writes))
+    for cond_pos, reads in conds:
+        for fx_pos, writes in writers:
+            if fx_pos > cond_pos and reads & writes:
+                return True
+    return False
+
+
+def line_effect_divergence(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """an /if reading a var a later line fx mutates (design 1.7, 4.1)
+
+    Entry evaluates the /if where it stands, display against the post-entry
+    state, so the branch whose fx ran and the branch that draws can disagree.
+    Conservative: any fx after the /if counts, taken or not; each walk domain
+    (node lines, every choice `then` block) pairs only within itself.
+    """
+    nodes = []
+    for path in parts.values():
+        for part in path.variants:
+            if _divergent_lines(part.lines) or any(
+                _divergent_lines(block) for block in _iter_choice_blocks(part.lines)
+            ):
+                nodes.append(part)
+                debug(f"{part.pathname}: /if and a later line effect share a var")
+    return nodes
+
+
 def set_but_never_read(parts: dict[str, NodeIR]) -> list[VariantIR]:
     """names effects write but no condition or {var} ever reads (design 4.1)"""
     reads: set[str] = set()

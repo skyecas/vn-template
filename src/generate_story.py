@@ -43,6 +43,7 @@ from compiler.checks import (
     inescapable_looping_nodes,
     invalid_links,
     juice_config,
+    line_effect_divergence,
     list_types,
     macro_params,
     macro_recursion,
@@ -200,6 +201,11 @@ def main() -> int:
         StoryCheck(fully_conditional, "parts where every choice needs a flag", False),
         StoryCheck(unknown_names, "parts reading a name nothing sets", False),
         StoryCheck(set_but_never_read, "parts setting a name nothing reads", False),
+        StoryCheck(
+            line_effect_divergence,
+            "parts where a later line effect can flip an /if",
+            False,
+        ),
         StoryCheck(satisfiability, "parts with never-true conditions"),
         StoryCheck(
             chance_only_exit, "parts whose only visible exit rolls chance", False

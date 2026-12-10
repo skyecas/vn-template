@@ -400,6 +400,15 @@ parentheses and visit counters all combine in a single line (`/if score >= 3 and
 Conditions also work mid-sentence, picking a fragment instead of a whole line:
 `you are reading the {has_key: unlocked|locked} branch`.
 
+## Line effects and /if visibility
+
+Line effects (`/set`, `/clear`, `/roll` as whole lines) run at entry in source order, but `/if`
+visibility draws against the state entry left behind. When a `/set` sits *below* an `/if` that
+reads the same var, the branch whose effects ran and the branch that shows can disagree; the
+build warns (`line_effect_divergence`) and the fix is to put the `/set` above the `/if`. An
+`/if` whose branches hold only effects never warns - there is nothing to draw either way.
+See `story/divergence-test.md`.
+
 ## Alternate lines
 
 A brace holding branches picks one of them each visit - no flags involved, three spellings:
@@ -858,7 +867,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 71 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 72 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages
@@ -868,10 +877,12 @@ Among the warnings is `contrast`: every authored colour pair (a `/colour` marker
 `colour:` against a `/background` marker, frontmatter `background:` or the theme) has to reach
 WCAG AA's 4.5:1 against the background actually in effect, and the pair is reported with its
 file and line. The template keeps one deliberate failure as the live demo - `story/colour-test.md`
-puts `/green` on the theme background at 3.75:1. A fresh clone warns three times in all: that
+puts `/green` on the theme background at 3.75:1. A fresh clone warns four times in all: that
 `contrast` hit, `invalid_links` from the shared menu's deliberate `to: not-done` choice (the
-no-implementation demo, which the runtime answers with a placeholder page), and
-`escapable_looping_nodes` because every demo page cycles back through that same menu.
+no-implementation demo, which the runtime answers with a placeholder page),
+`escapable_looping_nodes` because every demo page cycles back through that same menu, and
+`line_effect_divergence` from `story/divergence-test.md`, whose `/set` sits below the `/if`
+that reads it.
 
 The errors include `var_types`: `vars` holds bool/number/string/list and the runtime trusts you,
 but `==`/`!=` compare strict and a string against a number reads `NaN`, so a name written as two

@@ -15,7 +15,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-BASELINE = ["Contrast", "Escapable_looping_nodes", "Invalid_links"]
+BASELINE = [
+    "Contrast",
+    "Escapable_looping_nodes",
+    "Invalid_links",
+    "Line_effect_divergence",
+]
 
 
 def test_only_the_documented_warnings_fire() -> None:

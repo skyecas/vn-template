@@ -381,7 +381,7 @@ You have {gold} coins.                            # substitution (strings too)
 
 ### 1.7 Visibility rule for `/if`
 
-Effects inside conditional lines execute in source order during entry (state evolves as the walk proceeds). Display visibility is evaluated against the post-entry state. Divergence is possible only when a line effect mutates a var that a later `/if` in the *same node* depends on; documented, accepted (rare, and the validator can warn on it later).
+Effects inside conditional lines execute in source order during entry (state evolves as the walk proceeds). Display visibility is evaluated against the post-entry state. Divergence is possible only when an `/if` (block or inline) depends on a var that a line effect *further down the same walk* mutates: the entry walk decides the branch where it stands, display decides again from the state entry left behind, so the branch whose `fx` ran and the branch that draws can disagree. One exemption is sound: an `/if` whose branches can draw nothing (fx-only, the lazy-init idiom `/if not x /set x = 0 /endif`) never warns - display picks a branch nobody sees and entry's pick already settled the state. Otherwise documented, accepted (rare); `line_effect_divergence` (4.1) warns on it, conservatively - a static read cannot know which conditional `fx` actually run, and the walk domains are separate (node entry pairs only with node-entry `fx`; an inline choice's `then` block pairs only with its own, since a choice gate never runs mid-walk).
 
 ### 1.8 Macros and includes
 
@@ -746,6 +746,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `count_range` | error | `at_least N` etc. with `N` outside `0..len` |
 | `unknown_names` | warning | flags/vars/`{vars}` in text that nothing sets, and `thread()`/`thread_done()` reads nothing opens or advances (replaces `unknown_flags`+`unknown_vars`; thread domain added in 1.11) |
 | `set_but_never_read` | warning | names set but never tested or displayed, threads included |
+| `line_effect_divergence` | warning | an `/if` reading a var that a later line `fx` in the same walk mutates, so entry and display can pick different branches (1.7) |
 | `satisfiability` | error | never-true conditions: `a and not a`, `exactly N` > len, flags only set behind their own negation (memoised walk over the flag/var domain; `count` nodes are cheap predicates inside it) |
 | `chance_only_exit` | warning | `chance` on the node's only visible exit |
 | `tunnel_no_end` | error | `call` target with no path to `end:` or a `return` |
@@ -776,10 +777,11 @@ Plot threads (1.11) add no checks either: `unknown_names` and
 condition mentioning a thread read, and the var-domain collectors skip
 thread ops by construction; the total stays 66.
 
-The accepted warning baseline for the repo story is exactly three warnings
-(`contrast`, `invalid_links`, `escapable_looping_nodes` - 7 lists the causes);
-`tests/test_baseline.py` locks the set, and a fourth warning means a story
-change moved the baseline along with the README.
+The accepted warning baseline for the repo story is exactly four warnings
+(`contrast`, `invalid_links`, `escapable_looping_nodes`,
+`line_effect_divergence` - 7 lists the causes); `tests/test_baseline.py`
+locks the set, and a fifth warning means a story change moved the baseline
+along with the README.
 
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
 (these are design 2.x facts, pinned here so the check and the player agree):
@@ -1560,9 +1562,10 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
 - coverage: the effect grammar (`parse_effect`), the condition grammar
   (four levels, desugars, bad-node handling), frontmatter desugars, spot
   checks over the registry (`duplicate_choices`, `list_types`,
-  `unknown_names`), `var_types` (4.5), and the accepted warning baseline -
-  only `contrast`, `invalid_links` and `escapable_looping_nodes` may fire
-  (design 7)
+  `unknown_names`), the `line_effect_divergence` pairing (1.7), `var_types`
+  (4.5), and the accepted warning baseline -
+  only `contrast`, `invalid_links`, `escapable_looping_nodes` and
+  `line_effect_divergence` may fire (design 7)
 
 #### Mirror parity (`tests/test_parity.py`, `tests/js/parity_run.mjs`)
 
@@ -2028,10 +2031,11 @@ section.
 ## 7. Verification (every wave)
 
 1. `ruff check src/ tests/ && ruff format --check src/ tests/`
-2. Generator: exit 0 with only the three baseline warnings the README's Checks
+2. Generator: exit 0 with only the four baseline warnings the README's Checks
    section records - `contrast` (colour-test's deliberate `/green`),
-   `invalid_links` (the menu's `not-done` demo link), and
-   `escapable_looping_nodes` (the shared-menu hub)
+   `invalid_links` (the menu's `not-done` demo link),
+   `escapable_looping_nodes` (the shared-menu hub) and
+   `line_effect_divergence` (divergence-test's `/set` below its `/if`)
 3. Render battery: `setup_build.py`, `static_test.py` and every mode in
    `run_drivers.py`'s `DRIVERS` (CI runs the matrix per mode)
 4. Headless Chromium screenshots for every new demo effect

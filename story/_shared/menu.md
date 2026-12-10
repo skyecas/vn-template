@@ -73,4 +73,6 @@ choices:
       to: weave-test
     - label: How do choices gate and echo
       to: gating-test
+    - label: How do line effects meet an /if
+      to: divergence-test
 ---
