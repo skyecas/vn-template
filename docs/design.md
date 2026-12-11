@@ -1628,6 +1628,9 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   stdout marker and artefact, and a second pairs a saved `story.json` with
   `--diff`. `--watch` (a port and a rebuild loop) and `-DEBUG` (a print
   switch) are the two left out
+- `tests/test_play.py` drives the terminal player (4.2) through one scripted
+  session - a pick, `back`, `state`, `save`/`load` and two bad inputs -
+  because the only honest way to cover an interactive prompt is to answer it
 
 #### Mirror parity (`tests/test_parity.py`, `tests/js/parity_run.mjs`)
 
