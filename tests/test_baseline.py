@@ -5,6 +5,9 @@ deliberate /green), invalid_links (the menu's not-done demo link),
 escapable_looping_nodes (the shared-menu hub) and line_effect_divergence
 (divergence-test's /set below its /if). A fifth warning means a story
 change moved the baseline and the README's Checks section with it.
+
+Two further tests pin design to the same numbers: 4.1's stated registry
+size and design 7's own list of the accepted warnings.
 """
 
 from __future__ import annotations
@@ -58,4 +61,32 @@ def test_readme_records_the_registry_size(build_output: str) -> None:
     assert totals == {int(readme.group(1))}, (
         f"registry reports {sorted(totals)} but README says {readme.group(1)}; "
         "update README's Checks section"
+    )
+
+
+def test_design_records_the_registry_size(build_output: str) -> None:
+    # 4.1 states the total once, in prose; the runner's own `index/total`
+    # lines are what that sentence describes
+    totals = {int(total) for total in re.findall(r"\d+/(\d+) [A-Z]", build_output)}
+    design = (ROOT / "docs/design.md").read_text(encoding="utf-8")
+    stated = re.search(r"registry holds \*\*(\d+) checks\*\*", design)
+    assert stated, "design 4.1 no longer states the registry size"
+    assert totals == {int(stated.group(1))}, (
+        f"registry reports {sorted(totals)} but design 4.1 says "
+        f"{stated.group(1)}; update the 4.1 sentence"
+    )
+
+
+def test_design_section_7_names_the_same_baseline() -> None:
+    # design 7 step 3 lists the accepted warnings in backticks, lowercased;
+    # it is the same list README's Checks section and BASELINE record
+    design = (ROOT / "docs/design.md").read_text(encoding="utf-8")
+    section = design.split("## 7. Verification", 1)
+    assert len(section) == 2, "design 7 (Verification) is gone"
+    step = re.search(r"3\. Generator:(.*?)4\. Render battery", section[1], re.DOTALL)
+    assert step, "design 7 no longer has its generator step"
+    named = set(re.findall(r"`([a-z][a-z_]*)`", step.group(1)))
+    assert named == {name.lower() for name in BASELINE}, (
+        f"design 7 names {sorted(named)} but the baseline is {sorted(BASELINE)}; "
+        "keep design 7, README and BASELINE on one list"
     )

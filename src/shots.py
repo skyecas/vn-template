@@ -21,6 +21,8 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from simulator import empty_state
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 OUT_DIR = SRC / "images" / "endings"
@@ -42,20 +44,11 @@ def find_browser() -> str | None:
 
 def state_blob(node_id: str) -> str:
     """A v2 state that lands straight on the ending node (design 2.2)"""
-    payload = {
-        "v": 2,
-        "path": [node_id],
-        "variants": [0],
-        "vars": {},
-        "visits": {},
-        "used": [],
-        "rng": {"seed": 1, "n": 0},
-        "call": [],
-        "resume": [],
-        "inline": [],
-        "anchors": [],
-        "povColours": {},
-    }
+    # the simulator's own schema, so a key added there reaches the capture
+    payload = empty_state()
+    payload["path"] = [node_id]
+    payload["variants"] = [0]
+    payload["rng"] = {"seed": 1, "n": 0}
     raw = base64.b64encode(json.dumps(payload).encode()).decode()
     # quote it: a raw "+" in the query string decodes to a space and corrupts
     # the base64 before atob ever sees it

@@ -897,8 +897,12 @@ Tool notes:
 - `shots.py` serves the repo root on a loopback port (the page's
   `../config.yaml` fallback resolves against it), loads each `meta.endings`
   id with a `?state=` blob and screenshots it headless (`CHROME` env
-  overrides the browser binary); the thumbnails are committed, so rerun it
-  after retitling or rewriting an ending
+  overrides the browser binary); the blob is the simulator's `empty_state()`
+  with `path`/`variants` aimed at the ending and `rng` seeded, so a key
+  added to the state schema cannot go missing from a capture, and it is
+  URL-quoted so base64's `+` never decodes to a space in the query; the
+  thumbnails are committed, so rerun it after retitling or rewriting an
+  ending
 
 ### 4.3 Runtime meta (P3)
 
@@ -2100,7 +2104,7 @@ section.
 1. `ruff check src/ tests/ && ruff format --check src/ tests/`
 2. Unit suite: `python3 -m pytest tests/` - checks, conditions, effects, the
    baseline and registry-size locks, the sandboxed CLI flags, the terminal
-   player and the mirror parity run
+   player, the gallery screenshot helper and the mirror parity run
 3. Generator: exit 0 with only the four baseline warnings the README's Checks
    section records - `contrast` (colour-test's deliberate `/green`),
    `invalid_links` (the menu's `not-done` demo link),
