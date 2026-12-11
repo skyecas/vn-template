@@ -1479,10 +1479,21 @@ def unreachable_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:
 
 
 def looping_nodes(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
+    """every distinct cycle a walk can make, in canonical rotation (4.1)
+
+    Both loop checks filter this same list, so the walk runs once per build;
+    the canonical forms are held in a set because a dense menu produces tens
+    of thousands of cycles over a handful of parts.
+    """
+    cached = getattr(looping_nodes, "_cache", None)
+    if cached is not None and cached[0] is parts:
+        return cached[1]
+
     loops: list[list[VariantIR]] = []
     # dense menus make the walkable paths explode combinatorially; stop after
-    # a generous budget so validation always finishes (small stories finish
-    # long before the cap, so their output is unaffected)
+    # a generous budget so validation always finishes. The cap bounds the
+    # work, not the answer: only a part this walk reaches before it runs out
+    # can be reported, so a story big enough to exhaust it may under-report
     budget = 50_000
 
     def depth_search(node: VariantIR, ancestors: list[VariantIR] | None = None) -> None:
@@ -1518,7 +1529,7 @@ def looping_nodes(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
 
     def canonical_looping(
         loop: list[VariantIR],
-    ) -> tuple[list[VariantIR], list[str]]:
+    ) -> tuple[list[VariantIR], tuple[str, ...]]:
         names = [part.pathname for part in loop]
         # the loop closes on itself, trim everything before the first repeat
         start = names.index(names[-1])
@@ -1529,16 +1540,17 @@ def looping_nodes(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
         # rotate so every entry point of the same loop collapses to one form
         rotations = [tuple(names[i:] + names[:i]) for i in range(len(names))]
         best = rotations.index(min(rotations))
-        return loop[best:] + loop[:best], names[best:] + names[:best]
+        return loop[best:] + loop[:best], rotations[best]
 
     unique: list[list[VariantIR]] = []
-    unique_name: list[list[str]] = []
+    seen: set[tuple[str, ...]] = set()
     for loop in loops:
         this_loop, this_name = canonical_looping(loop)
-        if this_name not in unique_name:
+        if this_name not in seen:
+            seen.add(this_name)
             unique.append(this_loop)
-            unique_name.append(this_name)
 
+    looping_nodes._cache = (parts, unique)
     return unique
 
 

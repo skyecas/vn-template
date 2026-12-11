@@ -801,6 +801,18 @@ names rather than raw hits because some checks report paths: a loop check
 returns whole cycles, so one part sitting in thousands of them would claim
 thousands of extra problems in a story that has none.
 
+The two loop checks share one walk. `looping_nodes` searches every path
+from every start node for a cycle, trims each hit to the first repeat and
+rotates it to its smallest spelling so every entry point of the same loop
+collapses to one form, then keeps the first of each form; the escapable
+and inescapable checks filter that same list, so the walk is memoised on
+the parts dict the way `_nodes_reaching_end` already is, and the canonical
+forms are compared through a set - a dense menu yields tens of thousands of
+cycles over a handful of parts, and a list membership there cost more than
+the whole rest of the build. The walk stops after 50 000 steps so a dense
+graph cannot hang the build; the cap bounds the work rather than the
+answer, so only a part the walk reached before it can be reported.
+
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
 (these are design 2.x facts, pinned here so the check and the player agree):
 

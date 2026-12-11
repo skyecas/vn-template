@@ -7,8 +7,11 @@ from typing import Any
 
 from compiler.checks import (
     duplicate_choices,
+    escapable_looping_nodes,
+    inescapable_looping_nodes,
     line_effect_divergence,
     list_types,
+    looping_nodes,
     satisfiability,
     unknown_names,
     unlock_unknown,
@@ -484,3 +487,67 @@ def test_detail_line_counts_names_rather_than_hits(capsys) -> None:
     assert capsys.readouterr().out == (
         " - 0.md, 1.md, 2.md, 3.md, 4.md, 5.md, 6.md, 7.md, ... and 2 more\n"
     )
+
+
+def test_loop_walk_is_shared_by_the_two_loop_checks(build_parts) -> None:
+    # one walk per parts dict rather than one per check: the pair filters the
+    # same canonical cycles, and a cycle only one side can leave is a real
+    # split (4.1)
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+choices:
+    - label: Around
+      to: beta
+    - label: Done
+      to: end
+---
+
+Alpha.
+""",
+            "beta.md": """---
+choices:
+    - label: Back
+      to: alpha
+---
+
+Beta.
+""",
+            "end.md": """---
+end: true
+---
+
+End.
+""",
+            "delta.md": """---
+start: true
+choices:
+    - label: Around
+      to: epsilon
+---
+
+Delta.
+""",
+            "epsilon.md": """---
+choices:
+    - label: Back
+      to: delta
+---
+
+Epsilon.
+""",
+        }
+    )
+    loops = looping_nodes(parts)
+    assert loops, "both cycles have to be found"
+    assert looping_nodes(parts) is loops
+
+    escapable = escapable_looping_nodes(parts)
+    inescapable = inescapable_looping_nodes(parts)
+    assert len(escapable) + len(inescapable) == len(loops)
+    assert {part.pathname for loop in escapable for part in loop} == {"alpha", "beta"}
+    assert {part.pathname for loop in inescapable for part in loop} == {
+        "delta",
+        "epsilon",
+    }
