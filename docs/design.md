@@ -736,7 +736,9 @@ EffectIR  : Set | Clear | Assign | Add | Roll | Fair | Append | Remove | Unlock
 Pools expand into generated `ChoiceIR` at the end of load (1.10): storylet
 choices prepend the variant's list, weight-sorted, `once: true`.
 
-Every IR node carries `(file, line)`.
+Every IR node carries `(file, line)`. Expanded lines also carry the file they
+came from and the `{{...}}` line that pulled them in, so a diagnostic can name
+both ends of a macro chain (1.8).
 
 ### 3.3 Diagnostics
 
@@ -815,6 +817,13 @@ deduplicated, then `... and N more` over that same set. The count runs over
 names rather than raw hits because some checks report paths: a loop check
 returns whole cycles, so one part sitting in thousands of them would claim
 thousands of extra problems in a story that has none.
+
+Marker and metadata checks report located messages rather than parts - one
+`story/<file>.md:<line>: <problem>` per hit, carrying the `(via ...)` origin
+chain when the line was spliced in from a macro (1.8), the shape `contrast`,
+`scene_values` and `juice_config` already use. The detail line prints those
+messages as the names, and `--github` annotates the exact line instead of
+the node's first line.
 
 The two loop checks share one walk. `looping_nodes` searches every path
 from every start node for a cycle, trims each hit to the first repeat and
@@ -1854,7 +1863,7 @@ Each entry queues its `effects:` for `in:` turns when the node is entered, along
 |---|---|---|
 | `delayed_effects` | error | a `/after` or frontmatter `after:` delay of 0 turns, or an `in:` that is not an integer |
 
-- A malformed `/after` line - no count, no effect - never matches its pattern and fails as `unknown_markers` with the line printed; an effect inside it that does not parse fails at lex time as `line N: cannot parse effect ...`, the same net a bad `/set` falls into
+- A malformed `/after` line - no count, no effect - never matches its pattern and fails as `unknown_markers` with the line printed; an effect inside it that does not parse fails at lex time as `story/<file>.md:N: cannot parse effect ...`, the same net a bad `/set` falls into
 - Frontmatter shape (a list of `{in, effects}` whose effects parse) raises at load like `sets:`; the check owns the numbers and reports them located, at the `/after` line or at the `after:` key's line, the way `contrast` does
 - A queued write joins `iter_fx` and `part.effects` like any other, so a name only a delayed effect writes still counts as written, and one nothing reads still warns
 

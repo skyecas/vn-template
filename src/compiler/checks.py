@@ -1679,6 +1679,21 @@ def abnormal_paths(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
     return [path for path in all_paths if abs(len(path) - average_path) > 1]
 
 
+def _located(part: VariantIR, index: int, line_no: int) -> str:
+    """`story/x.md:12`, or the macro chain when the line was spliced in (1.8)
+
+    The line numbers on `src` are the origin file's own, so a marker written
+    inside a macro reports the macro's file and line plus the `{{...}}` line
+    in the part that pulled it in.
+    """
+    origin = part.origins[index] if index < len(part.origins) else part.filepath
+    via = part.vias[index] if index < len(part.vias) else None
+    where = f"{origin}:{line_no}"
+    if via and origin != part.filepath:
+        where = f"{where} (via {via[0]}:{via[1]})"
+    return where
+
+
 def unknown_markers(parts: dict[str, NodeIR]) -> list[str]:
     """unknown markers, each with the line it sat on and its origin chain
 
@@ -1702,13 +1717,7 @@ def unknown_markers(parts: dict[str, NodeIR]) -> list[str]:
                 if not markers:
                     continue
 
-                origin = (
-                    part.origins[index] if index < len(part.origins) else part.filepath
-                )
-                via = part.vias[index] if index < len(part.vias) else None
-                where = f"{origin}:{line_no}"
-                if via and origin != part.filepath:
-                    where = f"{where} (via {via[0]}:{via[1]})"
+                where = _located(part, index, line_no)
                 hits.append(f"{where}: unknown marker {', '.join(markers)}")
                 debug(f"{where}: unknown marker {', '.join(markers)}")
 
@@ -1719,8 +1728,8 @@ def command_metadata(
     parts: dict[str, NodeIR],
     regex: re.Pattern[str] = META_COLOUR_PATTERN,
     property: str = "colour",
-) -> list[VariantIR]:
-    nodes = []
+) -> list[str]:
+    hits = []
 
     for path in parts.values():
         for part in path.variants:
@@ -1728,10 +1737,11 @@ def command_metadata(
             if not match:
                 continue
             if not isinstance(match, str) or not regex.match(match):
-                debug(f"{part.pathname}: has invalid metadata pattern")
-                nodes.append(part)
+                where = f"{part.filepath}:{_frontmatter_line(part, property)}"
+                hits.append(f"{where}: bad {property} metadata {match!r}")
+                debug(f"{where}: has invalid metadata pattern")
 
-    return nodes
+    return hits
 
 
 def commands_in_text(
@@ -1739,99 +1749,96 @@ def commands_in_text(
     regex: re.Pattern[str] = META_COLOUR_PATTERN,
     allow_multiple: bool = False,
     only: bool = False,
-) -> list[VariantIR]:
-    nodes = []
+) -> list[str]:
+    hits = []
 
     for path in parts.values():
         for part in path.variants:
-            for line in part.text.splitlines():
-                stripped = line.strip()
+            for index, (line_no, raw) in enumerate(part.src):
+                stripped = raw.strip()
                 if not stripped:
                     continue
 
                 markers = regex.findall(stripped)
+                problem = None
                 if not allow_multiple and len(markers) > 1:
-                    debug(f"{part.pathname}: has more than one marker")
-                    nodes.append(part)
-                    break
+                    problem = "more than one marker on a line"
+                elif markers and not stripped.startswith("/"):
+                    problem = "markers must start the line"
+                elif markers and only and regex.sub("", stripped).strip():
+                    problem = "other text on an exclusive marker line"
+                if problem is None:
+                    continue
 
-                if markers and not stripped.startswith("/"):
-                    debug(f"{part.pathname}: has markers not at the start of the text")
-                    nodes.append(part)
-                    break
+                where = _located(part, index, line_no)
+                hits.append(f"{where}: {problem}")
+                debug(f"{where}: {problem}")
+                break  # one row per part, at its first bad line
 
-                if markers and only and regex.sub("", stripped).strip():
-                    debug(
-                        f"{part.pathname}: has other markers despite being "
-                        "an exclusive line"
-                    )
-                    nodes.append(part)
-                    break
-
-    return nodes
+    return hits
 
 
-def colour_metadata(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def colour_metadata(parts: dict[str, NodeIR]) -> list[str]:
     return command_metadata(parts, META_COLOUR_PATTERN, "colour")
 
 
-def colour_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def colour_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, COLOUR_PATTERN)
 
 
-def pace_metadata(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def pace_metadata(parts: dict[str, NodeIR]) -> list[str]:
     return command_metadata(parts, META_PACE_PATTERN, "pace")
 
 
-def pace_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def pace_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, PACE_PATTERN)
 
 
-def effect_metadata(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def effect_metadata(parts: dict[str, NodeIR]) -> list[str]:
     return command_metadata(parts, META_EFFECT_PATTERN, "effect")
 
 
-def effect_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def effect_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, EFFECT_PATTERN, allow_multiple=True)
 
 
-def pov_metadata(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def pov_metadata(parts: dict[str, NodeIR]) -> list[str]:
     return command_metadata(parts, META_POV_PATTERN, "pov")
 
 
-def pov_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def pov_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, POV_PATTERN)
 
 
-def message_metadata(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def message_metadata(parts: dict[str, NodeIR]) -> list[str]:
     return command_metadata(parts, META_MESSAGE_PATTERN, "messagepov")
 
 
-def message_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def message_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, MESSAGE_PATTERN)
 
 
-def message_title_metadata(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def message_title_metadata(parts: dict[str, NodeIR]) -> list[str]:
     return command_metadata(parts, META_MESSAGE_TITLE_PATTERN, "messagetitle")
 
 
-def message_title_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def message_title_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, MESSAGE_TITLE_PATTERN, only=True)
 
 
-def weather_metadata(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def weather_metadata(parts: dict[str, NodeIR]) -> list[str]:
     return command_metadata(parts, META_WEATHER_PATTERN, "weather")
 
 
-def weather_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def weather_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, WEATHER_PATTERN, only=True)
 
 
-def background_metadata(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def background_metadata(parts: dict[str, NodeIR]) -> list[str]:
     return command_metadata(parts, META_COLOUR_PATTERN, "background")
 
 
-def background_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def background_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, BACKGROUND_COLOUR_PATTERN, only=True)
 
 
@@ -1977,15 +1984,15 @@ def contrast(parts: dict[str, NodeIR]) -> list[str]:
     return hits
 
 
-def pause_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def pause_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, PAUSE_PATTERN, only=True)
 
 
-def background_effect_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def background_effect_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, BACKGROUND_EFFECTS_PATTERN, only=True)
 
 
-def sfx_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
+def sfx_markers(parts: dict[str, NodeIR]) -> list[str]:
     return commands_in_text(parts, SFX_PATTERN, only=True)
 
 
