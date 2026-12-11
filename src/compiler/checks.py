@@ -1602,56 +1602,72 @@ def inescapable_looping_nodes(
 
 
 def abnormal_paths(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
+    """every complete route more than one node off the average route (4.1)
+
+    The prefix is carried down as a tuple so a visit appends one name rather
+    than rebuilding them all, and a part's exits are resolved once per name
+    rather than once per visit - both run tens of thousands of times on a
+    dense story.
+    """
     all_paths: list[list[VariantIR]] = []
-    visited_paths: set[tuple[str]] = set()
+    visited_paths: set[tuple[str, ...]] = set()
     # same budget idea as looping_nodes: generous enough that small stories
     # enumerate completely, finite so a dense graph cannot hang the build
     budget = 50_000
 
-    def traverse(node: VariantIR, path: list[VariantIR] | None = None):
+    exits: dict[str, list[str]] = {}
+    endings: dict[str, bool] = {}
+
+    def exits_from(name: str) -> list[str]:
+        """every walkable target under this part, in variant then choice order"""
+        if name not in exits:
+            exits[name] = [
+                target
+                for variant in parts[name].variants
+                for choice in all_choices(variant)
+                for target in choice_edges(choice)
+                if target in parts
+            ]
+        return exits[name]
+
+    def can_finish(name: str) -> bool:
+        """an ending, or a part whose choices all dangle - a route stops here"""
+        if name not in endings:
+            part = parts[name]
+            endings[name] = part.is_end or not exits_from(name)
+        return endings[name]
+
+    def traverse(
+        node: VariantIR,
+        path: tuple[VariantIR, ...] = (),
+        names: tuple[str, ...] = (),
+    ) -> None:
         nonlocal budget
         if budget <= 0:
             return
         budget -= 1
-        path = path or []
-        new_path = path + [node]
-        pathnames = tuple(p.pathname for p in new_path)
+        new_path = path + (node,)
+        new_names = names + (node.pathname,)
 
         # the path found is way too long.
         if len(path) > 5 * len(parts):
             return
 
-        if pathnames in visited_paths:
+        if new_names in visited_paths:
             return
-        visited_paths.add(pathnames)
+        visited_paths.add(new_names)
 
-        this_part = parts[node.pathname]
-
-        has_valid_choices = any(
-            any(
-                target in parts
-                for choice in all_choices(variant)
-                for target in choice_edges(choice)
-            )
-            for variant in this_part.variants
-        )
-
-        if this_part.is_end or not has_valid_choices:
-            all_paths.append(new_path)
+        if can_finish(node.pathname):
+            all_paths.append(list(new_path))
             return
 
-        for variant in this_part.variants:
-            for choice in all_choices(variant):
-                for target in choice_edges(choice):
-                    if target not in parts:
-                        continue
+        for target in exits_from(node.pathname):
+            # skip if we're not revisitin
+            if target in new_names and not parts[target].revisit:
+                continue
 
-                    # skip if we're not revisitin
-                    if target in pathnames and not parts[target].revisit:
-                        continue
-
-                    for next_variant in parts[target].variants:
-                        traverse(next_variant, new_path)
+            for next_variant in parts[target].variants:
+                traverse(next_variant, new_path, new_names)
 
     for start in starting_nodes(parts):
         traverse(start)

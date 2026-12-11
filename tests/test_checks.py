@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from compiler.checks import (
+    abnormal_paths,
     duplicate_choices,
     escapable_looping_nodes,
     inescapable_looping_nodes,
@@ -551,3 +552,77 @@ Epsilon.
         "delta",
         "epsilon",
     }
+
+
+def test_abnormal_paths_drops_the_routes_near_the_average(build_parts) -> None:
+    # every complete route is enumerated, the average length taken over them,
+    # and only the routes more than one node away come back (4.1)
+    parts = build_parts(
+        {
+            "start.md": """---
+start: true
+choices:
+    - label: Short
+      to: end
+    - label: Long
+      to: l1
+    - label: Middle
+      to: m1
+---
+
+Go.
+""",
+            "l1.md": """---
+choices:
+    - label: On
+      to: l2
+---
+
+One.
+""",
+            "l2.md": """---
+choices:
+    - label: On
+      to: l2b
+---
+
+Two.
+""",
+            "l2b.md": """---
+choices:
+    - label: On
+      to: end
+---
+
+Three.
+""",
+            "m1.md": """---
+choices:
+    - label: On
+      to: m2
+---
+
+Mid one.
+""",
+            "m2.md": """---
+choices:
+    - label: On
+      to: end
+---
+
+Mid two.
+""",
+            "end.md": """---
+end: true
+---
+
+Done.
+""",
+        }
+    )
+    # lengths 2, 4 and 5 average 3.67, so only the 4-node middle route sits
+    # within one node of that average and gets dropped
+    assert [[p.pathname for p in path] for path in abnormal_paths(parts)] == [
+        ["start", "end"],
+        ["start", "l1", "l2", "l2b", "end"],
+    ]

@@ -813,6 +813,13 @@ the whole rest of the build. The walk stops after 50 000 steps so a dense
 graph cannot hang the build; the cap bounds the work rather than the
 answer, so only a part the walk reached before it can be reported.
 
+`abnormal_paths` walks the same way - every complete route from a start,
+deduplicated by its full node sequence under the same cap - then averages
+the route lengths and returns the routes more than one node off that
+average. It resolves a part's exits once per name and carries the prefix
+down as a tuple, because rebuilding either per visit cost more than the
+rest of the check put together.
+
 `contrast` pairing mirrors the renderer, per variant over the expanded `src` lines
 (these are design 2.x facts, pinned here so the check and the player agree):
 
