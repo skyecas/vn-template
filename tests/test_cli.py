@@ -93,6 +93,7 @@ def test_report_covers_every_section_it_advertises(build) -> None:
         "Reading time",
         "Asset weight per route",
         "Locked conditions and example states",
+        "Locked choices",
     ):
         assert heading in page, heading
     # the example-state solver never gives up on a lockable condition (4.2)

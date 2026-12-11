@@ -39,8 +39,8 @@ edges carry their labels, `next` edges are dashed, calls are bold, returns dotte
 "return to caller" node, and end nodes are boxed. `--report` writes `src/report.html`, a static
 page with the simulation outcome shares, branch heat (how often each choice was picked), reading
 time at 200 wpm, asset weight per simulated route, variables set but never read, contrast
-failures, and every condition that is locked at the start with an example state that unlocks it;
-combine with `--sim N` to change the walk count. `--github` prints one annotation per failing
+failures, every condition that is locked at the start with an example state that unlocks it, and
+every `lock:`-ed choice with the reason it shows; combine with `--sim N` to change the walk count. `--github` prints one annotation per failing
 part keyed to the source file and line, so CI (and the GitHub files view) shows exactly where
 each failure lives. `--watch [port]` (default 8000) serves `src/` with automatic rebuilds on
 changes to `story/`, `config.yaml` or `src/named_colours`, pushes a live reload over SSE when

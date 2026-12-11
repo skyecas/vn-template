@@ -854,7 +854,7 @@ Final count lands in the README at implementation time.
 |---|---|
 | `--sim N` | seeded random walks over the compiled artifact: unreached nodes, ending distribution, dead-end walks, choice pick heat |
 | `--dot` | `story.dot` (Graphviz) + `story.mmd` (Mermaid): node graph with choice edges, `next` edges dashed, end nodes boxed |
-| `--report` | `report.html`: sim stats, branch heat, **asset weight per route**, reading time, set-but-never-read, contrast failures, and for every unsatisfiable/locked condition an **example state that would unlock it** |
+| `--report` | `report.html`: sim stats, branch heat, **asset weight per route**, reading time, set-but-never-read, contrast failures, for every unsatisfiable/locked condition an **example state that would unlock it**, and every `lock:`-ed choice with the reason it shows (4.4) |
 | `play.py` | interactive terminal player over the same artifact: numbered choices, `back`, `state`, `save`/`load`; shares the simulator with `--sim` |
 | `--watch` | file watcher -> rebuild -> live-reload: a small built-in server serves `src/` with an injected reload socket, so the open browser refreshes on every change |
 | `--github` | `::error file=...,line=...::` / `::warning ...::` annotations for inline PR display (one per failing part) |
@@ -2098,12 +2098,17 @@ section.
 ## 7. Verification (every wave)
 
 1. `ruff check src/ tests/ && ruff format --check src/ tests/`
-2. Generator: exit 0 with only the four baseline warnings the README's Checks
+2. Unit suite: `python3 -m pytest tests/` - checks, conditions, effects, the
+   baseline and registry-size locks, the sandboxed CLI flags, the terminal
+   player and the mirror parity run
+3. Generator: exit 0 with only the four baseline warnings the README's Checks
    section records - `contrast` (colour-test's deliberate `/green`),
    `invalid_links` (the menu's `not-done` demo link),
    `escapable_looping_nodes` (the shared-menu hub) and
    `line_effect_divergence` (divergence-test's `/set` below its `/if`)
-3. Render battery: `setup_build.py`, `static_test.py` and every mode in
+4. Render battery: `setup_build.py`, `static_test.py` and every mode in
    `run_drivers.py`'s `DRIVERS` (CI runs the matrix per mode)
-4. Headless Chromium screenshots for every new demo effect
-5. Commit (one sentence, no prefix) + push; watch Lint + Render + Deploy CI; verify live site
+5. `deno check src/script.js`; CI loads that same file through the parity
+   runner's `node:vm` sandbox, so a syntax break cannot reach `main`
+6. Headless Chromium screenshots for every new demo effect
+7. Commit (one sentence, no prefix) + push; watch Lint + Render + Deploy CI; verify live site
