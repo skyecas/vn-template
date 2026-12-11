@@ -456,9 +456,9 @@ def find_parts() -> dict[str, NodeIR]:
             raise ValueError(f"{f}: {e}") from e
 
         body_lines = list(enumerate(body.splitlines(), body_start_line(content)))
-        expanded, origins, expand_errors = expand_body(body_lines, f)
+        expanded, origins, vias, expand_errors = expand_body(body_lines, f)
         try:
-            lexed = lex_body(expanded, node_file=f, origins=origins)
+            lexed = lex_body(expanded, node_file=f, origins=origins, vias=vias)
         except (ValueError, TypeError) as e:
             message = str(e)
             if match := LINE_DIAGNOSTIC.match(message):
@@ -486,6 +486,7 @@ def find_parts() -> dict[str, NodeIR]:
             line=body_start_line(content),
             src=expanded,
             origins=origins,
+            vias=vias,
             lines=lexed.lines,
             block_error=lexed.block_error,
             choices=choices,

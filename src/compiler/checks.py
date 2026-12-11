@@ -1679,27 +1679,40 @@ def abnormal_paths(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:
     return [path for path in all_paths if abs(len(path) - average_path) > 1]
 
 
-def unknown_markers(parts: dict[str, NodeIR]) -> list[VariantIR]:
-    nodes = []
+def unknown_markers(parts: dict[str, NodeIR]) -> list[str]:
+    """unknown markers, each with the line it sat on and its origin chain
+
+    A marker written inside a macro belongs to the macro's file, so the row
+    names that file plus the `{{...}}` line in the part that pulled it in
+    (design 1.8); a part-level row would send the reader to the wrong page.
+    """
+    hits = []
 
     for path in parts.values():
         for part in path.variants:
-            for line in part.text.splitlines():
-                stripped = line.strip()
+            for index, (line_no, raw) in enumerate(part.src):
+                stripped = raw.strip()
                 if not stripped:
                     continue
 
                 for regex in STRIPPABLE_MARKERS:
                     stripped = regex.sub("", stripped)
 
-                if markers := re.findall(r"(?:^|[^`\w])(/\w[\w.-]*)", stripped):
-                    nodes.append(part)
-                    debug(
-                        f"{part.pathname}: Unknown markers in text: "
-                        + ", ".join(markers)
-                    )
+                markers = re.findall(r"(?:^|[^`\w])(/\w[\w.-]*)", stripped)
+                if not markers:
+                    continue
 
-    return nodes
+                origin = (
+                    part.origins[index] if index < len(part.origins) else part.filepath
+                )
+                via = part.vias[index] if index < len(part.vias) else None
+                where = f"{origin}:{line_no}"
+                if via and origin != part.filepath:
+                    where = f"{where} (via {via[0]}:{via[1]})"
+                hits.append(f"{where}: unknown marker {', '.join(markers)}")
+                debug(f"{where}: unknown marker {', '.join(markers)}")
+
+    return hits
 
 
 def command_metadata(

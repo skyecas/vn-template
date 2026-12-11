@@ -317,7 +317,7 @@ stripped at build, it never reaches `story.json`.
 
 Expansion runs before validation, so reachability, marker checks and the reader all see the
 finished text, and a bad line inside a macro reports the chain it arrived through, like
-`story/_macros/greet.md:2 (via include-test.md): cannot parse effect ...`. A missing file, a
+`story/_macros/greet.md:4 (via story/include-test.md:15): cannot parse effect ...`. A missing file, a
 wrong argument count, or a macro cycle stops the build (`include_missing`, `macro_params`,
 `macro_recursion`). See `story/include-test.md`.
 

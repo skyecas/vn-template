@@ -21,15 +21,25 @@ def expand_body(
     filepath: Path,
     stack: tuple[Path, ...] = (),
     depth: int = 0,
-) -> tuple[list[tuple[int, str]], list[Path], list[tuple[str, str]]]:
+    via: tuple[Path, int] | None = None,
+) -> tuple[
+    list[tuple[int, str]],
+    list[Path],
+    list[tuple[Path, int] | None],
+    list[tuple[str, str]],
+]:
     """splice {{include/macro}} lines and drop // comments (design 1.6, 1.8)
 
-    Returns (origin lines, one origin file per line, expansion errors as
-    (kind, message) pairs). A failed line stays literal so later checks still
-    see text to report on; the error itself fails the build.
+    Returns (origin lines, one origin file per line, the call site that
+    pulled each line in, expansion errors as (kind, message) pairs). A
+    failed line stays literal so later checks still see text to report on;
+    the error itself fails the build. `via` is the outermost `{{...}}` line
+    for a spliced body, so a diagnostic can name both ends of the chain
+    (design 1.8).
     """
     out_lines: list[tuple[int, str]] = []
     out_origins: list[Path] = []
+    out_vias: list[tuple[Path, int] | None] = []
     errors: list[tuple[str, str]] = []
 
     for line_no, raw in body_lines:
@@ -39,6 +49,7 @@ def expand_body(
         if not match:
             out_lines.append((line_no, raw))
             out_origins.append(filepath)
+            out_vias.append(via)
             continue
 
         ref, args_text = match.group(1), match.group(2).strip()
@@ -54,11 +65,13 @@ def expand_body(
             )
             out_lines.append((line_no, raw))
             out_origins.append(filepath)
+            out_vias.append(via)
             continue
         if target in stack:
             errors.append(("macro_recursion", f"{where}: {shown} expands in a cycle"))
             out_lines.append((line_no, raw))
             out_origins.append(filepath)
+            out_vias.append(via)
             continue
         if depth >= MACRO_DEPTH_LIMIT:
             errors.append(
@@ -69,6 +82,7 @@ def expand_body(
             )
             out_lines.append((line_no, raw))
             out_origins.append(filepath)
+            out_vias.append(via)
             continue
 
         try:
@@ -78,6 +92,7 @@ def expand_body(
             errors.append(("include_missing", f"{where}: {target}: {e}"))
             out_lines.append((line_no, raw))
             out_origins.append(filepath)
+            out_vias.append(via)
             continue
 
         params = metadata.get("params") or []
@@ -101,14 +116,18 @@ def expand_body(
         text = inc_body
         for name, value in zip(params, args, strict=False):
             text = text.replace("{" + name + "}", value)
-        inner, inner_origins, inner_errors = expand_body(
+        # the outermost call site wins: a nested macro still points back at
+        # the line in the part that pulled the whole chain in (1.8)
+        inner, inner_origins, inner_vias, inner_errors = expand_body(
             list(enumerate(text.splitlines(), body_start_line(inc_content))),
             target,
             stack + (target,),
             depth + 1,
+            via or (filepath, line_no),
         )
         out_lines += inner
         out_origins += inner_origins
+        out_vias += inner_vias
         errors += inner_errors
 
-    return out_lines, out_origins, errors
+    return out_lines, out_origins, out_vias, errors

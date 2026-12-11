@@ -498,13 +498,15 @@ def lex_body(
     origins: list[Path] | None = None,
     block_count: int = 0,
     root: bool = True,
+    vias: list[tuple[Path, int] | None] | None = None,
 ) -> LexResult:
     """whole body: /if blocks nest into if tokens, everything else in order
 
     line numbers are the origin lines of whichever file each line came from
-    (design 1.8), so a bad line inside an include names that file;
-    `block_count` carries the /choices numbering across `then` threads (1.3);
-    `root` marks the part's own body, the one the `-lex` trace reports (3.3)
+    (design 1.8), so a bad line inside an include names that file and the
+    `{{...}}` line that pulled it in; `block_count` carries the /choices
+    numbering across `then` threads (1.3); `root` marks the part's own body,
+    the one the `-lex` trace reports (3.3)
     """
     lines: list[list[dict]] = []
     stack: list[dict] = []
@@ -617,8 +619,10 @@ def lex_body(
             origin = origins[index] if origins else None
             if node_file and origin and origin != node_file:
                 # the line was spliced in from elsewhere: name the real file
-                # and line, and where it was included from (design 1.8)
-                raise ValueError(f"{origin}:{line_no} (via {node_file}): {e}") from e
+                # and line, and the `{{...}}` line it arrived through (1.8)
+                via = vias[index] if vias and index < len(vias) else None
+                chain = f" (via {via[0]}:{via[1]})" if via else f" (via {node_file})"
+                raise ValueError(f"{origin}:{line_no}{chain}: {e}") from e
             raise ValueError(f"line {line_no}: {e}") from e
         if tokens:
             current().append(tokens)

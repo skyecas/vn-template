@@ -115,7 +115,7 @@ End.
         }
     )
     assert delayed_effects(parts) == []
-    assert [part.pathname for part in unknown_markers(parts)] == ["alpha"]
+    assert unknown_markers(parts) == ["story/alpha.md:5: unknown marker /after"]
 
 
 def test_bad_effect_inside_after_fails_at_load(build_parts) -> None:

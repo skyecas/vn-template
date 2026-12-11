@@ -415,7 +415,7 @@ The gate swings open.
 - **Substitution:** each declared param substitutes `{name}` everywhere in the macro body (prose and markers); calling with the wrong number of arguments is a `macro_params` error; a `{name}` that is not a declared param stays literal and lexes as a variable
 - **Comments:** `//` at line start (indentation allowed) strips the whole line; applied after expansion (macro bodies may carry comments) and before lexing, so it never reaches `story.json`
 - Recursion: depth limit 16 + cycle check (`macro_recursion` error); a `{{...}}` path that is missing or not `_`-prefixed is an `include_missing` error
-- Diagnostics carry the origin chain: `story/_macros/greet.md:2 (via gate.md:12): unknown marker /pv`
+- Diagnostics carry the origin chain: `story/_macros/greet.md:4 (via story/include-test.md:15): unknown marker /pv`
 - `choices_from: _shared/menu` merges a file's frontmatter `choices:` (body includes cannot reach frontmatter; this is the shared-menu mechanism)
 - Merge semantics: only the file's `choices:` list is merged (its other frontmatter keys are ignored); the node's own choices come first and the merged choices follow; the merged file may itself carry `choices_from`, which chains with a cycle check; a missing file, a file with no `choices:`, or duplicate labels across the merged whole are build errors (P2's `choices_from_clash` will name the last one)
 
@@ -742,7 +742,7 @@ Every IR node carries `(file, line)`.
 
 - Format: `story/gate.md:14: message` - the file and line the bad thing sat
   in, then what failed; a line that arrived through a macro keeps the chain
-  (`story/_macros/greet.md:2 (via story/menu.md): cannot parse effect ...`),
+  (`story/_macros/greet.md:4 (via story/include-test.md:15): cannot parse effect ...`),
   a frontmatter error that cannot pin a line says
   `story/gate.md: frontmatter line 4, column 4: ...`, and a check that only
   knows which part names the part. Stage tags belong to the trace lines

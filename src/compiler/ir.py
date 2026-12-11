@@ -38,6 +38,8 @@ class VariantIR:
     line: int
     src: list[tuple[int, str]]  # expanded body lines, for the regex-based checks
     origins: list[Path] = field(default_factory=list)  # the file each line came from
+    # the {{...}} line that pulled each line in, for the origin chain (1.8)
+    vias: list[tuple[Path, int] | None] = field(default_factory=list)
     lines: list[list[dict]] = field(default_factory=list)  # lexed token lines
     block_error: str | None = None
     choices: list[ChoiceIR] = field(default_factory=list)
