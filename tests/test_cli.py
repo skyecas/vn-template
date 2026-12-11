@@ -17,7 +17,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# everything the README lists except --watch (a server) and -DEBUG (a switch)
+# everything the README lists except --watch (a server); the print switches
+# get their own trace test below
 ALL_FLAGS = [
     "--dot",
     "--report",
@@ -143,3 +144,23 @@ def test_diff_names_the_part_that_changed(build, tmp_path: Path) -> None:
     assert second.returncode == 0, second.stdout[-2000:]
     assert f"Diff against {baseline}" in second.stdout
     assert re.search(r"~ expressions: text\b", second.stdout)
+
+
+def test_stage_flags_narrow_the_trace_to_one_stage(build) -> None:
+    # design 3.3: -lex traces tokens, -parse traces assembly, -check traces
+    # the runner; -d traces all three, every line tagged with its stage
+    box, _ = build
+
+    lex = run(box, "-lex")
+    assert lex.returncode == 0, lex.stdout[-2000:] + lex.stderr
+    lines = [line for line in lex.stdout.splitlines() if line.startswith(" - ")]
+    assert lines, "-lex has to print its trace"
+    assert all(line.startswith(" - [lex] story/") for line in lines), lines[:3]
+    assert re.search(r"\d+ lines, \d+ tokens", lines[0]), lines[0]
+    assert "Testing" not in lex.stdout, "-lex leaked the check trace"
+    assert "[parse]" not in lex.stdout, "-lex leaked the parse trace"
+
+    wide = run(box, "-d")
+    assert wide.returncode == 0, wide.stdout[-2000:] + wide.stderr
+    for stage in ("lex", "parse", "check"):
+        assert f" - [{stage}] " in wide.stdout, f"-d missed the {stage} trace"

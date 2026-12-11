@@ -63,7 +63,9 @@ python3 -m http.server
 
 Then open `http://localhost:8000/src/`.
 
-Pass `-DEBUG` (or `-d`) to the generator for a line-by-line trace of what it did with each part.
+Pass `-lex`, `-parse` or `-check` to the generator to trace one stage of the build - the lines
+and tokens each part lexes to, how the parts were assembled, each check as it runs - or `-DEBUG`
+(or `-d`) for all three.
 
 # Story files
 

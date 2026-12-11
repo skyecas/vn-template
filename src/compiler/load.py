@@ -268,6 +268,10 @@ def expand_storylets(parts: dict[str, NodeIR]) -> None:
             key=lambda target: (parts[target].storylet or {}).get("weight", 10),
             reverse=True,
         )
+        debug(
+            f"{node.id}: pulled {len(ordered)}/{len(pool)} storylets into its choices",
+            "parse",
+        )
         for variant in node.variants:
             generated = []
             for target in ordered:
@@ -505,7 +509,7 @@ def find_parts() -> dict[str, NodeIR]:
             node.next_if = parse_condition(metadata.get("if"))
         if storylet is not None and node.storylet is None:
             node.storylet = storylet  # first declaration wins across variants (1.10)
-        debug(f"added {f.name} to {pathname}")
+        debug(f"added {f.name} to {pathname}", "parse")
 
     expand_storylets(parts)
     return parts

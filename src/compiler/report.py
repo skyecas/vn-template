@@ -10,16 +10,27 @@ from typing import Any
 
 from .ir import NodeIR, VariantIR
 
-DEBUG = {"-d", "-debug", "-DEBUG"}.intersection(sys.argv)
+# stage traces (design 3.3): a stage flag narrows the trace to that stage
+# of the build, the -d family turns on every stage
+STAGE_FLAGS = {"-lex": "lex", "-parse": "parse", "-check": "check"}
+WIDE_FLAGS = {"-d", "-debug", "-DEBUG"}
 
 # a check message that already names its own file and line, e.g. contrast
 # and the include errors: story/gate.md:14: message
 LOCATED = re.compile(r"^((?:[\w.-]+/)*[\w.-]+):(\d+): (.*)$", re.DOTALL)
 
 
-def debug(msg: str) -> None:
-    if DEBUG:
-        print(f" - {msg}")
+def traces(stage: str, argv: list[str] | None = None) -> bool:
+    """should `stage`'s trace lines print? (design 3.3)"""
+    args = sys.argv if argv is None else argv
+    return bool(WIDE_FLAGS.intersection(args)) or any(
+        STAGE_FLAGS.get(arg) == stage for arg in args
+    )
+
+
+def debug(msg: str, stage: str = "check") -> None:
+    if traces(stage):
+        print(f" - [{stage}] {msg}")
 
 
 # ---------------------------------------------------------------------------

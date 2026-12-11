@@ -741,7 +741,11 @@ Every IR node carries `(file, line)`.
 ### 3.3 Diagnostics
 
 - Format: `story/gate.md:14: parse: unexpected token '>>'`; macros add origin chain
-- Stage flags: `-lex`, `-parse`, `-check` (replaces the single `-DEBUG` trace; `-d` still works as "all")
+- Stage flags: `-lex`, `-parse`, `-check` trace one stage of the build
+  instead of v1's single `-DEBUG` trace - lines and tokens per part, parts
+  assembled from their files (includes and storylets), every check as it
+  runs - each line tagged with its stage; `-d`, `-debug` and `-DEBUG`
+  still trace all three
 - `--github`: emit `::error file=...,line=...::` annotations for PR inline display
 
 ## 4. Validation and tooling
@@ -1629,9 +1633,10 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   and `src/` so the repo's own artefacts stay untouched
   (`tests/test_cli.py`): one build carrying `--sim`, `--dot`, `--report`,
   `--github`, `--translations` and `--check-translations` asserts each
-  stdout marker and artefact, and a second pairs a saved `story.json` with
-  `--diff`. `--watch` (a port and a rebuild loop) and `-DEBUG` (a print
-  switch) are the two left out
+  stdout marker and artefact, a second pairs a saved `story.json` with
+  `--diff`, and a third runs `-lex` against `-d` to prove the stage flags
+  (3.3) narrow the trace; `--watch` (a port and a rebuild loop) is the one
+  flag left out
 - `tests/test_play.py` drives the terminal player (4.2) through one scripted
   session - a pick, `back`, `state`, `save`/`load` and two bad inputs -
   because the only honest way to cover an interactive prompt is to answer it

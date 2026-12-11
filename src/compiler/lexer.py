@@ -49,6 +49,7 @@ from .patterns import (
     WEATHER_PATTERN,
     sprite_file,
 )
+from .report import debug
 
 # ---------------------------------------------------------------------------
 # token lexer: body lines -> token lines (design 1.6 / 2.1)
@@ -496,12 +497,14 @@ def lex_body(
     node_file: Path | None = None,
     origins: list[Path] | None = None,
     block_count: int = 0,
+    root: bool = True,
 ) -> LexResult:
     """whole body: /if blocks nest into if tokens, everything else in order
 
     line numbers are the origin lines of whichever file each line came from
     (design 1.8), so a bad line inside an include names that file;
-    `block_count` carries the /choices numbering across `then` threads (1.3)
+    `block_count` carries the /choices numbering across `then` threads (1.3);
+    `root` marks the part's own body, the one the `-lex` trace reports (3.3)
     """
     lines: list[list[dict]] = []
     stack: list[dict] = []
@@ -523,7 +526,9 @@ def lex_body(
         """
         nonlocal block_count, error
         thread = [(at_line, raw) for raw in text.splitlines()]
-        result = lex_body(thread, node_file=node_file, block_count=block_count)
+        result = lex_body(
+            thread, node_file=node_file, block_count=block_count, root=False
+        )
         block_count = result.block_count
         if result.block_error:
             error = error or f"line {at_line}: {result.block_error}"
@@ -629,6 +634,14 @@ def lex_body(
             "else": frame["else"],
         }
         current().append([token])
+
+    if root:
+        token_count = sum(len(line) for line in lines)
+        detail = f", {error}" if error else ""
+        debug(
+            f"{node_file or 'story'}: {len(lines)} lines, {token_count} tokens{detail}",
+            "lex",
+        )
     return LexResult(
         lines=lines,
         block_error=error,
