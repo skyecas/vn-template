@@ -84,7 +84,7 @@ def _flatten(value: list) -> list:
 def annotate_github(
     check: StoryCheck, value: list[Any], parts: dict[str, NodeIR]
 ) -> None:
-    """one ::error/::warning annotation per failing part (design 4.2)"""
+    """one ::error/::warning annotation per failing part or located line (4.2)"""
     level = "error" if check.required else "warning"
     name = check.function.__name__
 

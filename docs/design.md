@@ -876,7 +876,7 @@ Final count lands in the README at implementation time.
 | `--report` | `report.html`: sim stats, branch heat, **asset weight per route**, reading time, set-but-never-read, contrast failures, for every unsatisfiable/locked condition an **example state that would unlock it**, and every `lock:`-ed choice with the reason it shows (4.4) |
 | `play.py` | interactive terminal player over the same artifact: numbered choices, `back`, `state`, `save`/`load`; shares the simulator with `--sim` |
 | `--watch` | file watcher -> rebuild -> live-reload: a small built-in server serves `src/` with an injected reload socket, so the open browser refreshes on every change |
-| `--github` | `::error file=...,line=...::` / `::warning ...::` annotations for inline PR display (one per failing part) |
+| `--github` | `::error file=...,line=...::` / `::warning ...::` annotations for inline PR display (one per failing part, or per line for a located message) |
 | `--translations` | `src/translations/messages.pot`: every translatable string with a `#:` reference to its source line (4.9) |
 | `--check-translations` | per-language report over `src/translations/*.po`: entries, translated, untranslated, and every error with file and line (4.9) |
 | `--diff PATH` | stdout report of what changed between the build just run and an older `story.json`: nodes added / removed / changed (which aspects moved: text, choices, effects, conditions, next, markers, flags) and endings added / removed / retitled |
@@ -898,9 +898,10 @@ Tool notes:
   membership and length, thread progress, the `unlocks` a gate reads, and
   linear arithmetic solved to its boundary value (4.16) - while never-true
   conditions are the `satisfiability` errors, not examples
-- `--github` runs with the checks and prints one annotation per failing part,
-  `::error` for required checks and `::warning` otherwise, keyed to the IR
-  `(file, line)`; results with only a node id resolve the line through that node
+- `--github` runs with the checks and prints one annotation per failing part
+  or located line, `::error` for required checks and `::warning` otherwise,
+  keyed to the IR `(file, line)` (a located message carries its own); results
+  with only a node id resolve the line through that node
 - `--translations` writes the template and never a `.po`, so re-extracting
   cannot lose a translation; `--check-translations` checks against the live
   extract rather than the stored `.pot`, so a stale template cannot hide an

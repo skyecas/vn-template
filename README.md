@@ -41,7 +41,7 @@ page with the simulation outcome shares, branch heat (how often each choice was 
 time at 200 wpm, asset weight per simulated route, variables set but never read, contrast
 failures, every condition that is locked at the start with an example state that unlocks it, and
 every `lock:`-ed choice with the reason it shows; combine with `--sim N` to change the walk count. `--github` prints one annotation per failing
-part keyed to the source file and line, so CI (and the GitHub files view) shows exactly where
+part or located line, keyed to the source file and line, so CI (and the GitHub files view) shows exactly where
 each failure lives. `--watch [port]` (default 8000) serves `src/` with automatic rebuilds on
 changes to `story/`, `config.yaml` or `src/named_colours`, pushes a live reload over SSE when
 the build finishes, and shows the build errors in an overlay until the next build succeeds.

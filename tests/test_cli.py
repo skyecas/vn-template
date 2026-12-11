@@ -112,6 +112,32 @@ def test_github_annotations_name_a_file_and_a_line(build) -> None:
     assert all(check.isidentifier() for _, _, check in marks)
 
 
+def test_a_marker_failure_annotates_the_markers_own_line(tmp_path: Path) -> None:
+    # a located message carries its own line, so the annotation is the line
+    # the bad marker sat on rather than the node's first line (4.2)
+    box = make_sandbox(tmp_path / "box")
+    target = box / "story" / "colour-test.md"
+    target.write_text(
+        target.read_text(encoding="utf-8") + "\n/red /blue\n", encoding="utf-8"
+    )
+    marker_line = next(
+        index
+        for index, line in enumerate(target.read_text(encoding="utf-8").splitlines(), 1)
+        if line.strip() == "/red /blue"
+    )
+
+    proc = run(box, "--github")
+    assert proc.returncode != 0, proc.stdout[-2000:]
+    assert (
+        f"::error file=story/colour-test.md,line={marker_line}::colour_markers:"
+        in proc.stdout
+    )
+    assert (
+        f"story/colour-test.md:{marker_line}: more than one marker on a line"
+        in proc.stdout
+    )
+
+
 def test_translations_write_a_pot_and_report_clean(build) -> None:
     box, out = build
     assert re.search(r"Wrote src/translations/messages\.pot \(\d+ messages\)", out)
