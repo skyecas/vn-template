@@ -780,7 +780,8 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 
 The registry holds **73 checks** today - the generator prints each one as
 `index/73` against that list, and the README's Checks line says the same.
-The `66` written into the waves below is that wave's count, not today's.
+Every per-wave count written elsewhere here (`64` at P7, `66` through P11)
+is that wave's total, not today's.
 
 Weave (`then`, 1.3) adds no checks: its violations fail at lex time. A
 frontmatter `then` reports under `unknown_keys`; `then` with `to`/`return`/
@@ -1620,6 +1621,13 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   (4.5), and the accepted warning baseline -
   only `contrast`, `invalid_links`, `escapable_looping_nodes` and
   `line_effect_divergence` may fire (design 7)
+- the documented flags run in a sandboxed copy of `story/`, `config.yaml`
+  and `src/` so the repo's own artefacts stay untouched
+  (`tests/test_cli.py`): one build carrying `--sim`, `--dot`, `--report`,
+  `--github`, `--translations` and `--check-translations` asserts each
+  stdout marker and artefact, and a second pairs a saved `story.json` with
+  `--diff`. `--watch` (a port and a rebuild loop) and `-DEBUG` (a print
+  switch) are the two left out
 
 #### Mirror parity (`tests/test_parity.py`, `tests/js/parity_run.mjs`)
 

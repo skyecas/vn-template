@@ -1,0 +1,144 @@
+"""The documented generator flags, run in a sandbox (design 4.2, 4.12).
+
+Every flag in the README's command list gets one real invocation, but the
+build runs against a copy of `story/`, `config.yaml` and `src/` so the
+repo's own `story.json` and report artefacts are never touched.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# everything the README lists except --watch (a server) and -DEBUG (a switch)
+ALL_FLAGS = [
+    "--dot",
+    "--report",
+    "--github",
+    "--sim",
+    "5",
+    "--translations",
+    "--check-translations",
+]
+
+
+def make_sandbox(target: Path) -> Path:
+    """the three inputs the generator reads, nothing else"""
+    for name in ("story", "src", "config.yaml"):
+        source = ROOT / name
+        if source.is_dir():
+            shutil.copytree(source, target / name)
+        else:
+            shutil.copy(source, target / name)
+    for cache in target.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
+    return target
+
+
+def run(box: Path, *flags: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "src/generate_story.py", *flags],
+        cwd=box,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.fixture(scope="module")
+def build(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
+    box = make_sandbox(tmp_path_factory.mktemp("cli"))
+    proc = run(box, *ALL_FLAGS)
+    assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr
+    return box, proc.stdout
+
+
+def test_sim_reports_its_walk_count_and_unreached_nodes(build) -> None:
+    _, out = build
+    assert "Simulated 5 walks (story seed = walk index, cap 300)" in out
+    assert re.search(r"Unreached nodes \(\d+ of \d+\):", out)
+
+
+def test_dot_writes_both_graph_forms(build) -> None:
+    box, out = build
+    assert "Wrote src/story.dot" in out
+    assert "Wrote src/story.mmd" in out
+
+    dot = (box / "src/story.dot").read_text(encoding="utf-8")
+    assert dot.startswith("digraph story {")
+    assert "return to caller" in dot  # shared return node
+    assert "style=dashed" in dot  # next edges
+    assert "style=bold" in dot  # calls
+    assert "style=dotted" in dot  # returns
+    assert "[shape=box]" in dot  # endings
+
+    mmd = (box / "src/story.mmd").read_text(encoding="utf-8")
+    assert mmd.startswith("flowchart LR")
+
+
+def test_report_covers_every_section_it_advertises(build) -> None:
+    box, out = build
+    assert "Wrote src/report.html" in out
+    page = (box / "src/report.html").read_text(encoding="utf-8")
+    for heading in (
+        "Simulation",
+        "Branch heat",
+        "Reading time",
+        "Asset weight per route",
+        "Locked conditions and example states",
+    ):
+        assert heading in page, heading
+    # the example-state solver never gives up on a lockable condition (4.2)
+    assert "(no static example)" not in page
+
+
+def test_github_annotations_name_a_file_and_a_line(build) -> None:
+    _, out = build
+    marks = re.findall(
+        r"^::warning file=([\w./-]+),line=(\d+)::(\w+):", out, re.MULTILINE
+    )
+    assert marks, "the menu's deliberate not-done link has to be annotated"
+    assert all(name.endswith(".md") for name, _, _ in marks)
+    assert all(int(line) > 0 for _, line, _ in marks)
+    assert all(check.isidentifier() for _, _, check in marks)
+
+
+def test_translations_write_a_pot_and_report_clean(build) -> None:
+    box, out = build
+    assert re.search(r"Wrote src/translations/messages\.pot \(\d+ messages\)", out)
+    assert "No translation errors" in out
+
+    pot = (box / "src/translations/messages.pot").read_text(encoding="utf-8")
+    assert 'msgid "' in pot
+    assert pot.count("msgid") > 100  # the whole story, not an empty pot
+
+
+def test_diff_names_the_part_that_changed(build, tmp_path: Path) -> None:
+    box, _ = build
+    baseline = tmp_path / "old.json"
+    shutil.copy(box / "src/story.json", baseline)
+
+    # a sandbox of its own, so the shared build keeps its pristine story
+    other = make_sandbox(tmp_path / "box")
+    first = run(other)
+    assert first.returncode == 0, first.stdout[-2000:]
+
+    target = other / "story" / "expressions.md"
+    target.write_text(
+        target.read_text(encoding="utf-8").replace(
+            "The toll gate opens only once", "The toll gate swings open only once", 1
+        ),
+        encoding="utf-8",
+    )
+
+    second = run(other, "--diff", str(baseline))
+    assert second.returncode == 0, second.stdout[-2000:]
+    assert f"Diff against {baseline}" in second.stdout
+    assert re.search(r"~ expressions: text\b", second.stdout)
