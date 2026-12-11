@@ -15,6 +15,10 @@ from .ir import PRESENTATION_KEYS, ChoiceIR, NodeIR, VariantIR
 from .lexer import iter_inline_choices, lex_body
 from .report import debug
 
+# a lexer diagnostic carries its own line (`line 12: ...`); find_parts turns
+# it into `story/x.md:12: ...` so every build error reads file:line: message
+LINE_DIAGNOSTIC = re.compile(r"^line (\d+): (.*)$", re.DOTALL)
+
 # frontmatter keys, per docs/design.md 1.2/1.3; keys outside these lists are
 # the unknown_keys build error. P1/P2 features add theirs when they land.
 NODE_KEYS = {
@@ -457,7 +461,9 @@ def find_parts() -> dict[str, NodeIR]:
             lexed = lex_body(expanded, node_file=f, origins=origins)
         except (ValueError, TypeError) as e:
             message = str(e)
-            if not message.startswith("story/"):
+            if match := LINE_DIAGNOSTIC.match(message):
+                message = f"{f}:{match.group(1)}: {match.group(2)}"
+            elif not message.startswith("story/"):
                 message = f"{f}: {message}"
             raise ValueError(message) from e
         unknown.extend(lexed.unknown or [])

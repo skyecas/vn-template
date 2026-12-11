@@ -740,7 +740,13 @@ Every IR node carries `(file, line)`.
 
 ### 3.3 Diagnostics
 
-- Format: `story/gate.md:14: parse: unexpected token '>>'`; macros add origin chain
+- Format: `story/gate.md:14: message` - the file and line the bad thing sat
+  in, then what failed; a line that arrived through a macro keeps the chain
+  (`story/_macros/greet.md:2 (via story/menu.md): cannot parse effect ...`),
+  a frontmatter error that cannot pin a line says
+  `story/gate.md: frontmatter line 4, column 4: ...`, and a check that only
+  knows which part names the part. Stage tags belong to the trace lines
+  below, never to an error
 - Stage flags: `-lex`, `-parse`, `-check` trace one stage of the build
   instead of v1's single `-DEBUG` trace - lines and tokens per part, parts
   assembled from their files (includes and storylets), every check as it
