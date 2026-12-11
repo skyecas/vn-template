@@ -778,6 +778,10 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `delayed_effects` | error | a `/after` or frontmatter `after:` delay of 0 turns, or an `in:` that is not an integer (4.15) |
 | `expression` | error | a name used in arithmetic that the story writes as a string, a bool or a list, at a condition site or inside an effect's expression (4.16) |
 
+The registry holds **73 checks** today - the generator prints each one as
+`index/73` against that list, and the README's Checks line says the same.
+The `66` written into the waves below is that wave's count, not today's.
+
 Weave (`then`, 1.3) adds no checks: its violations fail at lex time. A
 frontmatter `then` reports under `unknown_keys`; `then` with `to`/`return`/
 `call`/`at`, an `/anchor` inside a thread, or a malformed thread line are
