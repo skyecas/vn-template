@@ -7,8 +7,10 @@ lives in src/compiler/, one module per docs/design.md section.
 from __future__ import annotations
 
 import sys
+from base64 import b64encode
 from json import dumps, loads
 from pathlib import Path
+from urllib.parse import quote
 
 from compiler.checks import (
     abnormal_paths,
@@ -90,7 +92,9 @@ from compiler.load import find_parts
 from compiler.report import (
     StoryCheck,
     annotate_github,
+    build_error_record,
     debug,
+    diagnostic_records,
     failure,
     pretty_print_paths,
     success,
@@ -106,6 +110,27 @@ from compiler.translate import (
 )
 
 
+def _parse_assignments(text: str) -> dict[str, object]:
+    """`gold=5,seen=true,who=Ash` -> vars for --preview's state blob (4.2)"""
+    vars: dict[str, object] = {}
+    for pair in text.split(","):
+        name, sep, raw = pair.partition("=")
+        name, value = name.strip(), raw.strip()
+        if not sep or not name:
+            raise ValueError(f"bad assignment {pair!r} (want name=value)")
+        if value in ("true", "false"):
+            vars[name] = value == "true"
+        else:
+            try:
+                vars[name] = int(value)
+            except ValueError:
+                try:
+                    vars[name] = float(value)
+                except ValueError:
+                    vars[name] = value
+    return vars
+
+
 def main() -> int:
     sim_walks = 0
     github = "--github" in sys.argv
@@ -113,6 +138,24 @@ def main() -> int:
     report = "--report" in sys.argv
     translations = "--translations" in sys.argv
     check_translations = "--check-translations" in sys.argv
+    strict = "--strict" in sys.argv
+    diagnostics = "--diagnostics" in sys.argv
+    preview_node: str | None = None
+    preview_vars: dict[str, object] = {}
+    if "--preview" in sys.argv:
+        position = sys.argv.index("--preview")
+        after = sys.argv[position + 1] if position + 1 < len(sys.argv) else ""
+        if not after or after.startswith("--"):
+            failure("--preview needs a node id, e.g. --preview menu")
+            return 1
+        preview_node = after
+        seed = sys.argv[position + 2] if position + 2 < len(sys.argv) else ""
+        if seed and not seed.startswith("--"):
+            try:
+                preview_vars = _parse_assignments(seed)
+            except ValueError as e:
+                failure(f"--preview {e}")
+                return 1
     if "--watch" in sys.argv:
         # the watcher owns the build: it runs this same argv minus --watch
         # as a subprocess, so a failing build still serves with an overlay
@@ -158,37 +201,53 @@ def main() -> int:
             return 1
         diff_pair = (old_story, str(diff_path))
 
-    print("Searching for story parts")
+    if not diagnostics:
+        print("Searching for story parts")
     try:
         parts = find_parts()
     except ValueError as e:
-        failure(str(e))
+        if diagnostics:
+            print(dumps([build_error_record(str(e))]))
+        else:
+            failure(str(e))
         return 1
 
     if not parts:
-        failure("Could not locate any story parts")
+        message = "Could not locate any story parts"
+        if diagnostics:
+            print(dumps([build_error_record(message)]))
+        else:
+            failure(message)
         return 1
-    else:
+    elif not diagnostics:
         print(
             f"Story contains {len(parts)} distinct parts with "
             f"{len(all_nodes(parts))} total variations"
         )
 
-    print("Validating story pathways\n")
+    if preview_node is not None and preview_node not in parts:
+        failure(f"--preview: no node named {preview_node!r}")
+        return 1
+
+    if not diagnostics:
+        print("Validating story pathways\n")
 
     # the extract every build needs for story.json.i18n; a line too clever to
     # translate fails here, before any check runs (design 4.9)
     try:
         messages = collect_messages(parts)
     except ValueError as e:
-        failure(str(e))
+        if diagnostics:
+            print(dumps([build_error_record(str(e))]))
+        else:
+            failure(str(e))
         return 1
 
-    if translations:
+    if translations and not diagnostics:
         print(f"Wrote {write_pot(messages)} ({len(messages)} messages)\n")
 
     translation_rc = 0
-    if check_translations:
+    if check_translations and not diagnostics:
         translation_rc = report_translations(parts)
 
     checks = [
@@ -298,6 +357,7 @@ def main() -> int:
     warnings = 0
     check_count = len(checks)
     checkpad = len(str(check_count))
+    records: list[dict[str, object]] = []
     for i, check in enumerate(checks):
         debug(
             msg=str(i + 1).rjust(checkpad)
@@ -311,29 +371,64 @@ def main() -> int:
             + f" - {check.check_type}"
         )
         value = check.function(parts)
-        if (not value and check.raise_on_empty) or (value and not check.raise_on_empty):
+        failing = (not value and check.raise_on_empty) or (
+            value and not check.raise_on_empty
+        )
+        if failing:
             if check.required:
-                failure(text)
                 failures += 1
             else:
-                warning(text)
                 warnings += 1
-
-            if value:
-                pretty_print_paths(value, 4 + checkpad * 2)
-                if github:
-                    annotate_github(check, value, parts)
-        else:
+            if diagnostics:
+                # --diagnostics owns stdout: one record per hit, no listing
+                if value:
+                    records.extend(diagnostic_records(check, value, parts))
+                else:
+                    records.append(
+                        {
+                            "file": "",
+                            "line": None,
+                            "message": f"{check.function.__name__}: "
+                            + check.check_type,
+                            "severity": "error" if check.required else "warning",
+                            "check": check.function.__name__,
+                        }
+                    )
+            else:
+                if check.required:
+                    failure(text)
+                else:
+                    warning(text)
+                if value:
+                    pretty_print_paths(value, 4 + checkpad * 2)
+                    if github:
+                        annotate_github(check, value, parts)
+        elif not diagnostics:
             success(text)
 
-    if failures or translation_rc:
+    if diagnostics:
+        print(dumps(records))
+
+    if failures or translation_rc or (strict and warnings):
         return 1
 
-    print("\nStory has passed all required steps")
+    if not diagnostics:
+        print("\nStory has passed all required steps")
 
     json = generate_json(parts, build_i18n(parts))
     story_path = Path("src/story.json")
     story_path.write_text(dumps(json, indent=2))
+    if preview_node is not None and not diagnostics:
+        # the blob is what ?state= already accepts (design 4.2), so the link
+        # is a normal player boot parked on that node
+        from simulator import empty_state
+
+        blob = empty_state()
+        blob["path"] = [preview_node]
+        blob["vars"] = preview_vars
+        token = quote(b64encode(dumps(blob).encode()).decode())
+        print(f"Preview: http://localhost:8000/index.html?state={token}")
+        print("  serve it with --watch, then open the link")
     if diff_pair:
         print(diff_stories(diff_pair[0], json, diff_pair[1]))
     if dot:
@@ -356,7 +451,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     code = main()
-    if code:
+    # --diagnostics owns stdout for its one JSON array (design 4.2)
+    if code and "--diagnostics" not in sys.argv:
         print("---")
         failure("Could not generate story, fix and rerun")
     sys.exit(code)

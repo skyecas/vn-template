@@ -21,8 +21,13 @@ LOCATED = re.compile(r"^((?:[\w.-]+/)*[\w.-]+):(\d+): (.*)$", re.DOTALL)
 
 
 def traces(stage: str, argv: list[str] | None = None) -> bool:
-    """should `stage`'s trace lines print? (design 3.3)"""
+    """should `stage`'s trace lines print? (design 3.3)
+
+    `--diagnostics` owns stdout for one JSON array, so no trace may mix in.
+    """
     args = sys.argv if argv is None else argv
+    if "--diagnostics" in args:
+        return False
     return bool(WIDE_FLAGS.intersection(args)) or any(
         STAGE_FLAGS.get(arg) == stage for arg in args
     )
@@ -81,34 +86,71 @@ def _flatten(value: list) -> list:
     return flat
 
 
-def annotate_github(
+def diagnostic_records(
     check: StoryCheck, value: list[Any], parts: dict[str, NodeIR]
-) -> None:
-    """one ::error/::warning annotation per failing part or located line (4.2)"""
+) -> list[dict[str, Any]]:
+    """one record per failing hit: file, line, message, severity, check (4.2)
+
+    The single mapping from a check's hits to a located record; `--github`
+    annotates from it and `--diagnostics` serialises it, so the two can
+    never disagree about where a problem is.
+    """
     level = "error" if check.required else "warning"
     name = check.function.__name__
 
+    records: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for entry in _flatten(value):
         if isinstance(entry, VariantIR):
-            where = f"file={entry.filepath},line={entry.line}"
+            where = (str(entry.filepath), entry.line)
             message = f"{name}: {entry.pathname}"
             key = (str(entry.filepath), entry.pathname)
         elif match := LOCATED.match(str(entry)):
-            where = f"file={match.group(1)},line={match.group(2)}"
+            where = (match.group(1), int(match.group(2)))
             message = f"{name}: {match.group(3)}"
             key = (match.group(1), match.group(3))
         else:
             # plain node ids (or id: message) resolve through their node
             node = parts.get(str(entry).split(":", 1)[0].strip())
-            where = f"file={node.filepath},line={node.line}" if node else ""
+            where = (str(node.filepath), node.line) if node else ("", 0)
             message = f"{name}: {entry}"
             key = ("", str(entry))
         if key in seen:
             continue
         seen.add(key)
+        records.append(
+            {
+                "file": where[0],
+                "line": where[1] or None,
+                "message": message,
+                "severity": level,
+                "check": name,
+            }
+        )
+    return records
+
+
+def annotate_github(
+    check: StoryCheck, value: list[Any], parts: dict[str, NodeIR]
+) -> None:
+    """one ::error/::warning annotation per failing part or located line (4.2)"""
+    level = "error" if check.required else "warning"
+    for record in diagnostic_records(check, value, parts):
+        where = f"file={record['file']},line={record['line']}" if record["file"] else ""
         head = f"::{level}" + (f" {where}" if where else "")
-        print(f"{head}::{message}".replace("\n", "%0A"))
+        print(f"{head}::{record['message']}".replace("\n", "%0A"))
+
+
+def build_error_record(message: str) -> dict[str, Any]:
+    """one `--diagnostics` record for a fatal build error (design 4.2)"""
+    match = LOCATED.match(message)
+    return {
+        "file": match.group(1) if match else "",
+        "line": int(match.group(2)) if match else None,
+        "message": message,
+        "severity": "error",
+        "check": "build",
+    }
 
 
 @dataclass

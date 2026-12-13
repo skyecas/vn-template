@@ -2,16 +2,21 @@
 
 Every flag in the README's command list gets one real invocation, but the
 build runs against a copy of `story/`, `config.yaml` and `src/` so the
-repo's own `story.json` and report artefacts are never touched.
+repo's own `story.json` and report artefacts are never touched. `--watch`
+is a server and `--strict`/`--diagnostics` change the exit code or own
+stdout, so those three (plus `--preview`'s deep link) get dedicated tests.
 """
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -136,6 +141,69 @@ def test_a_marker_failure_annotates_the_markers_own_line(tmp_path: Path) -> None
         f"story/colour-test.md:{marker_line}: more than one marker on a line"
         in proc.stdout
     )
+
+
+def test_strict_turns_the_baseline_warnings_into_a_failure(build) -> None:
+    box, _ = build
+    assert run(box).returncode == 0  # warnings alone pass a normal build
+
+    strict = run(box, "--strict")
+    assert strict.returncode != 0, strict.stdout[-2000:]
+    assert "⚠️" in strict.stdout  # it failed on the warnings, not a crash
+
+
+def test_diagnostics_prints_hits_as_one_json_array(build) -> None:
+    box, _ = build
+    proc = run(box, "--diagnostics")
+    assert proc.returncode == 0, proc.stderr[-2000:]
+
+    # stdout is the array and nothing else: no listing, no traces
+    records = json.loads(proc.stdout)
+    assert isinstance(records, list) and records
+    assert "✅" not in proc.stdout and "Searching" not in proc.stdout
+    for record in records:
+        assert set(record) == {"file", "line", "message", "severity", "check"}
+    # the repo story's baseline is warnings only, so nothing is an error
+    assert {record["severity"] for record in records} == {"warning"}
+    located = [record for record in records if record["file"]]
+    assert located, "the baseline warnings all name a file"
+    assert all(isinstance(record["line"], int) for record in located)
+
+
+def test_diagnostics_reports_a_fatal_error_as_a_record(tmp_path: Path) -> None:
+    box = make_sandbox(tmp_path / "box")
+    (box / "story" / "broken.md").write_text(
+        '---\nstart: true\n---\n\n/set gold = "x" + 1\nEnd.\n', encoding="utf-8"
+    )
+    proc = run(box, "--diagnostics")
+    assert proc.returncode != 0
+
+    records = json.loads(proc.stdout)
+    assert len(records) == 1
+    record = records[0]
+    assert record["check"] == "build"
+    assert record["severity"] == "error"
+    assert record["file"] == "story/broken.md"
+    assert record["line"] == 5
+    assert "cannot parse effect" in record["message"]
+
+
+def test_preview_prints_a_deep_link_to_the_node(build) -> None:
+    box, _ = build
+    proc = run(box, "--preview", "include-test", "gold=5,seen=true")
+    assert proc.returncode == 0, proc.stdout[-2000:]
+
+    match = re.search(
+        r"Preview: http://localhost:8000/index\.html\?state=(\S+)", proc.stdout
+    )
+    assert match, proc.stdout[-2000:]
+    blob = json.loads(base64.b64decode(unquote(match.group(1))))
+    assert blob["path"] == ["include-test"]
+    assert blob["vars"] == {"gold": 5, "seen": True}
+
+    missing = run(box, "--preview", "nowhere")
+    assert missing.returncode != 0
+    assert "no node named 'nowhere'" in missing.stdout
 
 
 def test_translations_write_a_pot_and_report_clean(build) -> None:

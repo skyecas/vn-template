@@ -23,6 +23,9 @@ python3 src/generate_story.py --watch     # rebuild + live-reload dev server
 python3 src/generate_story.py --translations       # write src/translations/messages.pot
 python3 src/generate_story.py --check-translations # per-language report, non-zero on error
 python3 src/generate_story.py --diff old.json      # report changes since an older story.json
+python3 src/generate_story.py --strict             # warnings fail the build too
+python3 src/generate_story.py --diagnostics        # one JSON array of hits for editors
+python3 src/generate_story.py --preview include-test  # print a deep link that boots at a node
 python3 src/shots.py                     # re-screenshot the endings gallery
 python3 src/play.py                       # play it in the terminal
 ```
