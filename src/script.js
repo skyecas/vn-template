@@ -1941,6 +1941,9 @@ function updateBackground(colour, mode) {
 
 // ---- background image ---------------------------------------------------
 const sceneImage = document.getElementById("scene-image");
+// the same picture as an Image object, kept loaded so captureStage can
+// raster it into a save thumbnail without waiting on a fetch (4.4)
+const scenePic = new Image();
 let appliedImage = null;
 
 // absent keeps whatever is showing, matching how background colours behave;
@@ -1958,6 +1961,7 @@ function updateImage(image) {
 
     if (motionReduced()) {
         sceneImage.style.backgroundImage = `url("images/${image}")`;
+        scenePic.src = `images/${image}`;
         sceneImage.style.opacity = 1;
         return;
     }
@@ -1968,6 +1972,7 @@ function updateImage(image) {
     setTimeout(() => {
         if (appliedImage !== image) return; // superseded meanwhile
         sceneImage.style.backgroundImage = `url("images/${image}")`;
+        scenePic.src = `images/${image}`;
         sceneImage.style.opacity = 1;
     }, wait);
 }
@@ -3407,6 +3412,7 @@ function clearView() {
     appliedImage = null;
     sceneImage.style.opacity = 0;
     sceneImage.style.backgroundImage = "";
+    scenePic.src = "";
     // the stage belongs to the wiped run too (design 4.7)
     stageSprites.clear();
     spriteLayer.replaceChildren();
@@ -3949,8 +3955,55 @@ function restoreState(restored, historyTarget, carry) {
         .catch(e => error(e.message));
 }
 
-// the blob a slot keeps: the state plus the three things its row shows
+// the stage as a save-row thumbnail (design 4.4): background colour, the
+// scene image cover-fitted, sprites bottom-aligned in their slots; CSS
+// dressing (glow, flip, slide, weather) stays out of the raster - the
+// thumb approximates the stage, it does not mirror it
+function captureStage() {
+    const W = 160;
+    const H = 90;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    let bg = getComputedStyle(sceneImage).backgroundColor;
+    if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") {
+        bg = getComputedStyle(document.body).backgroundColor || "#000";
+        if (bg === "transparent" || bg === "rgba(0, 0, 0, 0)") bg = "#000";
+    }
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    if (appliedImage && scenePic.complete && scenePic.naturalWidth) {
+        const scale = Math.max(W / scenePic.naturalWidth, H / scenePic.naturalHeight);
+        const dw = scenePic.naturalWidth * scale;
+        const dh = scenePic.naturalHeight * scale;
+        ctx.drawImage(scenePic, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    }
+    // sprites mirror the CSS slots: bottom-aligned, 4% inset, capped at
+    // 75% of the thumb's height and 40% of its width (4.7's72vh/40vw)
+    for (const entry of stageSprites.values()) {
+        const img = entry.img;
+        if (!img.complete || !img.naturalWidth) continue;
+        if (parseFloat(img.style.opacity || "1") === 0) continue;
+        let dh = H * 0.75;
+        let dw = img.naturalWidth * (dh / img.naturalHeight);
+        if (dw > W * 0.4) {
+            dw = W * 0.4;
+            dh = img.naturalHeight * (dw / img.naturalWidth);
+        }
+        let x;
+        if (img.classList.contains("left")) x = W * 0.04;
+        else if (img.classList.contains("right")) x = W - W * 0.04 - dw;
+        else x = (W - dw) / 2;
+        ctx.drawImage(img, x, H - dh, dw, dh);
+    }
+    const url = canvas.toDataURL("image/webp", 0.7);
+    return url.startsWith("data:image/webp") ? url : canvas.toDataURL("image/jpeg", 0.7);
+}
+
+// the blob a slot keeps: the state plus the things its row shows
 // (design 4.4) - which node, how far you had played, when you saved it
+// and what the stage looked like then
 function slotPayload(state) {
     const id = state.path.length ? state.path[state.path.length - 1] : null;
     const node = id && storyData ? storyData.nodes[id] : null;
@@ -3959,6 +4012,7 @@ function slotPayload(state) {
         savedAt: Date.now(),
         title: node ? node.title || id : "",
         playtime: loadMeta().playtime || 0,
+        thumb: captureStage(),
     };
 }
 
@@ -3967,8 +4021,7 @@ function formatPlayed(total) {
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
     const rest = seconds % 60;
-    const mm = hours ? String(minutes).padStart(2, "0") : String(minutes);
-    return `${hours ? `${hours}:` : ""}${mm}:${String(rest).padStart(2, "0")}`;
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
 }
 
 // Ctrl+S / Cmd+S (design 4.4): slot 0, no panel, no browser save dialog
@@ -4006,6 +4059,20 @@ function renderSaveSlots() {
         slot.className = "save-slot";
         const label = i === 0 ? "Quicksave" : `Slot ${i}`;
         const data = saves[i];
+
+        // the stage snapshot (4.4); an empty slot or an older build's save
+        // shows the frame alone
+        const hasThumb =
+            data && typeof data.thumb === "string" && data.thumb.startsWith("data:image/");
+        const thumb = document.createElement(hasThumb ? "img" : "div");
+        thumb.className = hasThumb ? "save-thumb" : "save-thumb empty";
+        if (hasThumb) {
+            thumb.src = data.thumb;
+            thumb.alt = "";
+        } else {
+            thumb.setAttribute("aria-hidden", "true");
+        }
+        slot.appendChild(thumb);
 
         const info = document.createElement("div");
         info.className = "save-info";
@@ -4070,6 +4137,51 @@ function renderSaveSlots() {
     }
 }
 
+// the Stats panel (design 4.3): localStorage's personal numbers against
+// the story's totals, rendered on open like Extras
+function renderStats() {
+    const meta = loadMeta();
+    const endings = (storyData && storyData.meta && storyData.meta.endings) || [];
+    const badges = (config && config.achievements) || {};
+    const gates = (config && config.unlocks) || {};
+    const nodes = storyData ? Object.keys(storyData.nodes).length : 0;
+    const saves = Object.keys(readStore(SAVES_KEY, {}));
+    const rows = [
+        ["Play time", formatPlayed(meta.playtime)],
+        [
+            "Endings",
+            `${endings.filter(e => meta.endings.includes(e.id)).length}/${endings.length}`,
+        ],
+        [
+            "Achievements",
+            `${Object.keys(badges).filter(id => meta.achievements.includes(id)).length}/${
+                Object.keys(badges).length
+            }`,
+        ],
+        [
+            "Unlocks",
+            `${Object.keys(gates).filter(id => id in (meta.unlocks || {})).length}/${
+                Object.keys(gates).length
+            }`,
+        ],
+        ["Nodes read", `${(meta.read || []).length}/${nodes}`],
+        ["Saves written", String(saves.length)],
+    ];
+    const list = document.getElementById("stats-list");
+    list.textContent = "";
+    for (const [name, value] of rows) {
+        const li = document.createElement("li");
+        const label = document.createElement("span");
+        label.className = "stat-label";
+        label.textContent = name;
+        const amount = document.createElement("span");
+        amount.className = "stat-value";
+        amount.textContent = value;
+        li.append(label, amount);
+        list.appendChild(li);
+    }
+}
+
 function updateBackButton() {
     document.getElementById("btn-back").disabled = !currentState || currentState.path.length <= 1;
 }
@@ -4105,6 +4217,7 @@ function openPanel(btnId) {
     if (panel.id === "history-panel") renderHistoryList();
     if (panel.id === "threads-panel") renderThreadsList();
     if (panel.id === "save-panel") renderSaveSlots();
+    if (panel.id === "stats-panel") renderStats();
     if (panel.id === "extras-panel") renderExtras();
     pauseCountdown(); // an open panel holds the clock (design 4.5)
 }
@@ -4122,6 +4235,7 @@ function initControls() {
         ["btn-history", "history-panel"],
         ["btn-threads", "threads-panel"],
         ["btn-save", "save-panel"],
+        ["btn-stats", "stats-panel"],
         ["btn-settings", "settings-panel"],
     ];
 
@@ -4476,6 +4590,11 @@ async function initStory() {
         // headless gallery screenshot
         if (new URLSearchParams(window.location.search).get("extras") === "1") {
             openPanel("title-extras");
+        }
+        // testing hook (design 4.3): park the Stats panel for a headless
+        // dump of the personal counts
+        if (new URLSearchParams(window.location.search).get("stats") === "1") {
+            openPanel("btn-stats");
         }
     } catch (e) {
         console.error(e);

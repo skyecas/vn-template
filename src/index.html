@@ -32,6 +32,7 @@
         <button id="btn-threads" type="button" aria-expanded="false" aria-controls="threads-panel">Threads</button>
         <button id="btn-skip" type="button">Skip</button>
         <button id="btn-save" type="button" aria-expanded="false" aria-controls="save-panel">Save</button>
+        <button id="btn-stats" type="button" aria-expanded="false" aria-controls="stats-panel">Stats</button>
         <button id="btn-share" type="button">Share</button>
         <button id="btn-settings" type="button" aria-expanded="false" aria-controls="settings-panel">Settings</button>
     </nav>
@@ -60,6 +61,14 @@
             <button type="button" class="panel-close" data-close="save-panel" aria-label="Close saves">&times;</button>
         </div>
         <div id="save-slots"></div>
+    </section>
+
+    <section id="stats-panel" class="panel" aria-label="Personal stats" hidden>
+        <div class="panel-head">
+            <h2>Stats</h2>
+            <button type="button" class="panel-close" data-close="stats-panel" aria-label="Close stats">&times;</button>
+        </div>
+        <ul id="stats-list" class="stats-list"></ul>
     </section>
 
     <section id="settings-panel" class="panel" aria-label="Settings" hidden>

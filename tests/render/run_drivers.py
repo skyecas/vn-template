@@ -30,7 +30,7 @@ DRIVERS = {
     "inline": 20,
     "extras": 10,
     "extras2": 7,
-    "p3b": 29,
+    "p3b": 35,
     "p3c": 26,
     "p3d": 24,
     "sprites": 17,

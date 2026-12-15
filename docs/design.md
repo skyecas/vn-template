@@ -909,6 +909,7 @@ Final count lands in the README at implementation time.
 | `?debug` (runtime) | overlay: current node/variant, full state dump, per-choice condition results **with the reason a hidden choice failed**, and every locked (`lock`) choice with its reason |
 | `?meta=` (testing) | base64 JSON meta override, decoded once at boot; a test hook in the `?debug` family for headless gallery checks and screenshots, never emitted into a shared link |
 | `?extras=` (testing) | `1` opens the Extras panel as soon as the title screen is up, so one headless capture shows the gallery |
+| `?stats=1` (testing) | opens the Stats panel as soon as the page is up, so one headless dump shows the personal counts (4.3) |
 
 Tool notes:
 
@@ -1013,6 +1014,18 @@ grants meta, so a shared link cannot hand over the sharer's badges:
   Extras (id -> title behind `???` until granted, exactly like achievements;
   the first grant pops an `Unlocked: <title>` toast)
 
+#### Personal stats panel
+
+- A `Stats` toolbar button opens `stats-panel`: one row per number, label
+  over value - Play time (`h:mm:ss` from `playtime`), Endings, Achievements
+  and Unlocks (granted against `story.json` `meta.endings` and config.yaml
+  `achievements:`/`unlocks:`), Nodes read (`meta.read` against the node
+  count) and Saves written (the slots in `vn-template.saves`), each count
+  in the `x/y` shape the gallery already uses
+- Rendered on open from localStorage like Extras, so a fresh profile reads
+  `0:00:00` and `0/N`; `?stats=1` parks the panel open at boot for a
+  headless dump, the sibling of the `?extras=1` hook
+
 ### 4.4 Reading surface - history jump, skip, saves (P3-B)
 
 The three reader-facing pieces of P3 after the gallery all work on the same
@@ -1066,10 +1079,21 @@ format or its own restore path.
 
 #### Save metadata
 
-- A slot stores `{...state, savedAt, title, playtime}`: `title` is the last
+- A slot stores `{...state, savedAt, title, playtime, thumb}`: `title` is the last
   path entry's `title` (1.2: frontmatter, else the first text line) or its
   id, `playtime` is `meta.playtime` seconds at the moment of the save,
   `savedAt` is epoch ms
+- `thumb` is a canvas snapshot of the stage at save time: a 160x90
+  offscreen canvas filled with the scene's background colour, the scene
+  image cover-fitted once it has loaded, and every visible sprite drawn
+  bottom-aligned in its left/center/right third, exported as a WebP data
+  URL (JPEG when the browser has no WebP encoder). CSS-only dressing -
+  glow, flip, slide, weather - is not rasterised: the thumb approximates
+  the stage, it does not mirror it
+- The row shows the thumb at its left; an empty slot or one written by an
+  older build gets a placeholder frame instead. Restore ignores `thumb` -
+  `sanitizeState` rebuilds the blob from the fields it knows, so a loaded
+  save behaves exactly as before
 - The row reads `Slot i - <title>` over a second line
   `<n> steps - played <h:mm:ss> - saved <locale date time>`; a slot written
   by an older build shows the step count alone
@@ -1703,6 +1727,11 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   records agree with the listing, an unknown check name fails the build
   naming the comment, and `--report`'s Suppressions table marks fired and
   unfired suppressions
+- the reader-facing wave features pin where they run: `p3b` asserts a
+  quicksave carries a `data:image/` stage thumbnail that renders as an
+  `<img>` in its save row, and that the Stats button opens counts in the
+  `x/y` shape with play time as `h:mm:ss`; `static_test`'s `?stats=1`
+  dump shows the same numbers on a fresh profile
 - `tests/test_lsp.py` speaks LSP framing to `src/lsp.py` (4.2) as a
   scripted client: initialize advertises save-only sync, opening a story
   file publishes the baseline warnings as diagnostics, an unwatched file

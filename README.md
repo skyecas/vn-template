@@ -870,7 +870,10 @@ The toolbar at the top of the page gives you:
 - **Skip** - fast-forward the current node's remaining text, then keep going through nodes
   you have already read; it stops at the first node you have not
 - **Save** - a Quicksave row plus three save slots in `localStorage`, with load and delete;
-  each row records the node it was written on, your playtime and when you saved it
+  each row carries a thumbnail of the stage it was written on plus the node, your playtime
+  and when you saved it
+- **Stats** - your personal numbers from `localStorage`: play time, endings found,
+  achievements, unlocks, nodes read and saves written, each against the story's total
 - **Share** - copy a link that reopens exactly this moment (the same `?state=` blob Back and
   loads already use); the address bar always holds it too
 - **Settings** - text speed, font size, reduced motion, high contrast, auto reading, timed

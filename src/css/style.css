@@ -867,6 +867,18 @@ body.screen-shake .screen-flash {
     border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
 }
 
+/* the stage snapshot (4.4): an img wears it, an empty slot or an older
+   save gets the same frame as a bare div */
+.save-thumb {
+    flex: none;
+    width: 72px;
+    height: 40px;
+    object-fit: cover;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
 .save-slot .save-info {
     flex: 1;
     min-width: 0;
@@ -877,6 +889,28 @@ body.screen-shake .screen-flash {
 .save-meta {
     opacity: 0.7;
     font-size: 0.85em;
+}
+
+/* the Stats panel (4.3): label left, count right, tabular numerals */
+.stats-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-family: system-ui, sans-serif;
+    font-size: 14px;
+}
+
+.stats-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.35rem 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.stats-list .stat-value {
+    opacity: 0.8;
+    font-variant-numeric: tabular-nums;
 }
 
 .setting {

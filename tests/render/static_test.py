@@ -109,6 +109,7 @@ def main() -> int:
         "gallery": f"?meta={raw({'endings': ['end']})}",
         "metabad": "?meta=not-base64!!",
         "extrasopen": "?extras=1",
+        "stats": "?stats=1",
     }
     with served(BUILD) as base:
         BASE = f"{base}/src/index.html"
@@ -468,6 +469,29 @@ def main() -> int:
         re.search(r'<section id="extras-panel"(?![^>]*hidden)', docs["extrasopen"])
         is not None,
     )
+
+    # personal stats on a fresh profile (design 4.3)
+    ck(
+        "?stats=1 opens the Stats panel at boot",
+        re.search(r'<section id="stats-panel"(?![^>]*hidden)', docs["stats"])
+        is not None,
+    )
+    stats_m = re.search(r'<ul id="stats-list".*?</ul>', docs["stats"], flags=re.DOTALL)
+    stats_body = stats_m.group(0) if stats_m else ""
+    ck(
+        "stats: a fresh profile reads zero play time as h:mm:ss",
+        "0:00:00" in stats_body,
+        stats_body[:200],
+    )
+    ck(
+        "stats: counts read x/y against the story totals",
+        re.search(r">0/\d+<", stats_body) is not None
+        and "Endings" in stats_body
+        and "Nodes read" in stats_body
+        and "Saves written" in stats_body,
+        stats_body[:400],
+    )
+    ck("stats: button present", 'id="btn-stats"' in idx)
     # the template's own catalogue, not the harness's driver-only endings:
     # a fresh clone must ship a thumbnail for every ending it advertises
     template_story = json.loads((ROOT / "src/story.json").read_text())

@@ -77,4 +77,6 @@ choices:
       to: divergence-test
     - label: How do unlocks persist
       to: unlock-test
+    - label: How do I see my personal stats
+      to: stats-test
 ---

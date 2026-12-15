@@ -1262,7 +1262,28 @@ await clickChoice("What about when I end the story");
             ck("p3b: the row shows steps, playtime and the save time",
                /steps?/.test(row.textContent) && /played/.test(row.textContent) && /saved/.test(row.textContent),
                row.textContent);
+            ck("p3b: the quicksave carries a stage thumbnail",
+               typeof quick.thumb === "string" && quick.thumb.startsWith("data:image/"),
+               String(quick.thumb).slice(0, 40));
+            ck("p3b: the save row renders the thumbnail",
+               !!row.querySelector("img.save-thumb") &&
+                  row.querySelector("img.save-thumb").src.startsWith("data:image/"),
+               row.innerHTML.slice(0, 160));
             $("btn-save").click();
+
+            // the personal stats panel reads localStorage (design 4.3)
+            $("btn-stats").click();
+            await wait(200);
+            const statsText = $("stats-list").textContent;
+            ck("p3b: the stats panel opens", !$("stats-panel").hidden, "");
+            // textContent runs label and value together, so no \b at the edges
+            ck("p3b: stats count in the x/y shape",
+               /(?<!\d)\d+\/\d+(?!\d)/.test(statsText), statsText);
+            ck("p3b: stats show play time as h:mm:ss",
+               /\d+:\d{2}:\d{2}/.test(statsText), statsText);
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+            await wait(200);
+            ck("p3b: escape closes the stats panel", $("stats-panel").hidden, "");
 
             // move on, then put the story back where the quicksave had it
             await clickChoice("Message without pov metadata");

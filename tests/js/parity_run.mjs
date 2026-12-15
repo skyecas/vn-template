@@ -111,9 +111,28 @@ class AudioStub {
 	removeEventListener() {}
 }
 
+// `new Image()` at module scope (scenePic) and in the sprite probe never
+// loads in a parity walk, so the stub just swallows the assignment
+class ImageStub {
+	constructor() {
+		this.src = "";
+		this.complete = false;
+		this.naturalWidth = 0;
+		this.naturalHeight = 0;
+		this.onload = null;
+		this.onerror = null;
+	}
+	addEventListener() {}
+	removeEventListener() {}
+	decode() {
+		return Promise.resolve();
+	}
+}
+
 const sandbox = {
 	console,
 	Audio: AudioStub,
+	Image: ImageStub,
 	document: documentStub,
 	window: windowStub,
 	location: windowStub.location,
