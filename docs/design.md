@@ -886,6 +886,7 @@ Final count lands in the README at implementation time.
 | `--strict` | the same build with warnings failing too: exit non-zero on any ⚠️, so CI can hold a story to a clean baseline once the four accepted warnings are fixed |
 | `--diagnostics` | one JSON array on stdout and no other build output: a record per hit (`file`, `line`, `message`, `severity`, `check`) plus one `check: "build"` record for a fatal error, for editors and the LSP wrapper; same exit codes as a human build |
 | `--preview NODE [k=v,...]` | print a deep link that boots the player parked on `NODE` (a `?state=` blob from `empty_state()` with the node on `path` and the assignments in `vars`); pair with `--watch` so the link serves |
+| `src/lsp.py` | a stdio Language Server over the same build: save-only sync, every save of a story/config/translation file runs `--diagnostics` and publishes one LSP diagnostic per record, so an editor underlines problems in place |
 | `shots.py` | `src/images/endings/<id>.png` - one thumbnail per catalogue ending, rendered headless at 640x400 from a seeded `?state=` blob; the gallery shows it beside a reached title (4.3) |
 | `?debug` (runtime) | overlay: current node/variant, full state dump, per-choice condition results **with the reason a hidden choice failed**, and every locked (`lock`) choice with its reason |
 | `?meta=` (testing) | base64 JSON meta override, decoded once at boot; a test hook in the `?debug` family for headless gallery checks and screenshots, never emitted into a shared link |
@@ -903,6 +904,11 @@ Tool notes:
 - `--preview`'s blob is the shape `?state=` and the render battery already
   use, so the link is an ordinary player boot with `path` starting at that
   node; the node must exist in the built parts or the build fails
+- `src/lsp.py [root]` speaks LSP framing on stdio (root defaults to the
+  client's `rootUri`, then cwd); a record with no file goes out as
+  `window/showMessage` instead of a diagnostic, range ends count UTF-16
+  units so non-ASCII prose underlines to the end of its line, and a build
+  that stops reporting a file clears its previous diagnostics
 - `--report` runs a `--sim` pass (walk count defaults to 200 unless `--sim` also
   given); asset weight = bytes of every referenced image/music/sfx file summed
   over each simulated route; reading time = story words / 200 wpm; for every
@@ -1663,9 +1669,15 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   (`tests/test_cli.py`): one build carrying `--sim`, `--dot`, `--report`,
   `--github`, `--translations` and `--check-translations` asserts each
   stdout marker and artefact, a second pairs a saved `story.json` with
-  `--diff`, and a third runs `-lex` against `-d` to prove the stage flags
-  (3.3) narrow the trace; `--watch` (a port and a rebuild loop) is the one
-  flag left out
+  `--diff`, a third runs `-lex` against `-d` to prove the stage flags
+  (3.3) narrow the trace, `--strict` fails a warnings-only build, and
+  `--diagnostics`/`--preview` assert the JSON array and the decoded deep
+  link; `--watch` (a port and a rebuild loop) is the one flag left out
+- `tests/test_lsp.py` speaks LSP framing to `src/lsp.py` (4.2) as a
+  scripted client: initialize advertises save-only sync, opening a story
+  file publishes the baseline warnings as diagnostics, an unwatched file
+  triggers no build, and a record with no file arrives as
+  `window/showMessage`
 - `tests/test_play.py` drives the terminal player (4.2) through one scripted
   session - a pick, `back`, `state`, `save`/`load` and two bad inputs -
   because the only honest way to cover an interactive prompt is to answer it

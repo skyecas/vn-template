@@ -37,6 +37,11 @@ plays interactively: a number picks a choice, `back` undoes, `state` dumps the s
 shared link. Both run on the same simulator as the browser, so a roll that comes up 15 in the
 terminal comes up 15 in the browser.
 
+Editors get the same build live: `python3 src/lsp.py` speaks the Language Server protocol on
+stdio with save-only sync, so any generic LSP client underlines story problems in place -
+it runs `--diagnostics` on every save of a story, config or translation file and publishes
+the records as diagnostics.
+
 `--dot` writes the story graph in Graphviz (`story.dot`) and Mermaid (`story.mmd`) form: choice
 edges carry their labels, `next` edges are dashed, calls are bold, returns dotted into a shared
 "return to caller" node, and end nodes are boxed. `--report` writes `src/report.html`, a static
