@@ -47,4 +47,12 @@ def parse_markdown(content: str) -> tuple[dict[str, Any], str]:
         )
         problem = getattr(e, "problem", None) or str(e)
         raise ValueError(f"frontmatter {where}: {problem}") from e
-    return loaded or {}, body.strip().replace("\\", "/")
+    if loaded is None:
+        loaded = {}
+    if not isinstance(loaded, dict):
+        # the parsed value's shape is wrong, not the argument's type; every
+        # layer above catches ValueError to name the file (design 1.1)
+        raise ValueError(  # noqa: TRY004
+            f"frontmatter must be a key table, not {type(loaded).__name__}"
+        )
+    return loaded, body.strip().replace("\\", "/")

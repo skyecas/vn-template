@@ -19,7 +19,9 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 - `story/<id>.md` - one node, filename = node id
 - `story/<dir>/<name>.md` - variant of node `<dir>` (random pick on first entry)
 - `story/_...` - not nodes; shared macro/include/choice files (`_shared/`, `_macros/`)
-- Frontmatter is YAML; body is prose with line markers
+- Frontmatter is YAML; body is prose with line markers. The frontmatter
+  must be a key table - a list or scalar there is a build error naming
+  the file, not a crash
 
 ### 1.2 Node frontmatter
 
@@ -1706,6 +1708,15 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   file publishes the baseline warnings as diagnostics, an unwatched file
   triggers no build, and a record with no file arrives as
   `window/showMessage`
+- `tests/test_fuzz.py` throws seeded garbage at the front door: random
+  bytes and line soup through `parse_markdown`, `expand_body` and
+  `lex_body`, random strings through `parse_effect` and `parse_condition`,
+  plus mutations of real story files (truncated frontmatter, unbalanced
+  `/if`, marker soup). The contract is that every failure leaves through
+  the controlled channel - `ValueError`/`TypeError` (the grammar errors
+  subclass `ValueError`) - and never as `IndexError`, `KeyError`, a
+  `RecursionError` past the macro depth limit, or a hang; the seed is
+  fixed so a failure reproduces exactly
 - `tests/test_play.py` drives the terminal player (4.2) through one scripted
   session - a pick, `back`, `state`, `save`/`load` and two bad inputs -
   because the only honest way to cover an interactive prompt is to answer it
