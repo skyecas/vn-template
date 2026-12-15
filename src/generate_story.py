@@ -65,6 +65,7 @@ from compiler.checks import (
     pause_markers,
     pov_markers,
     pov_metadata,
+    prose_lint,
     revisit_variants,
     satisfiability,
     scene_values,
@@ -88,10 +89,11 @@ from compiler.checks import (
 )
 from compiler.emit import generate_json
 from compiler.ir import all_nodes
-from compiler.load import find_parts
+from compiler.load import SUPPRESSIONS, find_parts
 from compiler.report import (
     StoryCheck,
     annotate_github,
+    apply_suppressions,
     build_error_record,
     debug,
     diagnostic_records,
@@ -353,6 +355,7 @@ def main() -> int:
         StoryCheck(scene_values, "a bad atmosphere, accent or bars value"),
         StoryCheck(delayed_effects, "a /after or after: delay below one turn"),
         StoryCheck(expression, "parts with a non-number name in arithmetic"),
+        StoryCheck(prose_lint, "repeated words and double spaces in prose"),
     ]
 
     func_pad = 0
@@ -360,11 +363,26 @@ def main() -> int:
         if (thislen := len(check.function.__name__)) and thislen > func_pad:
             func_pad = thislen
 
+    # a // lint: ignore naming no registry check is a typo, not a silence (4.1)
+    known = {check.function.__name__ for check in checks}
+    for suppression in SUPPRESSIONS:
+        if suppression.check not in known:
+            message = (
+                f"{suppression.file}:{suppression.line}: unknown check "
+                f"{suppression.check!r} in lint: ignore"
+            )
+            if diagnostics:
+                print(dumps([build_error_record(message)]))
+            else:
+                failure(message)
+            return 1
+
     failures = 0
     warnings = 0
     check_count = len(checks)
     checkpad = len(str(check_count))
     records: list[dict[str, object]] = []
+    fired: set[int] = set()
     for i, check in enumerate(checks):
         debug(
             msg=str(i + 1).rjust(checkpad)
@@ -378,6 +396,10 @@ def main() -> int:
             + f" - {check.check_type}"
         )
         value = check.function(parts)
+        value, silenced = apply_suppressions(
+            check.function.__name__, value, parts, SUPPRESSIONS
+        )
+        fired |= silenced
         failing = (not value and check.raise_on_empty) or (
             value and not check.raise_on_empty
         )
@@ -452,7 +474,14 @@ def main() -> int:
             result = simulate(sim_walks or 200)
             if sim_walks:
                 print_sim(result)
-            written = write_report(parts, result)
+            written = write_report(
+                parts,
+                result,
+                suppressions=[
+                    (suppression, index in fired)
+                    for index, suppression in enumerate(SUPPRESSIONS)
+                ],
+            )
             print(f"Wrote {written}")
         elif sim_walks:
             run_sim(sim_walks)

@@ -11,13 +11,36 @@ from .effects import EffectError, parse_effect
 from .emit import node_title
 from .expand import expand_body
 from .frontmatter import body_start_line, parse_markdown
-from .ir import PRESENTATION_KEYS, ChoiceIR, NodeIR, VariantIR
+from .ir import PRESENTATION_KEYS, ChoiceIR, NodeIR, Suppression, VariantIR
 from .lexer import iter_inline_choices, lex_body
 from .report import debug
 
 # a lexer diagnostic carries its own line (`line 12: ...`); find_parts turns
 # it into `story/x.md:12: ...` so every build error reads file:line: message
 LINE_DIAGNOSTIC = re.compile(r"^line (\d+): (.*)$", re.DOTALL)
+
+# `// lint: ignore <check>: <reason>` - a suppression, collected before the
+# comment is stripped (design 4.1); reason is mandatory
+LINT_IGNORE = re.compile(r"^//\s*lint:\s*ignore\s+(\w+)\s*:\s*(\S.*?)\s*$")
+
+# every suppression the last find_parts() saw, node files and macros alike
+SUPPRESSIONS: list[Suppression] = []
+
+
+def collect_suppressions(base: Path) -> None:
+    """all `// lint: ignore` lines in the story tree, with their own file:line (4.1)"""
+    SUPPRESSIONS.clear()
+    for f in sorted(base.glob("**/*.md")):
+        try:
+            lines = f.read_text("utf-8").splitlines()
+        except OSError:
+            continue
+        for line_no, raw in enumerate(lines, 1):
+            if match := LINT_IGNORE.match(raw.strip()):
+                SUPPRESSIONS.append(
+                    Suppression(str(f), line_no, match.group(1), match.group(2))
+                )
+
 
 # frontmatter keys, per docs/design.md 1.2/1.3; keys outside these lists are
 # the unknown_keys build error. P1/P2 features add theirs when they land.
@@ -425,6 +448,7 @@ def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
 
 
 def find_parts() -> dict[str, NodeIR]:
+    collect_suppressions(Path("story"))
     parts: dict[str, NodeIR] = {}
     base = Path("story")
     for f in base.glob("**/*.md"):

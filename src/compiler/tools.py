@@ -26,7 +26,7 @@ from .checks import (
     part_var_names,
     variant_conds,
 )
-from .ir import NodeIR
+from .ir import NodeIR, Suppression
 from .patterns import CLEAR_VALUES, SFX_PATTERN
 
 OUT_DIR = Path("src")
@@ -630,9 +630,13 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
-def write_report(parts: dict[str, NodeIR], result: dict[str, Any]) -> Path:
+def write_report(
+    parts: dict[str, NodeIR],
+    result: dict[str, Any],
+    suppressions: list[tuple[Suppression, bool]] | None = None,
+) -> Path:
     """report.html: sim, heat, assets, reading time, dead names, contrast,
-    unlock examples (design 4.2)"""
+    unlock examples, suppressions (design 4.2)"""
     from simulator import story
 
     walks = result["walks"]
@@ -749,6 +753,19 @@ def write_report(parts: dict[str, NodeIR], result: dict[str, Any]) -> Path:
     if lock_rows:
         sections.append("<h2>Locked choices</h2>")
         sections.append(_table(["where", "condition", "reason"], lock_rows))
+
+    # -- suppressions (4.1) ------------------------------------------------
+    if suppressions:
+        sections.append("<h2>Suppressions</h2>")
+        sections.append(
+            _table(
+                ["file", "line", "check", "reason", "fired"],
+                [
+                    [s.file, s.line, s.check, s.reason, "yes" if fired else "no"]
+                    for s, fired in suppressions
+                ],
+            )
+        )
 
     generated = time.strftime("%Y-%m-%d %H:%M:%S")
     document = f"""<!DOCTYPE html>

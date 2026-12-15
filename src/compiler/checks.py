@@ -422,6 +422,36 @@ def duplicate_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:
     return nodes
 
 
+# a word repeated with only whitespace between, and a gap with prose on
+# both sides (a trailing double space is markdown's hard break, not a typo)
+REPEAT_WORD = re.compile(r"\b(\w+)\s+\1\b", re.IGNORECASE)
+PROSE_GAP = re.compile(r"\S {2,}\S")
+
+
+def prose_lint(parts: dict[str, NodeIR]) -> list[str]:
+    """repeated words and double spaces in prose lines (design 4.1)
+
+    Marker lines (`/set`, `\bounce`) and blanks are not prose; choice
+    labels are, since the reader sees them. Every hit carries its origin
+    file and line, macro chain included.
+    """
+    hits: list[str] = []
+    for path in parts.values():
+        for part in path.variants:
+            for index, (line_no, raw) in enumerate(part.src):
+                stripped = raw.strip()
+                if not stripped or stripped.startswith(("/", "\\")):
+                    continue
+                where = _located(part, index, line_no)
+                if PROSE_GAP.search(stripped):
+                    hits.append(f"{where}: double space in prose")
+                    debug(f"{where}: double space in prose")
+                if match := REPEAT_WORD.search(stripped):
+                    hits.append(f"{where}: repeated word {match.group(1)!r}")
+                    debug(f"{where}: repeated word {match.group(1)!r}")
+    return hits
+
+
 def invalid_links(parts: dict[str, NodeIR]) -> list[VariantIR]:
     nodes = []
     for path in parts.values():

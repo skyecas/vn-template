@@ -36,7 +36,7 @@ We can also remove the background colors with `/background reset`
 
 That's exciting isn't it?
 
-You should probably note, effects will persist until the next part that writes a new one (either in the metadata or in the text as commands). it's possible for a background colour to stay for many many choices if you don't reset/overwrite it!
+You should probably note, effects will persist until the next part that writes a new one (either in the metadata or in the text as commands). it's possible for a background colour to stay for many choices if you don't reset/overwrite it!
 
 sometimes it's faster just to use `/effect reset` to remove all of the changes above
 

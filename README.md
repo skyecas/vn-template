@@ -904,11 +904,18 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 73 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 74 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages
 from `main`.
+
+Two of the checks are about the words themselves: `prose_lint` fails a repeated word or a double
+space in a prose line (markers and blanks are not prose). When a hit is deliberate, silence it
+with a comment on the line or directly above it - `// lint: ignore invalid_links: demo choice
+for the tutorial` - the check name must be real and the reason is required; suppressed hits
+vanish from the listing, CI annotations and the editor's diagnostics, and `--report` lists every
+suppression with whether it still fires.
 
 Among the warnings is `contrast`: every authored colour pair (a `/colour` marker or frontmatter
 `colour:` against a `/background` marker, frontmatter `background:` or the theme) has to reach

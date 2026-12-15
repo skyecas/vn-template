@@ -376,7 +376,7 @@ You have {gold} coins.                            # substitution (strings too)
 {~A cat.|A crow.|A rat.}                         # shuffle, no repeat until exhausted
 ```
 
-- `// comment` at line start: stripped at build, never reaches `story.json`
+- `// comment` at line start: stripped at build, never reaches `story.json`; `// lint: ignore <check>: <reason>` carries a payload read before the strip (4.1)
 - Unknown markers remain a build error (`unknown_markers`), now checked on macro-expanded text
 
 **Branch shape for `if`/`alt`** (both token kinds store the same thing): a branch is an *array of line-entries*, i.e. exactly the shape of `lines` (each entry = one lexed line's token list). Two modes:
@@ -792,11 +792,26 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `scene_values` | error | a bad atmosphere/accent mood term, a frontmatter scene colour outside the named/hex vocabulary, or a `bars:` that is not a bool (4.14) |
 | `delayed_effects` | error | a `/after` or frontmatter `after:` delay of 0 turns, or an `in:` that is not an integer (4.15) |
 | `expression` | error | a name used in arithmetic that the story writes as a string, a bool or a list, at a condition site or inside an effect's expression (4.16) |
+| `prose_lint` | error | a repeated word ("many many") or a double space inside a prose line; marker, blank and comment lines are not prose |
 
-The registry holds **73 checks** today - the generator prints each one as
-`index/73` against that list, and the README's Checks line says the same.
+The registry holds **74 checks** today - the generator prints each one as
+`index/74` against that list, and the README's Checks line says the same.
 Every per-wave count written elsewhere here (`64` at P7, `66` through P11)
 is that wave's total, not today's.
+
+Suppressions: `// lint: ignore <check>: <reason>` (a normal comment, so it
+never reaches `story.json`) silences that check on the comment's own line
+and the line below it, in that file - put it on the first body line to
+cover a node-level hit (which reports at the body's start), or directly
+above a line-level hit like contrast. The check name must be a registry
+name and the reason is mandatory; anything else is a build error naming
+the comment's file and line. A suppressed hit is gone everywhere the hit
+would have shown: the listing, `--github`, `--diagnostics` and `--graph`'s
+badges, and the check's own pass/fail counts what is left, so silencing
+every hit of a check turns its warning off. `--report` gains a
+Suppressions table - file, line, check, reason and whether it still
+fires - so a suppression that stopped matching is visible instead of
+silently wrong.
 
 Weave (`then`, 1.3) adds no checks: its violations fail at lex time. A
 frontmatter `then` reports under `unknown_keys`; `then` with `to`/`return`/
@@ -877,7 +892,7 @@ Final count lands in the README at implementation time.
 | `--sim N` | seeded random walks over the compiled artifact: unreached nodes, ending distribution, dead-end walks, choice pick heat |
 | `--dot` | `story.dot` (Graphviz) + `story.mmd` (Mermaid): node graph with choice edges, `next` edges dashed, end nodes boxed |
 | `--graph` | `src/graph.html`: the `--dot` graph as one self-contained page - force layout, wheel zoom, drag to pan the canvas and to rearrange a node, a filter box that dims everything but a match, click a node for its source `file:line`, its first lines and its warnings, and a warning badge on every node a check hit (records from the same mapping `--diagnostics` emits) |
-| `--report` | `report.html`: sim stats, branch heat, **asset weight per route**, reading time, set-but-never-read, contrast failures, for every unsatisfiable/locked condition an **example state that would unlock it**, and every `lock:`-ed choice with the reason it shows (4.4) |
+| `--report` | `report.html`: sim stats, branch heat, **asset weight per route**, reading time, set-but-never-read, contrast failures, for every unsatisfiable/locked condition an **example state that would unlock it**, and every `lock:`-ed choice with the reason it shows (4.4); with any `// lint: ignore` present it also carries a Suppressions table (file, line, check, reason, fired) |
 | `play.py` | interactive terminal player over the same artifact: numbered choices, `back`, `state`, `save`/`load`; shares the simulator with `--sim` |
 | `--watch` | file watcher -> rebuild -> live-reload: a small built-in server serves `src/` with an injected reload socket, so the open browser refreshes on every change |
 | `--github` | `::error file=...,line=...::` / `::warning ...::` annotations for inline PR display (one per failing part, or per line for a located message) |
@@ -1679,6 +1694,13 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   link, and `--graph` asserts `src/graph.html` carries the sandbox's node
   ids and its baseline warning messages; `--watch` (a port and a rebuild
   loop) is the one flag left out
+- `prose_lint`'s demo lives in a `build_parts` fixture - an error check
+  cannot ship a firing demo in `story/` - and `tests/test_lint.py` pins
+  the suppression contract the same way: a `// lint: ignore` on the hit's
+  line or the line above drops it from the check's value, `--diagnostics`
+  records agree with the listing, an unknown check name fails the build
+  naming the comment, and `--report`'s Suppressions table marks fired and
+  unfired suppressions
 - `tests/test_lsp.py` speaks LSP framing to `src/lsp.py` (4.2) as a
   scripted client: initialize advertises save-only sync, opening a story
   file publishes the baseline warnings as diagnostics, an unwatched file

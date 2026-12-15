@@ -4,10 +4,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 # ---------------------------------------------------------------------------
 # IR (design 3.2): every IR node carries (file, line)
 # ---------------------------------------------------------------------------
+
+
+class Suppression(NamedTuple):
+    """one `// lint: ignore <check>: <reason>` (design 4.1)"""
+
+    file: str
+    line: int
+    check: str
+    reason: str
 
 
 @dataclass
