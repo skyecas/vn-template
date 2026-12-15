@@ -26,6 +26,7 @@ python3 src/generate_story.py --diff old.json      # report changes since an old
 python3 src/generate_story.py --strict             # warnings fail the build too
 python3 src/generate_story.py --diagnostics        # one JSON array of hits for editors
 python3 src/generate_story.py --preview include-test  # print a deep link that boots at a node
+python3 src/generate_story.py --graph              # interactive story graph (src/graph.html)
 python3 src/shots.py                     # re-screenshot the endings gallery
 python3 src/play.py                       # play it in the terminal
 ```
@@ -44,7 +45,10 @@ the records as diagnostics.
 
 `--dot` writes the story graph in Graphviz (`story.dot`) and Mermaid (`story.mmd`) form: choice
 edges carry their labels, `next` edges are dashed, calls are bold, returns dotted into a shared
-"return to caller" node, and end nodes are boxed. `--report` writes `src/report.html`, a static
+"return to caller" node, and end nodes are boxed. `--graph` writes `src/graph.html`: the same
+graph as one self-contained interactive page - wheel zoom, drag to pan or to rearrange a node, a
+filter box that dims everything but a match, click a node for its source `file:line` and first
+lines, and a warning badge on every node a check hit. `--report` writes `src/report.html`, a static
 page with the simulation outcome shares, branch heat (how often each choice was picked), reading
 time at 200 wpm, asset weight per simulated route, variables set but never read, contrast
 failures, every condition that is locked at the start with an example state that unlocks it, and

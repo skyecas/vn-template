@@ -206,6 +206,30 @@ def test_preview_prints_a_deep_link_to_the_node(build) -> None:
     assert "no node named 'nowhere'" in missing.stdout
 
 
+def test_graph_writes_an_interactive_html(build) -> None:
+    box, _ = build
+    proc = run(box, "--graph")
+    assert proc.returncode == 0, proc.stdout[-2000:]
+    assert "Wrote src/graph.html" in proc.stdout
+
+    page = (box / "src" / "graph.html").read_text(encoding="utf-8")
+    # self-contained: the page may not depend on a CDN (design 4.2)
+    assert "<script src" not in page and "cdn" not in page
+
+    match = re.search(r"const DATA = (\{.*?\});", page, re.DOTALL)
+    assert match, "the graph carries its data inline"
+    data = json.loads(match.group(1))
+    ids = {node["id"] for node in data["nodes"]}
+    assert {"colour-test", "__return__"} <= ids
+    assert len(data["edges"]) > 0
+
+    # a baseline warning rides along as a badge on the node its line covers
+    badged = {node["id"]: node["records"] for node in data["nodes"]}
+    assert badged["colour-test"], "colour-test's contrast pair must badge"
+    assert any(hit["check"] == "contrast" for hit in badged["colour-test"])
+    assert data["badges"] == sum(len(hits) for hits in badged.values())
+
+
 def test_translations_write_a_pot_and_report_clean(build) -> None:
     box, out = build
     assert re.search(r"Wrote src/translations/messages\.pot \(\d+ messages\)", out)

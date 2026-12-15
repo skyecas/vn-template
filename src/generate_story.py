@@ -100,7 +100,13 @@ from compiler.report import (
     success,
     warning,
 )
-from compiler.tools import diff_stories, run_watch, write_graphs, write_report
+from compiler.tools import (
+    diff_stories,
+    run_watch,
+    write_graph_html,
+    write_graphs,
+    write_report,
+)
 from compiler.translate import (
     build_i18n,
     collect_messages,
@@ -135,6 +141,7 @@ def main() -> int:
     sim_walks = 0
     github = "--github" in sys.argv
     dot = "--dot" in sys.argv
+    graph = "--graph" in sys.argv
     report = "--report" in sys.argv
     translations = "--translations" in sys.argv
     check_translations = "--check-translations" in sys.argv
@@ -379,8 +386,8 @@ def main() -> int:
                 failures += 1
             else:
                 warnings += 1
-            if diagnostics:
-                # --diagnostics owns stdout: one record per hit, no listing
+            if diagnostics or graph:
+                # records feed --diagnostics' JSON and --graph's badges
                 if value:
                     records.extend(diagnostic_records(check, value, parts))
                 else:
@@ -394,7 +401,7 @@ def main() -> int:
                             "check": check.function.__name__,
                         }
                     )
-            else:
+            if not diagnostics:
                 if check.required:
                     failure(text)
                 else:
@@ -434,6 +441,9 @@ def main() -> int:
     if dot:
         for written in write_graphs(parts):
             print(f"Wrote {written}")
+    if graph:
+        written = write_graph_html(parts, records)
+        print(f"Wrote {written}")
     if sim_walks or report:
         from simulator import load_artifact, print_sim, run_sim, simulate
 

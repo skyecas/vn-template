@@ -82,7 +82,9 @@ def main() -> int:
     )
     page.write_text(html, encoding="utf-8")
 
-    subprocess.run([sys.executable, "src/generate_story.py"], cwd=BUILD, check=True)
+    subprocess.run(
+        [sys.executable, "src/generate_story.py", "--graph"], cwd=BUILD, check=True
+    )
     print(f"built {BUILD}")
     return 0
 

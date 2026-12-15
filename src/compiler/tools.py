@@ -139,6 +139,448 @@ def write_graphs(parts: dict[str, NodeIR]) -> list[Path]:
 
 
 # ---------------------------------------------------------------------------
+# --graph: graph.html (design 4.2)
+# ---------------------------------------------------------------------------
+
+
+def _record_nodes(
+    parts: dict[str, NodeIR], records: list[dict[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """badge each record onto the node whose file and line cover it (4.2)"""
+    starts: dict[str, list[tuple[int, str]]] = {}
+    for node_id, node in parts.items():
+        starts.setdefault(str(node.filepath), []).append((node.line, node_id))
+    for entries in starts.values():
+        entries.sort()
+
+    badges: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        entries = starts.get(str(record.get("file") or ""))
+        if not entries:
+            continue
+        line = record.get("line") or 0
+        owner = entries[0][1]  # a hit above the first node lands on it
+        for start, node_id in entries:
+            if start > line:
+                break
+            owner = node_id
+        badges.setdefault(owner, []).append(record)
+    return badges
+
+
+GRAPH_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>vn-template story graph</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; color: #222;
+         background: #fafafa; }
+  header { padding: .5rem 1rem; border-bottom: 2px solid #444;
+           display: flex; gap: 1rem; align-items: baseline; }
+  h1 { font-size: 17px; margin: 0; }
+  .muted { color: #777; font-style: italic; font-size: 13px; }
+  #filter { padding: .3rem .5rem; border: 1px solid #ccc; border-radius: 4px;
+            font-size: 14px; }
+  main { display: flex; height: calc(100vh - 46px); }
+  #canvas { flex: 1; cursor: grab; touch-action: none; }
+  #canvas.panning { cursor: grabbing; }
+  #panel { width: 22rem; border-left: 1px solid #ccc; background: #fff;
+           padding: 1rem; overflow: auto; font-size: 14px; }
+  #panel h2 { font-size: 16px; margin: 0 0 .5rem; word-break: break-all; }
+  pre { background: #f4f4f4; padding: .5rem; border-radius: 4px;
+        white-space: pre-wrap; font-size: 12px; }
+  .tag { display: inline-block; padding: 0 .45rem; border-radius: 8px;
+         font-size: 12px; margin: 0 .4rem .4rem 0; }
+  .tag.start { background: #9f9; }
+  .tag.end { background: #f99; }
+  .tag.warn { background: #e55; color: #fff; }
+  .hit { color: #c00; margin: .25rem 0; font-size: 13px; }
+  .node { cursor: pointer; }
+  .node .label { font: 12px system-ui, sans-serif; fill: #222;
+                 pointer-events: none; }
+  .node .count { font: bold 11px system-ui, sans-serif; fill: #fff;
+                 pointer-events: none; }
+  .node ellipse, .node rect, .node polygon { fill: #fff; stroke: #444; }
+  .node.start ellipse { fill: #9f9; }
+  .node.end rect { stroke: #d33; stroke-width: 2; }
+  .node.missing polygon, .node.missing ellipse, .node.missing rect
+    { stroke-dasharray: 4 3; stroke: #999; fill: #f0f0f0; }
+  .node .warnbadge { fill: #e55; stroke: #a33; }
+  .edge { stroke: #888; fill: none; }
+  .edge.next { stroke-dasharray: 6 4; }
+  .edge.call { stroke-width: 2.5; }
+  .edge.return { stroke-dasharray: 2 3; }
+  .edge-label { font: 11px system-ui, sans-serif; fill: #666;
+                paint-order: stroke; stroke: #fafafa; stroke-width: 3px;
+                pointer-events: none; }
+  .dim { opacity: .1; }
+  .match ellipse, .match rect, .match polygon { stroke: #06c; stroke-width: 3; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Story graph</h1>
+  <span class="muted">generated __GENERATED__</span>
+  <span class="muted" id="counts"></span>
+  <input id="filter" placeholder="filter nodes..." autocomplete="off">
+</header>
+<main>
+  <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+  <aside id="panel"><h2>Node</h2><p class="muted">click a node: source,
+  first lines and warnings appear here</p></aside>
+</main>
+<script>
+const DATA = __DATA__;
+const NS = "http://www.w3.org/2000/svg";
+const byId = {};
+DATA.nodes.forEach(n => byId[n.id] = n);
+
+// --- layout: circle seed, then force ticks (one pass, deterministic) ---
+const W = 2400, H = 1600, R = Math.min(W, H) * 0.4;
+DATA.nodes.forEach((n, i) => {
+  const a = 2 * Math.PI * i / DATA.nodes.length;
+  n.x = W / 2 + Math.cos(a) * R;
+  n.y = H / 2 + Math.sin(a) * R;
+  n.vx = 0; n.vy = 0;
+  n.rx = Math.min(130, Math.max(42, n.id.length * 3.6 + 14));
+  n.ry = 20;
+});
+const springs = DATA.edges
+  .map(e => ({s: byId[e.from], t: byId[e.to], w: e.style === "next" ? 70 : 100}))
+  .filter(s => s.s && s.t);
+for (let tick = 0; tick < 400; tick++) {
+  for (let i = 0; i < DATA.nodes.length; i++) {
+    for (let j = i + 1; j < DATA.nodes.length; j++) {
+      const a = DATA.nodes[i], b = DATA.nodes[j];
+      let dx = a.x - b.x, dy = a.y - b.y;
+      const d2 = dx * dx + dy * dy || 1;
+      const d = Math.sqrt(d2);
+      const f = 4000 / d2;
+      dx /= d; dy /= d;
+      a.vx += dx * f; a.vy += dy * f;
+      b.vx -= dx * f; b.vy -= dy * f;
+    }
+  }
+  springs.forEach(s => {
+    let dx = s.t.x - s.s.x, dy = s.t.y - s.s.y;
+    const d = Math.sqrt(dx * dx + dy * dy) || 1;
+    const f = (d - s.w) * 0.02;
+    dx /= d; dy /= d;
+    s.s.vx += dx * f; s.s.vy += dy * f;
+    s.t.vx -= dx * f; s.t.vy -= dy * f;
+  });
+  DATA.nodes.forEach(n => {
+    n.vx += (W / 2 - n.x) * 0.002;
+    n.vy += (H / 2 - n.y) * 0.002;
+    n.vx *= 0.85; n.vy *= 0.85;
+    n.x += n.vx; n.y += n.vy;
+  });
+}
+
+// --- render ---
+const svg = document.getElementById("canvas");
+svg.setAttribute("width", "100%");
+svg.setAttribute("height", "100%");
+const defs = document.createElementNS(NS, "defs");
+defs.innerHTML =
+  '<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" ' +
+  'markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
+  '<path d="M0,0 L10,5 L0,10 z" fill="#888"/></marker>';
+svg.appendChild(defs);
+const vp = document.createElementNS(NS, "g");
+svg.appendChild(vp);
+
+const edgeEls = [];
+DATA.edges.forEach(e => {
+  const s = byId[e.from], t = byId[e.to];
+  if (!s || !t) return;
+  const line = document.createElementNS(NS, "line");
+  line.setAttribute("class", "edge " + e.style);
+  line.setAttribute("marker-end", "url(#arrow)");
+  const label = document.createElementNS(NS, "text");
+  label.setAttribute("class", "edge-label");
+  label.setAttribute("text-anchor", "middle");
+  label.textContent = e.label;
+  vp.appendChild(line);
+  vp.appendChild(label);
+  edgeEls.push({e, line, label});
+});
+
+const nodeEls = {};
+function shapeFor(n) {
+  if (n.id === "__return__") {
+    const poly = document.createElementNS(NS, "polygon");
+    poly.setAttribute("points", "0,-24 52,0 0,24 -52,0");
+    return poly;
+  }
+  if (n.missing) {
+    const rect = document.createElementNS(NS, "rect");
+    rect.setAttribute("x", -n.rx); rect.setAttribute("y", -n.ry);
+    rect.setAttribute("width", n.rx * 2); rect.setAttribute("height", n.ry * 2);
+    rect.setAttribute("rx", 4);
+    return rect;
+  }
+  const ellipse = document.createElementNS(NS, "ellipse");
+  ellipse.setAttribute("rx", n.rx); ellipse.setAttribute("ry", n.ry);
+  return ellipse;
+}
+DATA.nodes.forEach(n => {
+  const g = document.createElementNS(NS, "g");
+  g.setAttribute("class", "node" + (n.start ? " start" : "") +
+    (n.end ? " end" : "") + (n.missing ? " missing" : ""));
+  g.appendChild(shapeFor(n));
+  const label = document.createElementNS(NS, "text");
+  label.setAttribute("class", "label");
+  label.setAttribute("text-anchor", "middle");
+  label.setAttribute("y", n.ry + 14);
+  label.textContent = n.id;
+  g.appendChild(label);
+  if (n.records.length) {
+    const badge = document.createElementNS(NS, "circle");
+    badge.setAttribute("class", "warnbadge");
+    badge.setAttribute("cx", n.rx - 6);
+    badge.setAttribute("cy", -n.ry + 2);
+    badge.setAttribute("r", 9);
+    const count = document.createElementNS(NS, "text");
+    count.setAttribute("class", "count");
+    count.setAttribute("x", n.rx - 6);
+    count.setAttribute("y", -n.ry + 6);
+    count.setAttribute("text-anchor", "middle");
+    count.textContent = String(n.records.length);
+    g.appendChild(badge);
+    g.appendChild(count);
+  }
+  g.setAttribute("transform", `translate(${n.x},${n.y})`);
+  vp.appendChild(g);
+  nodeEls[n.id] = {g, n};
+});
+
+function placeEdges() {
+  edgeEls.forEach(({e, line, label}) => {
+    const s = byId[e.from], t = byId[e.to];
+    let dx = t.x - s.x, dy = t.y - s.y;
+    const d = Math.sqrt(dx * dx + dy * dy) || 1;
+    const ux = dx / d, uy = dy / d;
+    const x1 = s.x + ux * (s.rx + 3), y1 = s.y + uy * (s.ry + 3);
+    const x2 = t.x - ux * (t.rx + 8), y2 = t.y - uy * (t.ry + 8);
+    line.setAttribute("x1", x1); line.setAttribute("y1", y1);
+    line.setAttribute("x2", x2); line.setAttribute("y2", y2);
+    label.setAttribute("x", (x1 + x2) / 2);
+    label.setAttribute("y", (y1 + y2) / 2 - 4);
+  });
+}
+placeEdges();
+
+document.getElementById("counts").textContent =
+  DATA.nodes.length + " nodes, " + DATA.edges.length + " edges" +
+  (DATA.badges ? ", " + DATA.badges + " warnings" : "");
+
+// --- panel ---
+const panel = document.getElementById("panel");
+function select(n) {
+  panel.innerHTML = "";
+  const h = document.createElement("h2");
+  h.textContent = n.id;
+  panel.appendChild(h);
+  const tags = document.createElement("p");
+  if (n.start) {
+    const s = document.createElement("span");
+    s.className = "tag start"; s.textContent = "start";
+    tags.appendChild(s);
+  }
+  if (n.end) {
+    const e = document.createElement("span");
+    e.className = "tag end"; e.textContent = "end";
+    tags.appendChild(e);
+  }
+  if (n.records.length) {
+    const w = document.createElement("span");
+    w.className = "tag warn";
+    w.textContent = n.records.length + " warning" +
+      (n.records.length > 1 ? "s" : "");
+    tags.appendChild(w);
+  }
+  panel.appendChild(tags);
+  const src = document.createElement("p");
+  src.className = "muted";
+  src.textContent = n.file ? n.file + ":" + n.line : "synthetic node";
+  panel.appendChild(src);
+  if (n.excerpt.length) {
+    const pre = document.createElement("pre");
+    pre.textContent = n.excerpt.join("\\n");
+    panel.appendChild(pre);
+  }
+  n.records.forEach(r => {
+    const p = document.createElement("p");
+    p.className = "hit";
+    p.textContent = r.message;
+    panel.appendChild(p);
+  });
+}
+
+// --- pan, zoom, drag, click (all in screen px; world maps as w*k + t) ---
+let tx = 0, ty = 0, k = 1;
+function apply() {
+  vp.setAttribute("transform", `translate(${tx},${ty}) scale(${k})`);
+}
+function centre() {
+  const rect = svg.getBoundingClientRect();
+  tx = rect.width / 2 - (W / 2) * k;
+  ty = rect.height / 2 - (H / 2) * k;
+  apply();
+}
+centre();
+
+svg.addEventListener("wheel", e => {
+  e.preventDefault();
+  const rect = svg.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const nk = Math.min(8, Math.max(0.1, k * Math.exp(-e.deltaY * 0.001)));
+  tx = mx - (mx - tx) * (nk / k);
+  ty = my - (my - ty) * (nk / k);
+  k = nk;
+  apply();
+}, {passive: false});
+
+let mode = null, dragged = null, moved = 0, lastX = 0, lastY = 0;
+svg.addEventListener("pointerdown", e => {
+  const g = e.target.closest(".node");
+  lastX = e.clientX; lastY = e.clientY; moved = 0;
+  if (g) {
+    mode = "node";
+    dragged = nodeEls[Object.keys(nodeEls).find(id => nodeEls[id].g === g)];
+    svg.setPointerCapture(e.pointerId);
+  } else {
+    mode = "pan";
+    svg.classList.add("panning");
+    svg.setPointerCapture(e.pointerId);
+  }
+});
+svg.addEventListener("pointermove", e => {
+  if (!mode) return;
+  moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY);
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  if (mode === "pan") {
+    tx += dx;
+    ty += dy;
+    apply();
+  } else if (dragged && moved > 4) {
+    dragged.n.x += dx / k;
+    dragged.n.y += dy / k;
+    dragged.g.setAttribute(
+      "transform", `translate(${dragged.n.x},${dragged.n.y})`);
+    placeEdges();
+  }
+});
+svg.addEventListener("pointerup", e => {
+  if (mode === "node" && dragged && moved <= 4) select(dragged.n);
+  mode = null; dragged = null;
+  svg.classList.remove("panning");
+});
+
+// --- filter ---
+document.getElementById("filter").addEventListener("input", e => {
+  const q = e.target.value.trim().toLowerCase();
+  const match = {};
+  DATA.nodes.forEach(n => match[n.id] = q && n.id.toLowerCase().includes(q));
+  Object.entries(nodeEls).forEach(([id, {g}]) => {
+    g.classList.toggle("dim", !!q && !match[id]);
+    g.classList.toggle("match", !!match[id]);
+  });
+  edgeEls.forEach(({e, line, label}) => {
+    const keep = !q || (match[e.from] && match[e.to]);
+    line.classList.toggle("dim", !keep);
+    label.classList.toggle("dim", !keep);
+  });
+});
+</script>
+</body>
+</html>
+"""
+
+
+def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) -> Path:
+    """graph.html: the dot graph as a self-contained interactive page (4.2)
+
+    Records come from the same mapping `--diagnostics` serialises, so a
+    badge on a node and an editor's underline are the same hit.
+    """
+    from json import dumps
+
+    edges = _graph_edges(parts)
+    badges = _record_nodes(parts, records)
+
+    nodes: list[dict[str, Any]] = []
+    for name, node in sorted(parts.items()):
+        excerpt = (
+            [f"{line_no}: {text}" for line_no, text in node.variants[0].src[:5]]
+            if node.variants
+            else []
+        )
+        nodes.append(
+            {
+                "id": name,
+                "file": str(node.filepath),
+                "line": node.line,
+                "start": node.is_start,
+                "end": node.is_end,
+                "excerpt": excerpt,
+                "records": badges.get(name, []),
+            }
+        )
+    # the synthetic pop target, and stubs for links no part answers to
+    ids = {node["id"] for node in nodes}
+    nodes.append(
+        {
+            "id": RETURN_NODE,
+            "file": "",
+            "line": 0,
+            "start": False,
+            "end": False,
+            "excerpt": ["synthetic: pops back to the caller"],
+            "records": badges.get(RETURN_NODE, []),
+        }
+    )
+    ids.add(RETURN_NODE)
+    for source, target, _, _ in edges:
+        for missing in (source, target):
+            if missing not in ids:
+                ids.add(missing)
+                nodes.append(
+                    {
+                        "id": missing,
+                        "file": "",
+                        "line": 0,
+                        "start": False,
+                        "end": False,
+                        "missing": True,
+                        "excerpt": ["linked but not found in the story"],
+                        "records": badges.get(missing, []),
+                    }
+                )
+
+    payload = {
+        "nodes": nodes,
+        "edges": [
+            {"from": source, "to": target, "label": label, "style": style}
+            for source, target, label, style in edges
+        ],
+        "badges": sum(len(hit) for hit in badges.values()),
+    }
+    # `<` never survives into the script: a stray </script> in prose
+    # must not end the page early
+    encoded = dumps(payload).replace("<", "\\u003c")
+    document = GRAPH_TEMPLATE.replace("__DATA__", encoded).replace(
+        "__GENERATED__", time.strftime("%Y-%m-%d %H:%M:%S")
+    )
+    graph_path = OUT_DIR / "graph.html"
+    graph_path.write_text(document)
+    return graph_path
+
+
+# ---------------------------------------------------------------------------
 # --report: report.html (design 4.2)
 # ---------------------------------------------------------------------------
 

@@ -30,8 +30,8 @@ def raw(payload) -> str:
     return base64.b64encode(json.dumps(payload).encode()).decode()
 
 
-def dump(browser: str, name: str, query: str = "") -> str:
-    target = f"{BASE}{query}"
+def dump(browser: str, name: str, query: str = "", target: str | None = None) -> str:
+    target = target or f"{BASE}{query}"
     dest = BUILD / f"static-{name}.html"
     with dest.open("w") as fh:
         subprocess.run(
@@ -113,12 +113,31 @@ def main() -> int:
     with served(BUILD) as base:
         BASE = f"{base}/src/index.html"
         docs = {name: dump(browser, name, query) for name, query in cases.items()}
+        graph_doc = dump(browser, "graph", target=f"{base}/src/graph.html")
 
     for name, doc in docs.items():
         errs = errors(doc)
         ck(f"{name}: no captured errors", not errs, str(errs))
         hidden, text = status(doc)
         ck(f"{name}: status overlay hidden", hidden, f"text={text!r}")
+
+    # graph.html: the interactive page ran its script to completion
+    # (design 4.2); a throw mid-layout leaves the counts span empty or
+    # some edge without coordinates
+    counts = re.search(r'id="counts">([^<]*)', graph_doc)
+    counts_text = counts.group(1) if counts else ""
+    edge_lines = len(re.findall(r'class="edge[ "]', graph_doc))
+    placed = graph_doc.count('x1="')
+    node_groups = len(re.findall(r'class="node[ "]', graph_doc))
+    ck(
+        "graph.html renders its nodes and edges",
+        "nodes" in counts_text
+        and "warnings" in counts_text
+        and node_groups > 0
+        and edge_lines > 0
+        and placed == edge_lines,
+        f"counts={counts_text!r}, {node_groups} nodes, {placed}/{edge_lines} edges",
+    )
 
     # fresh load lands on the title, not auto-starting the story
     ck(
