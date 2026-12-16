@@ -51,6 +51,8 @@ coverage.xml
 .pytest_cache/
 cover/
 *.json
+# the artifact contract is source, not build output (design 2.5)
+!schema/story.schema.json
 
 # Translations
 *.mo

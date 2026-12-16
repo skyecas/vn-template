@@ -645,12 +645,14 @@ section.
 }
 ```
 
-Token types: `lit`, `mk` (marker record, incl. `anchor`), `var`, `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`, `choices` (inline block: the block's choice list, one entry at its text position; `/anchor` lines collapse to an `mk` token so `at` can resolve the line index).
-Condition AST ops: `truth`, `not`, `and`, `or`, `cmp` (including the `has`/`hasnt` arms, 4.11), `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded), `size` (the `count(name)` term, 4.11), `thread` (beat count), `thread_open` (presence), `thread_done` (1.11), `math` (an arithmetic term: `fn` one of `+ - * /` over `lhs`/`rhs`, P18/4.16 - constant subexpressions fold at build time, so `gold >= 5 + 5` carries `rhs: 10`).
+Token types: `lit`, `mk` (marker record, incl. `anchor`), `var`, `input` (the `/input` prompt, 4.6), `echo` (a whole-line `[...]`, 4.4), `if`, `alt` (mode: `seq`|`cycle`|`shuffle`), `fx`, `choices` (inline block: the block's choice list, one entry at its text position; `/anchor` lines collapse to an `mk` token so `at` can resolve the line index).
+Condition AST ops: `truth`, `not`, `and`, `or`, `cmp` (including the `has`/`hasnt` arms, 4.11), `visits`, `count` (`min`/`max`/`args`; `null` max = unbounded), `size` (the `count(name)` term, 4.11), `thread` (beat count), `thread_open` (presence), `thread_done` (1.11), `unlocked` (the persistent content gate, 4.3), `math` (an arithmetic term: `fn` one of `+ - * /` over `lhs`/`rhs`, P18/4.16 - constant subexpressions fold at build time, so `gold >= 5 + 5` carries `rhs: 10`).
 Effect ops: `set`, `clear`, `assign`, `add`, `roll`, `fair`, `append`, `remove`, `unlock`, `thread_open`, `thread_beat` (`val`), `thread_done` (1.11), `later_clear` (wipes the queue, 4.15). An `assign`'s `val` is a literal or a `math` expression evaluated against the state when it applies (P18, 4.16). Any op may carry an extra `after: N` field: the effect is queued for `N` turns instead of applying now (4.15).
 Choice keys gain `at` (anchor name or `null`), `timeout` (seconds or `null`) and
-`timeoutTo` (node id or `null`); frontmatter and inline choices emit as the same
-ChoiceIR shape, though only frontmatter choices can carry a clock (4.5).
+`timeoutTo` (node id or `null`); frontmatter and inline choices share one
+shape, but only frontmatter choices carry `menu`, `timeout` and `timeoutTo` -
+a clock is frontmatter-only (4.5) and `menu` only arrives through
+`choices_from` (1.2).
 
 ### 2.2 State blob v2
 
@@ -707,6 +709,30 @@ Render receives the finished blob and draws it; it never writes to it.
 
 **Unchanged surface:** config.yaml `theme:` block, toolbar/panels/settings UI, weather canvas, audio pipeline (music crossfade, sfx, volume), POV headers/boxes, message bubbles, title screen, reduced-motion/high-contrast handling, `ResizeObserver` toolbar height.
 
+### 2.5 `story.json` JSON Schema
+
+`schema/story.schema.json` is the machine-readable half of 2.1: a JSON
+Schema (draft 2020-12) describing every key the emitter can write -
+root, node, variant, token (one arm per `t`), condition (one arm per
+`op`), effect (one arm per `op`), frontmatter and inline choices,
+`meta`, `i18n`. It is strict exactly where the compiler is closed:
+`unevaluatedProperties: false` on every structural object and const
+discriminators on `t`, `op`, `mode`, `fn` and the comparison
+operators, so a key or op the runtime does not know fails validation
+instead of silently rendering as nothing.
+
+The schema validates the artifact, not the story, so it sits outside
+the 74-check registry (4.1) - those own markdown-level problems - and
+the generator stays stage-5 serialization only (3.1): nothing in the
+build imports the schema. Verification is `tests/test_schema.py`: it
+checks the schema is itself a valid schema, that the built
+`src/story.json` validates against it, and that mutated artifacts (a
+wrong `version`, an unknown token `t`) are rejected, so both halves of
+the contract have teeth. `jsonschema` is the one dependency it adds
+(requirements.txt). The prose side of the same contract is
+`docs/ir.md` (3.2): every IR field and the `story.json` key it emits
+as.
+
 ## 3. Parser and IR
 
 ### 3.1 Pipeline
@@ -754,6 +780,11 @@ choices prepend the variant's list, weight-sorted, `once: true`.
 Every IR node carries `(file, line)`. Expanded lines also carry the file they
 came from and the `{{...}}` line that pulled them in, so a diagnostic can name
 both ends of a macro chain (1.8).
+
+The sketch above is deliberately compressed; `docs/ir.md` is the
+field-by-field reference - every dataclass with its types and defaults,
+the token/condition/effect shapes as JSON, and the `story.json` key each
+field emits as (2.1, 2.5).
 
 ### 3.3 Diagnostics
 

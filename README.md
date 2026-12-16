@@ -920,6 +920,12 @@ exit non-zero; warnings (⚠️) are printed but let the story through. CI runs 
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages
 from `main`.
 
+The emitted `src/story.json` has a second, machine-readable contract: `schema/story.schema.json`
+(JSON Schema draft 2020-12) describes every key the compiler can write, and `tests/test_schema.py`
+validates the built artifact against it on every pytest run - a token or effect op the renderer
+does not know fails the test instead of rendering as nothing. `docs/ir.md` is the field-by-field
+reference for the IR the artifact is emitted from.
+
 Two of the checks are about the words themselves: `prose_lint` fails a repeated word or a double
 space in a prose line (markers and blanks are not prose). When a hit is deliberate, silence it
 with a comment on the line or directly above it - `// lint: ignore invalid_links: demo choice

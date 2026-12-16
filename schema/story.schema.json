@@ -1,0 +1,520 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vn-template story.json v2",
+  "description": "The emitted artifact (design 2.1). Strict where the compiler is closed: every object closes its keys and every t/op discriminator is a const, so an unknown token, condition op or effect op fails validation instead of rendering as nothing (design 2.5). Validated against the built artifact by tests/test_schema.py.",
+  "type": "object",
+  "required": ["version", "nodes", "ends", "meta"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 2},
+    "nodes": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"$ref": "#/$defs/node"}
+    },
+    "ends": {
+      "description": "every is_end node, in load order",
+      "type": "array",
+      "items": {"type": "string"},
+      "uniqueItems": true
+    },
+    "meta": {"$ref": "#/$defs/meta"},
+    "i18n": {
+      "description": "omitted entirely when the story ships no translations (4.9)",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {"type": "string"}
+      }
+    }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": ["start", "end", "revisit", "title", "chapter", "variants"],
+      "additionalProperties": false,
+      "properties": {
+        "start": {"type": "boolean"},
+        "end": {"type": "boolean"},
+        "revisit": {"description": "true when every variant opts into loops (1.2)", "type": "boolean"},
+        "title": {"type": ["string", "null"]},
+        "chapter": {"type": ["string", "null"]},
+        "next": {"type": "string"},
+        "nextIf": {"$ref": "#/$defs/condition"},
+        "variants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/variant"}
+        }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "required": ["lines", "choices"],
+      "additionalProperties": false,
+      "properties": {
+        "lines": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+        "choices": {"type": "array", "items": {"$ref": "#/$defs/choice"}},
+        "effects": {"type": "array", "items": {"$ref": "#/$defs/effect"}},
+        "pace": {"type": ["string", "number"]},
+        "colour": {"type": "string"},
+        "effect": {"type": "string"},
+        "pov": {"type": "string"},
+        "messagepov": {"type": "string"},
+        "messagetitle": {"type": "string"},
+        "background": {"type": "string"},
+        "weather": {"type": "string"},
+        "image": {"type": "string"},
+        "music": {"type": "string"},
+        "atmosphere": {"type": "string"},
+        "atmosphermood": {"description": "named mood or a number; 0 is a setting, not an absence (4.14)", "type": ["string", "number"]},
+        "accent": {"type": "string"},
+        "accentmood": {"type": ["string", "number"]},
+        "bars": {"type": "boolean"}
+      }
+    },
+    "line": {"type": "array", "items": {"$ref": "#/$defs/token"}},
+    "token": {
+      "oneOf": [
+        {"$ref": "#/$defs/tokLit"},
+        {"$ref": "#/$defs/tokInput"},
+        {"$ref": "#/$defs/tokEcho"},
+        {"$ref": "#/$defs/tokVar"},
+        {"$ref": "#/$defs/tokMk"},
+        {"$ref": "#/$defs/tokIf"},
+        {"$ref": "#/$defs/tokAlt"},
+        {"$ref": "#/$defs/tokFx"},
+        {"$ref": "#/$defs/tokChoices"}
+      ]
+    },
+    "tokLit": {
+      "type": "object",
+      "required": ["t", "v"],
+      "additionalProperties": false,
+      "properties": {"t": {"const": "lit"}, "v": {"type": "string"}}
+    },
+    "tokInput": {
+      "type": "object",
+      "required": ["t", "var"],
+      "additionalProperties": false,
+      "properties": {"t": {"const": "input"}, "var": {"type": "string"}}
+    },
+    "tokEcho": {
+      "type": "object",
+      "required": ["t"],
+      "additionalProperties": false,
+      "properties": {"t": {"const": "echo"}}
+    },
+    "tokVar": {
+      "type": "object",
+      "required": ["t", "name"],
+      "additionalProperties": false,
+      "properties": {"t": {"const": "var"}, "name": {"type": "string"}}
+    },
+    "tokMk": {
+      "description": "marker record; pos/file/m ride along for sprite and asset markers (4.7)",
+      "type": "object",
+      "required": ["t", "k", "v"],
+      "additionalProperties": false,
+      "properties": {
+        "t": {"const": "mk"},
+        "k": {"type": "string"},
+        "v": {"type": ["string", "number"]},
+        "pos": {"type": "string"},
+        "file": {"type": "string"},
+        "m": {"type": "string"}
+      }
+    },
+    "tokIf": {
+      "type": "object",
+      "required": ["t", "cond", "then", "else"],
+      "additionalProperties": false,
+      "properties": {
+        "t": {"const": "if"},
+        "cond": {"$ref": "#/$defs/condition"},
+        "then": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+        "else": {"type": "array", "items": {"$ref": "#/$defs/line"}}
+      }
+    },
+    "tokAlt": {
+      "type": "object",
+      "required": ["t", "mode", "branches"],
+      "additionalProperties": false,
+      "properties": {
+        "t": {"const": "alt"},
+        "mode": {"enum": ["seq", "cycle", "shuffle"]},
+        "branches": {
+          "type": "array",
+          "items": {"type": "array", "items": {"$ref": "#/$defs/line"}}
+        }
+      }
+    },
+    "tokFx": {
+      "description": "an in-text effect: the effect's fields plus t (1.5)",
+      "allOf": [
+        {
+          "type": "object",
+          "required": ["t", "op"],
+          "properties": {"t": {"const": "fx"}, "op": {"type": "string"}}
+        },
+        {"$ref": "#/$defs/effectArms"}
+      ],
+      "unevaluatedProperties": false
+    },
+    "tokChoices": {
+      "type": "object",
+      "required": ["t", "b", "choices"],
+      "additionalProperties": false,
+      "properties": {
+        "t": {"const": "choices"},
+        "b": {"description": "the block's index in the token stream, the b the state blob's inline records name (1.3, 2.2)", "type": "integer", "minimum": 0},
+        "choices": {"type": "array", "items": {"$ref": "#/$defs/inlineChoice"}}
+      }
+    },
+    "condition": {
+      "oneOf": [
+        {"$ref": "#/$defs/condTruth"},
+        {"$ref": "#/$defs/condNot"},
+        {"$ref": "#/$defs/condAnd"},
+        {"$ref": "#/$defs/condOr"},
+        {"$ref": "#/$defs/condCmp"},
+        {"$ref": "#/$defs/condVisits"},
+        {"$ref": "#/$defs/condCount"},
+        {"$ref": "#/$defs/condSize"},
+        {"$ref": "#/$defs/condThread"},
+        {"$ref": "#/$defs/condThreadOpen"},
+        {"$ref": "#/$defs/condThreadDone"},
+        {"$ref": "#/$defs/condUnlocked"}
+      ]
+    },
+    "condTruth": {
+      "type": "object",
+      "required": ["op", "name"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "truth"}, "name": {"type": "string"}}
+    },
+    "condNot": {
+      "type": "object",
+      "required": ["op", "arg"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "not"}, "arg": {"$ref": "#/$defs/condition"}}
+    },
+    "condAnd": {
+      "type": "object",
+      "required": ["op", "args"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"const": "and"},
+        "args": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/condition"}}
+      }
+    },
+    "condOr": {
+      "type": "object",
+      "required": ["op", "args"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"const": "or"},
+        "args": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/condition"}}
+      }
+    },
+    "condCmp": {
+      "type": "object",
+      "required": ["op", "lhs", "cmp", "rhs"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"const": "cmp"},
+        "lhs": {"$ref": "#/$defs/term"},
+        "cmp": {"enum": ["==", "!=", ">", ">=", "<", "<=", "has", "hasnt"]},
+        "rhs": {"$ref": "#/$defs/term"}
+      }
+    },
+    "condVisits": {
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "visits"}, "id": {"type": "string"}}
+    },
+    "condCount": {
+      "type": "object",
+      "required": ["op", "min", "max", "args"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"const": "count"},
+        "min": {"type": "integer", "minimum": 0},
+        "max": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "args": {"type": "array", "items": {"$ref": "#/$defs/condition"}}
+      }
+    },
+    "condSize": {
+      "type": "object",
+      "required": ["op", "name"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "size"}, "name": {"type": "string"}}
+    },
+    "condThread": {
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "thread"}, "id": {"type": "string"}}
+    },
+    "condThreadOpen": {
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "thread_open"}, "id": {"type": "string"}}
+    },
+    "condThreadDone": {
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "thread_done"}, "id": {"type": "string"}}
+    },
+    "condUnlocked": {
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "unlocked"}, "id": {"type": "string"}}
+    },
+    "term": {
+      "description": "a cmp side or math operand: number, bare name, quoted string literal, or a numeric term AST (4.16)",
+      "oneOf": [
+        {"type": "number"},
+        {"type": "string"},
+        {"$ref": "#/$defs/strLiteral"},
+        {"$ref": "#/$defs/mathTerm"},
+        {"$ref": "#/$defs/visitsTerm"},
+        {"$ref": "#/$defs/threadTerm"},
+        {"$ref": "#/$defs/sizeTerm"}
+      ]
+    },
+    "strLiteral": {
+      "type": "object",
+      "required": ["str"],
+      "additionalProperties": false,
+      "properties": {"str": {"type": "string"}}
+    },
+    "mathTerm": {
+      "type": "object",
+      "required": ["op", "fn", "lhs", "rhs"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"const": "math"},
+        "fn": {"enum": ["+", "-", "*", "/"]},
+        "lhs": {"$ref": "#/$defs/term"},
+        "rhs": {"$ref": "#/$defs/term"}
+      }
+    },
+    "visitsTerm": {
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "visits"}, "id": {"type": "string"}}
+    },
+    "threadTerm": {
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "thread"}, "id": {"type": "string"}}
+    },
+    "sizeTerm": {
+      "type": "object",
+      "required": ["op", "name"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "size"}, "name": {"type": "string"}}
+    },
+    "effect": {
+      "description": "node entry effects, choice effects and fx tokens share one shape (1.5); any op may carry after: N to queue itself for N turns (4.15)",
+      "allOf": [{"$ref": "#/$defs/effectArms"}],
+      "unevaluatedProperties": false
+    },
+    "effectArms": {
+      "oneOf": [
+        {"$ref": "#/$defs/fxSet"},
+        {"$ref": "#/$defs/fxClear"},
+        {"$ref": "#/$defs/fxAssign"},
+        {"$ref": "#/$defs/fxAdd"},
+        {"$ref": "#/$defs/fxRoll"},
+        {"$ref": "#/$defs/fxFair"},
+        {"$ref": "#/$defs/fxAppend"},
+        {"$ref": "#/$defs/fxRemove"},
+        {"$ref": "#/$defs/fxUnlock"},
+        {"$ref": "#/$defs/fxThreadOpen"},
+        {"$ref": "#/$defs/fxThreadBeat"},
+        {"$ref": "#/$defs/fxThreadDone"},
+        {"$ref": "#/$defs/fxLaterClear"}
+      ]
+    },
+    "afterKey": {"type": "integer", "minimum": 1},
+    "fxSet": {
+      "type": "object",
+      "required": ["op", "name"],
+      "properties": {"op": {"const": "set"}, "name": {"type": "string"}, "after": {"$ref": "#/$defs/afterKey"}}
+    },
+    "fxClear": {
+      "type": "object",
+      "required": ["op", "name"],
+      "properties": {"op": {"const": "clear"}, "name": {"type": "string"}, "after": {"$ref": "#/$defs/afterKey"}}
+    },
+    "fxAssign": {
+      "type": "object",
+      "required": ["op", "name", "val"],
+      "properties": {
+        "op": {"const": "assign"},
+        "name": {"type": "string"},
+        "val": {"$ref": "#/$defs/value"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxAdd": {
+      "type": "object",
+      "required": ["op", "name", "val"],
+      "properties": {
+        "op": {"const": "add"},
+        "name": {"type": "string"},
+        "val": {"oneOf": [{"type": "number"}, {"$ref": "#/$defs/mathTerm"}]},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxRoll": {
+      "type": "object",
+      "required": ["op", "var", "dice"],
+      "properties": {
+        "op": {"const": "roll"},
+        "var": {"type": "string"},
+        "dice": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxFair": {
+      "type": "object",
+      "required": ["op", "name", "val"],
+      "properties": {
+        "op": {"const": "fair"},
+        "name": {"type": "string"},
+        "val": {"type": "number"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxAppend": {
+      "type": "object",
+      "required": ["op", "name", "item"],
+      "properties": {
+        "op": {"const": "append"},
+        "name": {"type": "string"},
+        "item": {"type": "string"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxRemove": {
+      "type": "object",
+      "required": ["op", "name", "item"],
+      "properties": {
+        "op": {"const": "remove"},
+        "name": {"type": "string"},
+        "item": {"type": "string"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxUnlock": {
+      "type": "object",
+      "required": ["op", "id"],
+      "properties": {"op": {"const": "unlock"}, "id": {"type": "string"}, "after": {"$ref": "#/$defs/afterKey"}}
+    },
+    "fxThreadOpen": {
+      "type": "object",
+      "required": ["op", "name"],
+      "properties": {"op": {"const": "thread_open"}, "name": {"type": "string"}, "after": {"$ref": "#/$defs/afterKey"}}
+    },
+    "fxThreadBeat": {
+      "type": "object",
+      "required": ["op", "name", "val"],
+      "properties": {
+        "op": {"const": "thread_beat"},
+        "name": {"type": "string"},
+        "val": {"type": "integer"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxThreadDone": {
+      "type": "object",
+      "required": ["op", "name"],
+      "properties": {"op": {"const": "thread_done"}, "name": {"type": "string"}, "after": {"$ref": "#/$defs/afterKey"}}
+    },
+    "fxLaterClear": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {"op": {"const": "later_clear"}, "after": {"$ref": "#/$defs/afterKey"}}
+    },
+    "value": {
+      "description": "an assign payload: literal or a math expression evaluated against the state (4.16)",
+      "oneOf": [
+        {"type": "number"},
+        {"type": "string"},
+        {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "number"}]}},
+        {"$ref": "#/$defs/mathTerm"}
+      ]
+    },
+    "choice": {
+      "description": "frontmatter choice: always carries menu, timeout and timeoutTo (1.3, 4.5)",
+      "type": "object",
+      "required": ["label", "to", "once", "chance", "fallback", "call", "return", "menu", "timeout", "timeoutTo"],
+      "additionalProperties": false,
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "to": {"type": ["string", "null"]},
+        "once": {"type": "boolean"},
+        "chance": {"type": "integer", "minimum": 0, "maximum": 100},
+        "fallback": {"type": "boolean"},
+        "call": {"type": "boolean"},
+        "return": {"type": "boolean"},
+        "menu": {"type": "boolean"},
+        "timeout": {"type": ["number", "null"]},
+        "timeoutTo": {"type": ["string", "null"]},
+        "if": {"$ref": "#/$defs/condition"},
+        "effects": {"type": "array", "items": {"$ref": "#/$defs/effect"}},
+        "at": {"type": "string"},
+        "lock": {"type": "string"}
+      }
+    },
+    "inlineChoice": {
+      "description": "inline block choice: no menu, timeout or timeoutTo - a clock is frontmatter-only (4.5); then is the inline-only thread body (1.3)",
+      "type": "object",
+      "required": ["label", "to", "once", "chance", "fallback", "call", "return"],
+      "additionalProperties": false,
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "to": {"type": ["string", "null"]},
+        "once": {"type": "boolean"},
+        "chance": {"type": "integer", "minimum": 0, "maximum": 100},
+        "fallback": {"type": "boolean"},
+        "call": {"type": "boolean"},
+        "return": {"type": "boolean"},
+        "if": {"$ref": "#/$defs/condition"},
+        "effects": {"type": "array", "items": {"$ref": "#/$defs/effect"}},
+        "at": {"type": "string"},
+        "lock": {"type": "string"},
+        "then": {"type": "array", "items": {"$ref": "#/$defs/line"}}
+      }
+    },
+    "meta": {
+      "type": "object",
+      "required": ["endings"],
+      "additionalProperties": false,
+      "properties": {
+        "endings": {
+          "description": "the gallery catalog: end nodes entered outside a tunnel (1.9, 4.3)",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"type": "string"},
+              "title": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
+    }
+  }
+}
