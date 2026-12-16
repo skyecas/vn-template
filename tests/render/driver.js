@@ -95,6 +95,7 @@
         // P6 fairmath: a stat clamped to 0..100, in the front matter, in a
         // choice's effects, in a /set line and behind an if: gate
         async function fairmathTest() {
+            config.textSpeed = 0; // content assertions, not reveal pacing
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
             await waitFor(() => !!document.querySelector(".story-choice:not([disabled])"));
@@ -131,9 +132,9 @@
             ck("fairmath: the /set line moved the stat on entry",
                currentState.vars.trust === 90, String(currentState.vars.trust));
 
-            // back through the menu: the front matter re-runs, so trust is
-            // assigned 50 again while grit's fair add climbs another 30
-            await clickChoice("How do I keep a stat between 0 and 100");
+            // back through the keeper's own exit: the front matter re-runs, so
+            // trust is assigned 50 again while grit's fair add climbs another 30
+            await clickChoice("Back to the stats page");
             await waitFor(() => storyText().includes("Your trust starts at"));
             ck("fairmath: a plain number re-assigns on every entry",
                currentState.vars.trust === 50, String(currentState.vars.trust));
@@ -169,6 +170,7 @@
             const pack = () => JSON.stringify(currentState.vars.pack);
             const is = items => JSON.stringify(items);
 
+            config.textSpeed = 0; // content assertions, not reveal pacing
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
             await waitFor(() => !!document.querySelector(".story-choice:not([disabled])"));
@@ -222,8 +224,9 @@
             ck("lists: the entry line runs again on the way back in",
                pack() === is(["bread"]), pack());
 
-            // back through the menu: the front matter re-seeds every arrival
-            await clickChoice("How do I hold items in a list");
+            // back through the room's own exit: the front matter re-seeds every
+            // arrival (the shared menu hides pages already read, 1.8)
+            await clickChoice("Back to the list page");
             await waitFor(() => storyText().includes("carrying"));
             ck("lists: the front matter re-seeds on every arrival",
                pack() === is(["rope", "lantern"]), pack());
@@ -395,7 +398,7 @@
 
             await clickChoice("Close the case");
             await waitFor(() => storyText().includes("drawer marked solved"));
-            await waitFor(() => idx("How do I track a plot thread") >= 0);
+            await waitFor(() => activeLabels().length > 0);
             ck("thread: done is recorded",
                th().mystery.done === true && th().mystery.n === 3,
                JSON.stringify(th().mystery));
@@ -415,8 +418,11 @@
                storyText().includes("opened itself on entry"), tail());
             ck("thread: bare visited() gate renders",
                storyText().includes("so this line rendered"), tail());
-            ck("thread: shared menu carries the demo entry",
-               idx("How do I track a plot thread") >= 0, activeLabels().join(" | "));
+            // the menu is an index of what is left: the page just read is
+            // gone from it, an unread demo entry stays (1.2)
+            ck("thread: the menu drops the page just read",
+               idx("How do I track a plot thread") < 0 && idx("How do I roll the story back") >= 0,
+               activeLabels().join(" | "));
         }
 
         // line-level rollback: park mid-node, one line per press, undo a
@@ -542,11 +548,11 @@
             ck("weave: no thread ran for it",
                !lastText().includes("ease around"), lastText().slice(-160));
 
-            await waitFor(() => idx("How do threads and gathers work") >= 0);
+            await waitFor(() => idx("Read the guard's post again") >= 0);
 
             // the thread path: pick-time fx, a nested block, then the gather
             const before = nodes().length;
-            await clickChoice("How do threads and gathers work");
+            await clickChoice("Read the guard's post again");
             await waitFor(() => nodes().length > before && idx("Slip past him") >= 0);
             ck("weave: fresh entry withholds the thread again",
                !lastText().includes("ease around") && !lastText().includes("gather picks up"),
@@ -940,9 +946,11 @@ await clickChoice("What about when I end the story");
             ck("next: flags page reached",
                storyText().includes("Flags let a story remember"), storyText().slice(0, 60));
 
-            await clickChoice("How does a page continue on its own");
-            ck("next: back on the continuation page",
-               lastText().includes("Continuing on its own"), lastText().slice(0, 60));
+            // the menu no longer re-offers a page already in the path, so the
+            // flags page carries the authored edge back to the continuation
+            await clickChoice("Go back to the continuation page");
+            ck("next: the authored edge reaches the continuation page",
+               lastText().includes("Falling through to choices"), lastText().slice(0, 60));
 
             // the flag is set now: next-test-2's condition is live, so the
             // authored menu must be gone entirely, not merely disabled
@@ -1121,7 +1129,7 @@ await clickChoice("What about when I end the story");
             ck("inline: earlier continue pick still colours the text",
                lastText().includes("Footsteps above tell you the climb is not over"), lastText());
 
-            await clickChoice("How do I offer choices in the middle of a page");
+            await clickChoice("Read from the top");
             await waitFor(() => lastText().includes("A corridor splits around a stone pillar"));
             ck("inline: fresh entry starts at the top",
                lastText().includes("A corridor splits around a stone pillar"), lastText().slice(0, 60));
@@ -1306,7 +1314,7 @@ await clickChoice("What about when I end the story");
             };
             const bar = () => document.querySelector(".choice-timer i");
             const settingsBlob = () =>
-                JSON.parse(localStorage.getItem("vn-template.settings") || "{}");
+                JSON.parse(localStorage.getItem("vn-template.settings.v2") || "{}");
 
             // with no story on screen Share has nothing to hand over
             $("btn-share").click();
@@ -1449,7 +1457,7 @@ await clickChoice("What about when I end the story");
                 return JSON.parse(new TextDecoder().decode(bytes));
             };
             const settingsBlob = () =>
-                JSON.parse(localStorage.getItem("vn-template.settings") || "{}");
+                JSON.parse(localStorage.getItem("vn-template.settings.v2") || "{}");
             const scale = () => document.documentElement.style.getPropertyValue("--story-font-scale");
             const prompt = () => document.querySelector(".input-prompt");
             // headless Chromium under --force-prefers-reduced-motion keeps the
@@ -1479,12 +1487,12 @@ await clickChoice("What about when I end the story");
             const after = parseFloat(getComputedStyle($("story-container")).fontSize);
             ck("p3d: the prose itself resizes", after > before, `${before}px -> ${after}px`);
 
-            localStorage.setItem("vn-template.settings", JSON.stringify({ fontSize: 400 }));
+            localStorage.setItem("vn-template.settings.v2", JSON.stringify({ fontSize: 400 }));
             loadSettings();
             applySettings();
             ck("p3d: an out-of-range store clamps to 160",
                settings.fontSize === 160 && scale() === "1.6", `${settings.fontSize} ${scale()}`);
-            localStorage.removeItem("vn-template.settings");
+            localStorage.removeItem("vn-template.settings.v2");
             loadSettings();
             applySettings();
             ck("p3d: an empty store falls back to 100",
@@ -1642,7 +1650,7 @@ await clickChoice("What about when I end the story");
 
             // a slower line pace keeps every state on screen long enough to
             // sample; the marker lines themselves cost no time at all
-            config.textSpeed = 700;
+            config.textSpeed = 30;
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
             await wait(1500);
@@ -1676,7 +1684,7 @@ await clickChoice("What about when I end the story");
 
             // walking back onto the page runs every marker from step zero
             startSampling();
-            await clickNow("How do I put characters on the screen");
+            await clickNow("Run the sprites demo again");
             await waitFor(() => activeLabels().length > 0, 400);
             stopSampling();
             ck("sprites: a revisit rebuilds the stage from step zero",
@@ -1802,7 +1810,7 @@ await clickChoice("What about when I end the story");
                parseInt(getComputedStyle($("toolbar")).zIndex, 10) > 13,
                `toolbar z${getComputedStyle($("toolbar")).zIndex}`);
 
-            config.textSpeed = 700;
+            config.textSpeed = 30;
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
             await wait(1500);
@@ -1834,10 +1842,10 @@ await clickChoice("What about when I end the story");
                   && pos("accent reset") < last("bars off"),
                events.join(" > "));
 
-            // the menu path walks back in: the look rebuilds from step zero
+            // walking back onto the page: the look rebuilds from step zero
             const cut = events.length;
             startSampling();
-            await clickNow("How do I light a scene");
+            await clickNow("Light the scene again");
             await waitFor(() => activeLabels().length > 0, 900);
             stopSampling();
             const replay = events.slice(cut);
@@ -2064,7 +2072,7 @@ await clickChoice("What about when I end the story");
                                 blip: config.blipInterval }));
 
             // a slower pace keeps every state on screen long enough to sample
-            config.textSpeed = 700;
+            config.textSpeed = 30;
             startSampling();
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
@@ -2160,15 +2168,17 @@ await clickChoice("What about when I end the story");
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
             await clickChoice("Translations demo");
-            // backticks render as <code>, so textContent holds the bare path
+            // backticks render as <code>, so textContent holds the bare path;
+            // the just-read page is off the menu now, so the french proof is
+            // another unread entry (1.2)
             await waitFor(
                 () => storyText().includes("écrit src/translations/messages.pot")
-                    && activeLabels().includes("Comment traduire une histoire"),
+                    && activeLabels().includes("Comment le texte se tape tout seul"),
                 400
             );
             ck("i18n: the story opens in the linked language",
                storyText().includes("écrit src/translations/messages.pot")
-                  && activeLabels().includes("Comment traduire une histoire"),
+                  && activeLabels().includes("Comment le texte se tape tout seul"),
                activeLabels().slice(0, 3).join(" | "));
         }
 
@@ -2213,12 +2223,12 @@ await clickChoice("What about when I end the story");
             $("set-lang").value = "fr";
             $("set-lang").dispatchEvent(new Event("change"));
             await waitFor(
-                () => lang === "fr" && activeLabels().includes("Comment traduire une histoire"),
+                () => lang === "fr" && activeLabels().includes("Comment le texte se tape tout seul"),
                 400
             );
             await wait(300);
             ck("i18n: switching redraws the menu in french",
-               lang === "fr" && activeLabels().includes("Comment traduire une histoire"),
+               lang === "fr" && activeLabels().includes("Comment le texte se tape tout seul"),
                activeLabels().slice(0, 3).join(" | "));
             ck("i18n: the code goes into the link",
                new URLSearchParams(window.location.search).get("lang") === "fr",
@@ -2229,10 +2239,10 @@ await clickChoice("What about when I end the story");
             $("btn-settings").click();
             await wait(200);
 
-            await clickChoice("Comment traduire une histoire");
+            // the switch repaints the run in place, so the demo page under
+            // the panel is already french; no state moves (4.9)
             await waitFor(
-                () => storyText().includes("écrit src/translations/messages.pot")
-                    && activeLabels().length > 0,
+                () => storyText().includes("écrit src/translations/messages.pot"),
                 400
             );
             await wait(300);
@@ -2288,6 +2298,9 @@ await clickChoice("What about when I end the story");
         // P13: locked-visible choices with a reason, labels that format like
         // prose, and the `[...]` choice-response echo across hub and hall
         async function gatingTest() {
+            // these assertions are about lock rendering and label markup, not
+            // reveal pacing; instant text keeps every sync check deterministic
+            config.textSpeed = 0;
             // past nodes keep their buttons as disabled records, so match
             // inside the live node only
             const live = () => {
@@ -2413,6 +2426,12 @@ await clickChoice("What about when I end the story");
                 // wait for config + story.json
                 for (let i = 0; i < 100 && $("title-heading").textContent === ""; i++) await wait(100);
                 await wait(500);
+                // content-assertion flows don't pace: per-char typing would
+                // race their waits (4.8); the sampling drivers set their own
+                // rate when they start
+                if (["next", "tunnel", "inline", "math", "unlocks", "weave"].includes(mode)) {
+                    config.textSpeed = 0;
+                }
 
                 if (mode === "flags") {
                     await flagsTest();
@@ -2699,7 +2718,7 @@ await clickChoice("What about when I end the story");
                 $("set-high-contrast").click();
                 await wait(100);
                 ck("high contrast applies", document.body.classList.contains("high-contrast"));
-                ck("settings persisted", !!localStorage.getItem("vn-template.settings"));
+                ck("settings persisted", !!localStorage.getItem("vn-template.settings.v2"));
                 $("set-high-contrast").click();
 
                 // escape closes

@@ -14,7 +14,8 @@ choices:
       to: list-room
       effects:
           - clear pack
-choices_from: _shared/menu
+    - label: Back to the list page
+      to: list-test
 ---
 
 /set pack + bread
@@ -26,5 +27,3 @@ Bread joins the pack on entry: `/set pack + bread` appends one item, and appendi
 The gated choice above reads `pack has bread`, which is true the moment you walk in because the entry line put it there
 
 Clearing is the last spell: `clear pack` deletes the variable outright, so the only thing waiting on the way back in is the bread the entry line adds again
-
-## Back to the menu

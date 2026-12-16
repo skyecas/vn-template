@@ -1,5 +1,4 @@
 ---
-revisit: true
 after:
     - in: 2
       effects:

@@ -1,5 +1,4 @@
 ---
-revisit: true
 title: Back, history and saves
 chapter: Saves and history
 choices:

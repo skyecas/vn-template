@@ -1,5 +1,4 @@
 ---
-revisit: true
 vars:
     gold: 15
     score: 0

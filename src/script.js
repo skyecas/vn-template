@@ -832,6 +832,7 @@ function inlineChoiceVisible(state, nodeId, variantIndex, step, b, c, choice) {
     const target = storyData.nodes[choice.to];
     if (!target) return true;
     const alreadyVisited = state.path.slice(0, step + 1).includes(choice.to);
+    if (choice.menu) return !alreadyVisited; // the index hides what's read
     return !alreadyVisited || target.revisit;
 }
 
@@ -845,7 +846,8 @@ function inlineLockReason(state, nodeId, variantIndex, step, b, c, choice) {
     if (!chanceOffered(state, nodeId, `${b}:${c}`, choice.chance)) return null;
     if (choice.to) {
         const target = storyData.nodes[choice.to];
-        if (target && state.path.slice(0, step + 1).includes(choice.to) && !target.revisit) {
+        const read = target && state.path.slice(0, step + 1).includes(choice.to);
+        if (read && (choice.menu || !target.revisit)) {
             return null;
         }
     }
@@ -872,6 +874,7 @@ function visibleChoices(state, node, variant, path, index) {
         const target = storyData.nodes[choice.to];
         if (!target) return true; // unimplemented, sure, let it show
         const alreadyVisited = path.slice(0, index + 1).includes(choice.to);
+        if (choice.menu) return !alreadyVisited; // the index hides what's read
         return !alreadyVisited || target.revisit;
     });
 }
@@ -892,6 +895,7 @@ function lockedChoices(state, node, variant, path, index) {
         const target = storyData.nodes[choice.to];
         if (!target) return true;
         const alreadyVisited = path.slice(0, index + 1).includes(choice.to);
+        if (choice.menu) return !alreadyVisited; // the index hides what's read
         return !alreadyVisited || target.revisit;
     });
 }
@@ -1314,12 +1318,29 @@ function graftInputVars(states, target) {
 
 // ---- visual machinery (design 2.4: the unchanged surface) ------------------
 
+// follow the bottom only while the reader is at the bottom (design 4.8): a
+// reader who scrolled up to re-read keeps their place, while a follow in
+// flight keeps scrolling so content appended mid-animation isn't stranded
+let followActive = false;
+let followTimer = 0;
+function endFollow() {
+    followActive = false;
+}
 function keepView() {
+    const near =
+        document.body.scrollHeight - (window.scrollY + window.innerHeight) <= 120;
+    if (!near && !followActive) return;
+    followActive = true;
+    clearTimeout(followTimer);
+    followTimer = setTimeout(endFollow, 1200);
     window.scrollTo({
         top: document.body.scrollHeight,
         behavior: motionReduced() ? "auto" : "smooth"
     });
 }
+// a wheel/touch away from the bottom ends the flight immediately, so the
+// next reveal checks distance alone and stays put
+window.addEventListener("scrollend", endFollow);
 
 async function loadConfig() {
     let configText;
@@ -1646,15 +1667,20 @@ const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 // Render the components
 async function fadeText(element) {
-    const speed = parseFloat(element.dataset.speed);
-    const fadeDuration = parseFloat(config.fadeDuration) * (speed / config.textSpeed);
+    const rate = parseFloat(element.dataset.speed);
+    // the per-line rate back to its pace factors (textSpeed cancelled out);
+    // 0 textSpeed means instant everywhere, never a NaN transition
+    const pace = config.textSpeed ? rate / config.textSpeed : 0;
+    const fadeDuration = parseFloat(config.fadeDuration) * pace;
+    // the line's budget is rate x characters, never shorter than its fade
+    const budget = Math.max(rate * (element.textContent || "").length, fadeDuration);
     const computedOpacity = parseFloat(getComputedStyle(element).opacity) || 1;
     keepView();
 
     // keep the pacing, drop the animation
     if (motionReduced()) {
         element.style.opacity = computedOpacity;
-        await wait(speed);
+        await wait(rate * (element.textContent || "").length);
         return;
     }
 
@@ -1663,7 +1689,7 @@ async function fadeText(element) {
     element.getBoundingClientRect();
 
     requestAnimationFrame(() => element.style.opacity = computedOpacity);
-    await wait(Math.max(speed, fadeDuration));
+    await wait(budget);
 }
 
 // ---- typewriter reveal (design 4.8) ---------------------------------------
@@ -1705,21 +1731,21 @@ async function revealLine(element) {
     }
 
     keepView();
-    const fadeDuration = parseFloat(config.fadeDuration) * (speed / config.textSpeed);
     element.style.transition = "none";
     element.style.opacity = parseFloat(getComputedStyle(element).opacity) || 1;
     wrapChars(element);
 
     const spans = [...element.querySelectorAll(".tw-char")];
-    // the window the fade would have used, spent one character at a time
-    const perChar = spans.length ? Math.max(speed, fadeDuration) / spans.length : 0;
+    // the window is rate x characters (design 4.8), spent one at a time;
+    // a rate of 0 lands the whole line at once
+    const perChar = speed;
     const blipEvery = Number(config.blipInterval) || 60;
     let shown = 0;
     let lastBlip = 0;
     while (shown < spans.length && !skipMode) {
         // nested timers clamp to about 4ms, so a step carries that long's
         // worth of characters and every step still adds up to the window
-        const take = Math.max(1, Math.ceil(4 / perChar));
+        const take = perChar > 0 ? Math.max(1, Math.ceil(4 / perChar)) : spans.length;
         const end = Math.min(spans.length, shown + take);
         await wait(take * perChar);
         if (skipMode) break;
@@ -3506,7 +3532,7 @@ function writeStore(key, value) {
 }
 
 const SAVES_KEY = "vn-template.saves";
-const SETTINGS_KEY = "vn-template.settings";
+const SETTINGS_KEY = "vn-template.settings.v2";
 const META_KEY = "vn-template.meta";
 
 // ---- persistent meta (design 4.3) ------------------------------------------
@@ -4327,11 +4353,11 @@ function initControls() {
     const speedInput = document.getElementById("set-text-speed");
     const speedOut = document.getElementById("set-text-speed-out");
     speedInput.value = settings.textSpeed ?? config.textSpeed;
-    speedOut.textContent = `${speedInput.value}ms`;
+    speedOut.textContent = `${speedInput.value}ms/char`;
     speedInput.addEventListener("input", () => {
         settings.textSpeed = Number(speedInput.value);
         config.textSpeed = settings.textSpeed;
-        speedOut.textContent = `${speedInput.value}ms`;
+        speedOut.textContent = `${speedInput.value}ms/char`;
         writeStore(SETTINGS_KEY, settings);
     });
 
@@ -4494,8 +4520,9 @@ function choiceFailure(state, node, choice, choiceIndex) {
         return `chance ${choice.chance}: rolled against`;
     }
     const target = storyData.nodes[choice.to];
-    if (target && state.path.slice(0, index + 1).includes(choice.to) && !target.revisit) {
-        return "revisit: already visited";
+    if (target && state.path.slice(0, index + 1).includes(choice.to)) {
+        if (choice.menu) return "menu: already read";
+        if (!target.revisit) return "revisit: already visited";
     }
     return null;
 }

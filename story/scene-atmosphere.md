@@ -1,6 +1,9 @@
 ---
 revisit: true
 choices_from: _shared/menu
+choices:
+    - label: Light the scene again
+      to: scene-atmosphere
 vars:
     dusk: 0.6
 atmosphere: midnightblue

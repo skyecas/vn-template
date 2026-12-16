@@ -1,5 +1,5 @@
 # config.yaml
-textSpeed: 300                     # ms per story line
+textSpeed: 10                     # ms per character (Settings: 0-100, step 5)
 choiceSpeed: 300                   # ms per choice fade
 fadeDuration: 400                  # fade-in duration in ms
 typewriter: true                   # reveal a line character by character (design 4.8)

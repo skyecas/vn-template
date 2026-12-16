@@ -1,4 +1,5 @@
 ---
+revisit: true
 title: Demo badge
 end: true
 ---

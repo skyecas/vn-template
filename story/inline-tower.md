@@ -1,4 +1,5 @@
 ---
+revisit: true
 title: The tower
 choices:
     - label: Descend to the hall

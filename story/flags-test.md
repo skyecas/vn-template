@@ -1,5 +1,4 @@
 ---
-revisit: true
 sets: flags-demo-seen
 choices:
     - label: How do I remove a flag I raised
@@ -8,6 +7,8 @@ choices:
       to: effects-test
     - label: How do I write a passage once and reuse it
       to: include-test
+    - label: Go back to the continuation page
+      to: next-test-2
 choices_from: _shared/menu
 ---
 
@@ -24,7 +25,7 @@ If you had gone straight to any other page first, that choice would not have bee
 /pause 1s
 /sfx success.wav
 
-Pick the flag-only door below, or choose anything else from the menu
+Pick the flag-only door below, walk back to the continuation page, or choose anything else from the menu
 
 ---
 

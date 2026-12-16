@@ -1,4 +1,5 @@
 ---
+revisit: true
 title: Buried
 end: true
 ---

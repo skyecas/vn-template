@@ -1,6 +1,10 @@
 ---
 title: The guard's post
+revisit: true
 choices_from: _shared/menu
+choices:
+    - label: Read the guard's post again
+      to: weave-test
 ---
 
 A guard dozes beside a brazier at the mouth of the pass. His purse hangs loose and his attention does not

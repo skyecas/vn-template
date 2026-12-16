@@ -40,7 +40,7 @@ def dump(browser: str, name: str, query: str = "", target: str | None = None) ->
                 "--headless",
                 "--disable-gpu",
                 "--no-sandbox",
-                "--virtual-time-budget=60000",
+                "--virtual-time-budget=150000",
                 "--dump-dom",
                 target,
             ],

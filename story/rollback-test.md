@@ -1,6 +1,5 @@
 ---
 title: The lighthouse
-revisit: true
 choices_from: _shared/menu
 ---
 

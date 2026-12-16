@@ -79,6 +79,61 @@ End.
     assert flagged(duplicate_choices, parts) == []
 
 
+def test_menu_copy_to_its_own_page_is_not_a_duplicate(build_parts) -> None:
+    # the copy hides while that page is on screen (1.2), so an authored
+    # loop beside it is the only route ever offered
+    parts = build_parts(
+        {
+            "_shared/menu.md": """---
+choices:
+    - label: Alpha entry
+      to: alpha
+---
+""",
+            "alpha.md": """---
+revisit: true
+choices_from: _shared/menu
+choices:
+    - label: Read alpha again
+      to: alpha
+---
+
+Nothing.
+""",
+        }
+    )
+    assert flagged(duplicate_choices, parts) == []
+
+
+def test_menu_copy_to_another_page_still_duplicates(build_parts) -> None:
+    parts = build_parts(
+        {
+            "_shared/menu.md": """---
+choices:
+    - label: Beta entry
+      to: beta
+---
+""",
+            "alpha.md": """---
+choices_from: _shared/menu
+choices:
+    - label: One
+      to: beta
+---
+
+Nothing.
+""",
+            "beta.md": """---
+end: true
+---
+
+End.
+""",
+        }
+    )
+    assert flagged(duplicate_choices, parts) == ["alpha"]
+
+
 def test_list_mixed_with_scalar(build_parts) -> None:
     parts = build_parts(
         {
@@ -498,6 +553,7 @@ def test_loop_walk_is_shared_by_the_two_loop_checks(build_parts) -> None:
         {
             "alpha.md": """---
 start: true
+revisit: true
 choices:
     - label: Around
       to: beta
@@ -508,6 +564,7 @@ choices:
 Alpha.
 """,
             "beta.md": """---
+revisit: true
 choices:
     - label: Back
       to: alpha
@@ -523,6 +580,7 @@ End.
 """,
             "delta.md": """---
 start: true
+revisit: true
 choices:
     - label: Around
       to: epsilon
@@ -531,6 +589,7 @@ choices:
 Delta.
 """,
             "epsilon.md": """---
+revisit: true
 choices:
     - label: Back
       to: delta

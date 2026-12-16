@@ -676,7 +676,11 @@ def visible_choices(
             visible.append((choice_index, choice))  # unimplemented: show it
             continue
         already_visited = choice["to"] in path[: index + 1]
-        if not already_visited or target.get("revisit"):
+        if choice.get("menu"):
+            # the shared menu is an index: hide what's read (design 1.8)
+            if not already_visited:
+                visible.append((choice_index, choice))
+        elif not already_visited or target.get("revisit"):
             visible.append((choice_index, choice))
     return visible
 
@@ -740,6 +744,8 @@ def inline_choice_visible(
     if target is None:
         return True
     already_visited = choice["to"] in state["path"][: step + 1]
+    if choice.get("menu"):
+        return not already_visited  # the index hides what's read (design 1.8)
     return not already_visited or bool(target.get("revisit"))
 
 

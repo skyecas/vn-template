@@ -249,6 +249,7 @@ P3C_FIXTURES = {
     "story/p3c-hub.md": """---
 chapter: Alpha
 title: The hub
+revisit: true
 choices:
     - label: Take the slow path
       to: p3c-slow

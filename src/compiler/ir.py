@@ -37,6 +37,9 @@ class ChoiceIR:
     lock: str | None = None  # reason shown when `if` fails, choice stays visible (4.4)
     timeout: float | None = None  # seconds until this choice auto-fires (4.5)
     timeoutTo: str | None = None  # expiry target when it should not take the choice
+    # copied in by choices_from: hides its target once visited, whatever the
+    # target's revisit says - the shared menu is an index, not a story edge
+    menu: bool = False
 
 
 @dataclass
@@ -57,7 +60,7 @@ class VariantIR:
     storylets: list[str] = field(default_factory=list)  # pooled ids (1.10)
     unknown_keys: list[str] = field(default_factory=list)
     expand_errors: list[tuple[str, str]] = field(default_factory=list)
-    revisit: bool = True
+    revisit: bool = False  # opt-in loops only (design 1.2)
     pace: str | None = None
     colour: str | None = None
     effect: str | None = None

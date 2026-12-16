@@ -1,5 +1,4 @@
 ---
-revisit: true
 image: demo-room.png
 choices_from: _shared/menu
 ---

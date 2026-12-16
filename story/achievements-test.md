@@ -1,6 +1,5 @@
 ---
 title: Achievements and the endings gallery
-revisit: true
 choices:
     - label: Claim the demo badge
       to: achievements-badge

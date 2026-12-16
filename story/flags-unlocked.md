@@ -1,5 +1,4 @@
 ---
-revisit: true
 choices_from: _shared/menu
 ---
 

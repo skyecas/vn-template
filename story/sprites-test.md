@@ -1,6 +1,9 @@
 ---
 revisit: true
 choices_from: _shared/menu
+choices:
+    - label: Run the sprites demo again
+      to: sprites-test
 ---
 
 # Who is on stage

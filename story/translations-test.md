@@ -1,5 +1,4 @@
 ---
-revisit: true
 chapter: Translations
 vars: {name: Skye}
 choices_from: _shared/menu

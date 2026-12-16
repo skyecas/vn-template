@@ -1,10 +1,13 @@
 ---
+revisit: true
 title: Inline choices and anchors
 choices_from: _shared/menu
 choices:
     - label: Climb back to the tower's middle
       to: inline-tower
       at: tower-mid
+    - label: Read from the top
+      to: inline-test
 ---
 
 A corridor splits around a stone pillar. A lantern hangs just within reach

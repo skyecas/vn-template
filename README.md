@@ -89,7 +89,6 @@ menus, includes and macros live there.
 ```markdown
 ---
 start: true
-revisit: false
 choices:
     - label: Where do I go next
       to: next-node
@@ -123,7 +122,7 @@ The text of the node goes here.
 | `threads:` | plot thread names opened on entry, a name or list; see Plot threads below |
 | `next:` | node id to continue to automatically; see Automatic continuation below |
 | `if` (with `next`) | condition for the continuation; when false the page falls through to its choices |
-| `revisit: false` | the node cannot be re-entered through a loop; default is `true` |
+| `revisit: true` | the node may be re-entered through a loop; default is `false` |
 | `chapter:` | sticky label for the bottom bar until another node sets one; see Configuration below |
 | `pace:` | default pace for the whole node, see `/pace` below |
 | `colour:` | default colour for the whole node, see `/colour` below |
@@ -222,8 +221,8 @@ list into each file:
 # story/_shared/menu.md - frontmatter only, no body needed
 ---
 choices:
-    - label: Back to the menu
-      to: menu
+    - label: Read the glossary
+      to: glossary
 ---
 ```
 
@@ -239,6 +238,11 @@ The path is relative to `story/`, minus `.md`, and must point at a `_` file; onl
 file's `choices:` list is merged (its other keys are ignored). The node's own choices
 come first, the merged ones follow, and a shared file may chain its own `choices_from`.
 Missing files and duplicate labels across the merged whole are build errors.
+
+Copied choices ride as menu entries: once the walk has visited their target they hide,
+whatever the target's `revisit` says - the menu is an index of what you have not read
+yet. Story-authored edges keep the normal `revisit` rule, so a page that wants to be
+re-entered declares `revisit: true` and only story choices back into it stay on screen.
 
 ## Inline choices and anchors
 
@@ -664,8 +668,9 @@ a list, and `unknown_names`/`set_but_never_read`/`var_types` all walk into expre
 ## Typewriter and voice
 
 With `typewriter: true` in `config.yaml`, a line's characters arrive one at a time instead of
-the whole line fading in, and they spend exactly the window the fade used - so pacing, Auto
-reading and Skip keep their timings. The reveal is a class flip per character, so the layout
+the whole line fading in, spending `textSpeed` milliseconds per character, so long lines take
+proportionally longer and pacing, Auto reading and Skip keep their timings. The reveal is a
+class flip per character, so the layout
 never shifts, and the line is plain text again the moment it finishes. Reduced motion (the
 Settings toggle or the OS setting) does no wrapping and keeps the pacing, and
 `typewriter: false` returns to the line fade.
@@ -804,7 +809,7 @@ in the text, with the marker itself stripped out.
 | `/effect reset` | clears background effects |
 | `/pause 1s` / `/pause 500ms` | waits before continuing |
 | `/pace slow` | scales the typing speed of the line |
-| `/pace 200ms` | absolute ms per line |
+| `/pace 200ms` | absolute ms per character |
 | `/bounce` `/blink` `/glow` `/wave` | animation applied to the line; several can be combined |
 | `/rain` `/snow` `/fog` `/fireflies` `/sunny` | weather effect; `/clear` or `/none` stops it |
 | `/sfx name` | plays `src/audio/name` once; line must contain nothing else |
@@ -876,8 +881,8 @@ The toolbar at the top of the page gives you:
   achievements, unlocks, nodes read and saves written, each against the story's total
 - **Share** - copy a link that reopens exactly this moment (the same `?state=` blob Back and
   loads already use); the address bar always holds it too
-- **Settings** - text speed, font size, reduced motion, high contrast, auto reading, timed
-  choices, volume, mute, language (when the story ships translations), restart
+- **Settings** - text speed (ms per character), font size, reduced motion, high contrast, auto
+  reading, timed choices, volume, mute, language (when the story ships translations), restart
 
 `Esc` closes any open panel.
 
@@ -889,6 +894,8 @@ While reading you can also:
 
 - **Click anywhere** (or press `Space` / `Enter`) - finish the current line's reveal, or, when
   the story is at a single choice, follow it; a branching point still needs an explicit pick
+- **Scrolling up** pauses the follow: the story stops yanking the view down until you scroll
+  back to the bottom, where tracking picks up again
 - **`1`-`9`** - pick that numbered choice directly
 - **`Ctrl+S` / `Ctrl+Shift+S`** - quicksave, and load it back again (`Cmd` on macOS); both are
   ignored while a form control has focus

@@ -1454,11 +1454,16 @@ def duplicate_choices(parts: dict[str, NodeIR]) -> list[VariantIR]:
             for part in path.variants:
                 # continue-flavor choices (no to:, not return) stay in the node,
                 # so two of them are not duplicate paths (design 1.3); a clock
-                # with its own timeoutTo is a different outcome (4.5)
+                # with its own timeoutTo is a different outcome (4.5); a menu
+                # copy aimed at its own page always hides there, so it never
+                # rivals an authored loop (1.2)
                 offered = [
                     choice
                     for choice in all_choices(part)
-                    if choice.target or choice.return_
+                    if (choice.target or choice.return_)
+                    and not (
+                        getattr(choice, "menu", False) and choice.target == path.id
+                    )
                 ]
                 routes = {
                     (choice.target, getattr(choice, "timeoutTo", None))

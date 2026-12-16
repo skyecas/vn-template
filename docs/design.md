@@ -29,7 +29,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 |---|---|---|---|
 | `start` | bool | keep | start candidate (runtime picks one at random) |
 | `end` | bool | keep | **segment terminator**; see tunnels (1.9). No choices, no `next` |
-| `revisit` | bool | keep | node may be re-entered through a loop |
+| `revisit` | bool | keep | node may be re-entered through a loop; **default false** - a choice back to a node the path already visited hides |
 | `title` | str | **new** | display name for saves, recap, debug (default: first text line) |
 | `chapter` | str | **new** | sticky status-bar label until another `chapter:` is set (P3) |
 | `sets` | str/list | keep | sugar for effect `name` (set true) |
@@ -38,7 +38,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `threads` | list | **new** | plot threads opened on entry; lifecycle and conditions in 1.11 |
 | `next` | node id | **new** | unconditional continuation (structural edge for the validator) |
 | `if` (alongside `next`) | cond | **new** | conditional fall-through; false = fall through to choices; accepts all 4 levels |
-| `choices_from` | path | **new** | merge `choices:` from a `story/_` file (1.8) |
+| `choices_from` | path | **new** | merge `choices:` from a `story/_` file (1.8); the copies ride as `menu: true` and hide their target once visited (1.2 note) |
 | `storylets` | list | **new** | pool of storylet ids this node surfaces (1.10) |
 | `storylet` | map | **new** | makes the node storylet content: `when`, `weight`, `label` (1.10) |
 | `pace` `colour` `effect` `pov` `message-pov` `message-title` `background` `weather` `image` `music` | | keep | unchanged |
@@ -48,6 +48,18 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `after` | list | **new** | effects queued for `in:` turns later: `- in: 2 / effects: [...]` (P17, 4.15) |
 
 Unknown node or choice keys are a **build error** (`unknown_keys`), not silently ignored.
+
+`revisit` defaults to **false**: a story-authored choice whose target the
+current path has already visited hides, so loops are opt-in. Nodes a
+walkthrough enters twice - shared rooms, tunnel halls, hub pages a back-edge
+returns to - declare `revisit: true` explicitly. The shared menu is exempt
+from the target's flag: choices copied by `choices_from` ride as
+`menu: true` and hide as soon as their target has been read, so the demo
+index never re-offers a finished page even when that page keeps a declared
+loop for its own lesson. `duplicate_choices` follows the same rule: a menu
+copy pointing at the page it sits on can never show while that page is on
+screen, so it does not count as a second route to it - an authored loop
+beside it is the re-entry, not a rival button.
 
 ### 1.3 Choices
 
@@ -622,6 +634,7 @@ section.
            "effects": [{"op": "add", "name": "gold", "val": -5},
                        {"op": "set", "name": "paid_toll"}],
            "once": false, "chance": 100, "fallback": false, "call": false, "return": false,
+           "menu": false,
            "at": null, "timeout": null, "timeoutTo": null}
         ]
       }]
@@ -1156,8 +1169,9 @@ you here.
   on screen - disabled, reason under the label - instead of vanishing. The
   key pairs with `if` (a `lock` without one is a build error naming the
   choice, like `call` needs a `to`), and every other gate keeps hiding
-  unchanged: `once` spent, a failed `chance`, a revisit-blocked target and
-  a live `next` all hide a locked choice exactly as they hide any other.
+  unchanged: `once` spent, a failed `chance`, a revisit-blocked target, an
+  already-read menu entry and a live `next` all hide a locked choice exactly
+  as they hide any other.
   Frontmatter and inline choices both take it (1.3); the reason formats
   like a label (below) and extracts for translations the same way.
   `lock` is display-only: `visibleChoices` and every transition it feeds
@@ -1344,7 +1358,7 @@ the exact run to someone else, and what the screen always tells you.
 
 - Settings gains a **Font size** range (like text speed): 80 % to 160 % of
   the base story size, step 5, default 100 %. Stored with the other settings
-  under `vn-template.settings` as `fontSize` (a percentage integer)
+  under `vn-template.settings.v2` as `fontSize` (a percentage integer)
 - Applied as `--story-font-scale` on `:root`; the story column's font size
   becomes `calc(1.1rem * var(--story-font-scale, 1))` so only the prose
   grows - toolbar, panels and HUD keep their UI sizes
@@ -1432,18 +1446,49 @@ the exact run to someone else, and what the screen always tells you.
   are wrapped in `<span class="tw-char">` spans. The line's own opacity goes
   straight to its final value - the spans control visibility, so layout and
   the accessibility tree never change as the line types
-- The reveal occupies exactly the window the fade used (`max(speed, scaled
-  fadeDuration)`; `speed` under reduced motion), so pacing, `autoAdvance` and
-  every driver timing stay put. Steps wait through `wait()` in groups of at
-  least ~4 ms (the browser's nested-timer clamp), revealing
-  `ceil(4ms / perChar)` characters per step, so a fast pace or a long line
-  keeps its total instead of inflating one timeout at a time
+- `textSpeed` in `config.yaml` is **ms per character**, not per line: the
+  default is 10, the Settings range runs 0-100 in steps of 5 and reads
+  `Nms/char`. A line's window is `rate x characters`, where
+  `rate = pace multiplier x partPace x textSpeed`, so long lines take
+  proportionally longer and every slider step changes the feel. This
+  replaces the per-line value and its `max(speed, scaled fadeDuration)`
+  floor, which made every setting from 0 to `fadeDuration` behave
+  identically (100ms did exactly what 400ms did). Raw-ms paces (`/pace
+  200ms`, frontmatter `pace: 200ms`) are ms per character too - one unit
+  everywhere. The settings key bumps to `vn-template.settings.v2` so a
+  stored per-line `textSpeed` from an older visit cannot freeze the story
+- The reveal spends the window one character at a time. Steps wait through
+  `wait()` in groups of at least ~4 ms (the browser's nested-timer clamp),
+  revealing `ceil(4ms / rate)` characters per step, so a fast rate or a
+  long line keeps its total instead of inflating one timeout at a time; a
+  rate of 0 shows the line at once
+- The fade path keeps `fadeDuration` as its transition and waits
+  `max(window, scaled fadeDuration)`, so `typewriter: false` reads as the
+  fade it always did, with the window as the line's budget
 - Skip and click-to-finish keep their contract: the steps run through
   `pendingWaits`, so `triggerSkip` drains the current one and the loop then
   sees `skipMode` and reveals the rest of the line at once, silently
 - Reduced motion (the Settings toggle or the OS setting) does no wrapping at
-  all: the line appears at once and waits `speed` - "keep the pacing, drop
-  the animation", same as the fade it replaced
+  all: the line appears at once and waits the window - "keep the pacing,
+  drop the animation", same as the fade it replaced
+
+#### Scroll follow
+
+- `keepView()` used to scroll the window to the document's bottom before
+  every reveal, fade, input and choice, so a reader who had scrolled up to
+  re-read was yanked back down on the next line. It now follows
+  conditionally: the scroll fires only when the reader is already within
+  120 px of the bottom or a follow is in flight, so a reader parked at the
+  bottom keeps tracking and a reader who scrolled away keeps their place
+- A follow sets `followActive`, cleared by `scrollend` with a 1.2 s timeout
+  fallback; while it is set, further keeps scroll to the current bottom,
+  which absorbs content appended mid-animation without stranding the view
+  short of it. The flag only extends an already-wanted scroll: once the
+  reader leaves the bottom the next reveal does nothing, and scrolling back
+  down re-arms the follow by distance alone
+- The text-input confirm field still focuses natively: an input the story
+  is waiting on scrolls itself into view whether the reader had left the
+  bottom or not
 
 #### `/voice` (whole line, exclusive - the 1.6 family)
 

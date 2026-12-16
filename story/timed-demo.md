@@ -1,7 +1,6 @@
 ---
 chapter: Timed choices
 title: The collapsing bridge
-revisit: true
 choices:
     - label: Run for the far side
       to: timed-safe

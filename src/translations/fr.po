@@ -32,9 +32,13 @@ msgstr "Ton nom est {name}, et une traduction reçoit la même substitution {nam
 msgid "## Back to the menu"
 msgstr "## Retour au menu"
 
-#: story/_shared/menu.md:1
+#: story/_shared/menu.md:58
 msgid "How do I translate the story"
 msgstr "Comment traduire une histoire"
+
+#: story/_shared/menu.md:56
+msgid "How do I make the text type itself"
+msgstr "Comment le texte se tape tout seul"
 
 #: story/translations-test.md:8
 msgid "Translations"

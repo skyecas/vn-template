@@ -231,6 +231,10 @@ def load_choices_from(
     chained = metadata.get("choices_from")
     if chained is not None:
         merged += load_choices_from(str(chained), target, unknown, seen | {ref})
+    # every choice leaving this function is a copy: it rides along as a menu
+    # entry and hides once its target has been read (design 1.8)
+    for choice in merged:
+        choice.menu = True
     return merged
 
 
@@ -518,7 +522,7 @@ def find_parts() -> dict[str, NodeIR]:
             storylets=storylets,
             unknown_keys=unknown,
             expand_errors=expand_errors,
-            revisit=bool(metadata.get("revisit", True)),
+            revisit=bool(metadata.get("revisit", False)),
         )
         for key, attr in PRESENTATION_KEYS.items():
             setattr(variant, attr, metadata.get(key))

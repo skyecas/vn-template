@@ -1,5 +1,4 @@
 ---
-revisit: true
 vars:
     score: 5
 choices:

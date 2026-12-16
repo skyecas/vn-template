@@ -35,6 +35,7 @@ def emit_variant(variant: VariantIR) -> dict[str, Any]:
                 "fallback": choice.fallback,
                 "call": choice.call,
                 "return": choice.return_,
+                "menu": choice.menu,
                 "timeout": choice.timeout,
                 "timeoutTo": choice.timeoutTo,
             }

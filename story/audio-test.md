@@ -1,5 +1,4 @@
 ---
-revisit: true
 music: demo-loop.wav
 choices_from: _shared/menu
 ---

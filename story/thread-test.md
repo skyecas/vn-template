@@ -1,6 +1,5 @@
 ---
 title: The cold case
-revisit: true
 choices_from: _shared/menu
 ---
 
