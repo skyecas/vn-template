@@ -22,7 +22,7 @@ import tempfile
 from harness import BUILD, find_browser, require_build, served
 
 DRIVERS = {
-    "main": 38,
+    "main": 43,
     "flags": 10,
     "media": 10,
     "next": 12,

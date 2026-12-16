@@ -1331,6 +1331,27 @@ the exact run to someone else, and what the screen always tells you.
 - Opening the link replays the run from its own seed (2.2), so a reader
   lands on the same line the sharer was reading
 
+#### Return to title
+
+- The toolbar's **Title** button parks the run behind the title screen:
+  no state moves (2.2), so the URL still holds the blob, Back still walks
+  the choices, history, saves and the recap are untouched, and a reload
+  resumes the run exactly where it stood - the title is a pause menu, not
+  an ending. A pending auto-follow cancels on the way in like any reader
+  input (4.5); an armed countdown pauses instead and resumes when the
+  title closes, exactly like an open panel
+- The title screen shows a **Continue** button only while a run is parked
+  behind it; it closes the title back onto the same line. **New story**
+  still begins fresh (`resetStory`), and **Load game** / **Settings**
+  open their panels over the title the way they do at boot
+- Author customisation: `titleButton` in config.yaml - absent or a string
+  shows the button (`Title` is the default label, a string replaces it),
+  `false` leaves it off the bar. Settings' **Restart story** stays the
+  immediate start-over; Title is the way back to the menu
+- Ship shape: `config.yaml` `titleButton: "Title"`, a paragraph in
+  `story/settings-test.md`, a presence check in `static_test.py`, driver
+  mode `main`
+
 #### Route-aware recap
 
 - The title screen's welcome-back line reads the stored `lastRun.path`

@@ -503,6 +503,10 @@ def main() -> int:
 
     # pacing, sharing and the HUD (design 4.5)
     ck("share button present", 'id="btn-share"' in idx)
+    ck(
+        "title button + continue present",
+        'id="btn-title"' in idx and 'id="title-continue"' in idx,
+    )
     # thread tracker panel (design 4.17)
     ck(
         "threads button + panel present",

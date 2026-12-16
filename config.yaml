@@ -21,6 +21,10 @@ autoAdvance: 0
 # story has set them; a node's chapter: label rides along on its own
 hud: [score, coins]
 
+# the toolbar's Title button: its label, or false to leave it off the bar;
+# it parks the run behind the title screen (design 4.5)
+titleButton: "Title"
+
 scenePadding: "2rem"
 paceMultipliers:
   fastest: 0.125

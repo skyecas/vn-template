@@ -2599,6 +2599,7 @@ await clickChoice("What about when I end the story");
                 ck("title heading filled", $("title-heading").textContent.length > 0, $("title-heading").textContent);
                 ck("no story yet", !document.querySelector(".story-choice"));
                 ck("back disabled on title", $("btn-back").disabled);
+                ck("no continue without a run", $("title-continue").hidden);
 
                 // settings reachable from the title
                 $("title-settings").click();
@@ -2704,6 +2705,31 @@ await clickChoice("What about when I end the story");
                         ck("load restores the story", false, "load still disabled");
                     }
                     $("btn-save").click();
+
+                    // return to title parks the run behind the menu
+                    // (design 4.5): no state moves, so Continue comes back
+                    // to the exact same line (the menu buttons fade in on
+                    // their own clock, so the line is read without them)
+                    const lineText = () => {
+                        const clone = $("story-container").cloneNode(true);
+                        clone.querySelectorAll(".story-choices").forEach(c => c.remove());
+                        return clone.textContent;
+                    };
+                    const parkedUrl = location.search;
+                    const parkedText = lineText();
+                    $("btn-title").click();
+                    await wait(200);
+                    ck("title button parks the run",
+                       visible($("title-screen")) && location.search === parkedUrl,
+                       location.search.slice(0, 60));
+                    ck("continue appears over a parked run", visible($("title-continue")));
+                    $("title-continue").click();
+                    await wait(200);
+                    ck("continue returns to the parked run",
+                       $("title-screen").hidden && lineText() === parkedText,
+                       `len ${parkedText.length} -> ${lineText().length}`);
+                    ck("title button carries its label",
+                       $("btn-title").textContent === "Title", $("btn-title").textContent);
                 }
 
                 // skip

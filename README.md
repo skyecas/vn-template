@@ -852,6 +852,11 @@ renders as `name: value` once the story has set it (unset vars leave their slot 
 node's `chapter:` front matter is the sticky label the bar keeps until another node changes
 it. The bar hides on the title screen and whenever it would be empty.
 
+`titleButton` configures the toolbar's **Title** button: a string is the label it shows (the
+default is `Title`) and `false` leaves it off the bar. It parks the run behind the title
+screen without moving any state, so Continue, the link and your saves all pick up where you
+left off.
+
 The `theme:` block is the story's visual identity, applied before a reader ever touches
 Settings:
 
@@ -881,6 +886,9 @@ The toolbar at the top of the page gives you:
   achievements, unlocks, nodes read and saves written, each against the story's total
 - **Share** - copy a link that reopens exactly this moment (the same `?state=` blob Back and
   loads already use); the address bar always holds it too
+- **Title** - park the run behind the title screen (nothing is lost: the link still reopens
+  this moment) and come back through Continue; `titleButton` in config.yaml relabels it, and
+  `false` leaves it off the bar
 - **Settings** - text speed (ms per character), font size, reduced motion, high contrast, auto
   reading, timed choices, volume, mute, language (when the story ships translations), restart
 

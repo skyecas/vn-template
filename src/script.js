@@ -4221,8 +4221,11 @@ function closeAllPanels() {
 // ---- title screen -------------------------------------------------------
 const titleScreen = document.getElementById("title-screen");
 
-function showTitle() {
+function showTitle(parked = false) {
     titleScreen.hidden = false;
+    // a run parked behind the menu comes back through Continue (design 4.5)
+    document.getElementById("title-continue").hidden = !parked;
+    pauseCountdown();
     updateRecap();
     renderExtras(); // the hidden Extras panel is ready before it opens
     renderHud(); // the title screen carries no bar (design 4.5)
@@ -4232,6 +4235,7 @@ function showTitle() {
 
 function hideTitle() {
     titleScreen.hidden = true;
+    resumeCountdown(); // a parked clock picks up where the title paused it
 }
 
 function openPanel(btnId) {
@@ -4333,6 +4337,19 @@ function initControls() {
     document.getElementById("btn-rollback").addEventListener("click", () => rollbackOne());
     document.getElementById("btn-skip").addEventListener("click", triggerSkip);
     document.getElementById("btn-share").addEventListener("click", sharePermalink);
+    // author's Title button (design 4.5): default on, a string relabels,
+    // false leaves it off the bar
+    const titleBtn = document.getElementById("btn-title");
+    if (config.titleButton === false) titleBtn.hidden = true;
+    else if (typeof config.titleButton === "string") titleBtn.textContent = config.titleButton;
+    titleBtn.addEventListener("click", () => {
+        closeAllPanels();
+        cancelAutoAdvance(); // reader input wins over the auto-follow
+        showTitle(true); // no state moves: the run parks behind the menu
+    });
+    document.getElementById("title-continue").addEventListener("click", () => {
+        hideTitle(); // back onto the parked line; its clock resumes
+    });
     document.getElementById("set-restart").addEventListener("click", () => {
         closeAllPanels();
         hideTitle();

@@ -4,6 +4,8 @@ choices_from: _shared/menu
 
 Settings live behind the Settings button in the toolbar, and everything in them is remembered in localStorage, so they survive a refresh and come back next session
 
+The Title button on the toolbar parks the run behind the title screen: nothing moves, the address bar still reopens this exact moment, and Continue puts you back on the same line; New story starts over
+
 /pause 1s
 
 The panel gives you story speed, font size, reduced motion, high contrast text, volume, mute, and Restart story
