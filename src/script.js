@@ -1381,6 +1381,22 @@ function applyTheme() {
     if (theme.uiFont) root.setProperty("--ui-font", theme.uiFont);
     if (theme.cornerRadius) root.setProperty("--radius", theme.cornerRadius);
 
+    // chrome bases (design 4.18): each surface keeps its mix recipe and
+    // only takes a new base colour; absent keys leave the var following
+    // --bg / --accent as the stylesheet declares
+    if (theme.panelColour) root.setProperty("--panel", theme.panelColour);
+    if (theme.toolbarColour) root.setProperty("--bar", theme.toolbarColour);
+    if (theme.choiceColour) root.setProperty("--choice", theme.choiceColour);
+    if (theme.toastColour) root.setProperty("--toast", theme.toastColour);
+
+    // the escape hatch: any CSS variable the engine does not name, applied
+    // last so it can override a named key above
+    if (theme.custom && typeof theme.custom === "object") {
+        for (const [name, value] of Object.entries(theme.custom)) {
+            root.setProperty(name.startsWith("--") ? name : `--${name}`, String(value));
+        }
+    }
+
     // design 4.8: the node entrance reads its duration from the config
     const nodeEnter = Number(config.nodeTransitionTime);
     root.setProperty("--node-enter-dur", `${Number.isFinite(nodeEnter) ? nodeEnter : 400}ms`);

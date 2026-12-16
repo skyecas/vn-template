@@ -433,6 +433,14 @@ def main() -> int:
     cfg = (repo / "config.yaml").read_text()
     ck("achievements declared in config", "demo-badge:" in cfg)
     ck("autosave declared in config", "autosave:" in cfg)
+    theme_block = cfg.split("theme:", 1)[1] if "theme:" in cfg else ""
+    ck(
+        "theme chrome keys declared in config",
+        all(
+            k in theme_block
+            for k in ("panelColour", "toolbarColour", "toastColour", "custom")
+        ),
+    )
     idx = (repo / "src/index.html").read_text()
     ck(
         "extras panel + title button present",

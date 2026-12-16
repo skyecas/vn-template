@@ -32,4 +32,6 @@ Story speed, font size, reduced motion, high contrast, volume, mute and restart,
 
 The `theme:` block of config.yaml sets fonts, colours, the accent colour, corner radius and the POV style before a reader ever touches anything
 
+Its chrome keys rebase the frosted surfaces - panels and the title screen, toolbar and bottom bar, the achievement toast - while choice buttons take their own colour, and `custom:` sets any other CSS variable the engine does not name
+
 ## Back to the menu

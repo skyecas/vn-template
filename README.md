@@ -868,6 +868,13 @@ Settings:
 - `font` / `uiFont` - font stacks for the story text and for the controls
 - `textColour` / `darkTextColour` / `backgroundColour` - the core palette
 - `accentColour` - primary buttons, hovers and focus rings
+- `panelColour` / `toolbarColour` / `toastColour` - base colours for the frosted chrome
+  (panels and the title screen, toolbar and bottom bar, achievement toast); each surface
+  keeps its own transparency mix, and an absent key follows `backgroundColour`
+- `choiceColour` - base colour for choice buttons (fill and border); absent, they follow
+  `accentColour`, so `/accent` still retints them
+- `custom` - a map of any other CSS variable to a value, applied last so it wins over the
+  named keys; the `--` prefix is optional (e.g. `--fg` for the toast's text colour)
 - `cornerRadius` - rounding for buttons, choices and panels
 - `povStyle` - `header` for a subtle coloured heading over the block, or `box` for the
   original outlined panel

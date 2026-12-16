@@ -2737,6 +2737,20 @@ await clickChoice("What about when I end the story");
                     ck("autosave holds the run",
                        !!auto && Array.isArray(auto.path) && auto.path.length > 0,
                        auto ? `path ${auto.path.length}` : "missing");
+
+                    // theme chrome keys (design 4.18): the three named bases
+                    // land on the root, and choice stays on the accent chain
+                    const rootStyle = document.documentElement.style;
+                    for (const [v, want] of [["--panel", "#0e0e12"],
+                                             ["--bar", "#0e0e12"],
+                                             ["--toast", "#0e0e12"]]) {
+                        ck(`theme ${v} applied`, rootStyle.getPropertyValue(v).trim() === want,
+                           rootStyle.getPropertyValue(v));
+                    }
+                    const choiceBase = getComputedStyle(document.documentElement)
+                        .getPropertyValue("--choice").trim();
+                    ck("theme --choice follows the accent",
+                       choiceBase === (config.accentColour || "#0a84ff"), choiceBase);
                 }
 
                 // skip

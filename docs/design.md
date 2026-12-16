@@ -2205,6 +2205,39 @@ grows four panel checks (23 -> 27) and `static_test.py` grows a button and
 panel presence check (132 -> 133). README gains a `## Thread tracker`
 section.
 
+### 4.18 Author styling - theme chrome colours and `custom`
+
+The `theme:` block grows four chrome keys and one escape hatch; every one is
+optional and the defaults reproduce today's look exactly.
+
+- **New keys:** `panelColour` (panels, title screen and its card),
+  `toolbarColour` (toolbar and the bottom bar), `choiceColour` (choice
+  button fills and borders), `toastColour` (achievement toast card). Each
+  maps to one CSS variable - `--panel`, `--bar`, `--choice`, `--toast` -
+  and the stylesheet mixes from it exactly where it mixes from `--bg` /
+  `--accent` today, so the frosted transparency, blur and border recipes
+  are unchanged; only the base colour moves
+- **Absent keys follow today's chain:** `--panel` and `--bar` resolve from
+  `--bg`, `--choice` from `--accent` (so `/accent` (4.14) still retints
+  the choices when the author sets no `choiceColour`), `--toast` from the
+  `bg`-to-white mix the toast wears now. `choiceColour` is documented but
+  left out of the shipped `config.yaml` for that reason
+- **`custom`:** a map of CSS custom property names to values, applied to
+  `documentElement` after the named keys, so it can set anything -
+  including overriding one of them. A name is used as written when it
+  starts with `--`, otherwise prefixed; values are stringified. This is the
+  hole for variables the engine does not name (`--fg`, future hooks)
+- **Scope:** chrome only. The Contrast check (4.1) keeps watching story
+  text pairs: panel/toolbar/toast colours sit behind `--text`, which the
+  reader already controls through font size and high contrast, so they are
+  the author's call and never a build failure
+- **Ship shape:** `panelColour`, `toolbarColour`, `toastColour` and
+  `custom` in `config.yaml`'s theme (values equal to today's look, so the
+  demo changes nothing visible), a paragraph in `story/settings-test.md`,
+  a config presence check in `static_test.py` (142 -> 143), four checks in
+  driver mode `main` (44 -> 48): the three named vars landed on the root
+  and `--choice` still following the accent
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)
