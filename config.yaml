@@ -25,6 +25,10 @@ hud: [score, coins]
 # it parks the run behind the title screen (design 4.5)
 titleButton: "Title"
 
+# autosave (design 4.4): every state move parks the blob so a fresh visit
+# can offer Continue; false stops the writes and hides boot Continue
+autosave: true
+
 scenePadding: "2rem"
 paceMultipliers:
   fastest: 0.125

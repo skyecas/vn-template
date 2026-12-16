@@ -370,6 +370,7 @@ function saveStateToURL(state) {
     // the choice they just made
     window.history.pushState(null, "", url);
     updateBackButton();
+    writeAutosave(state);
 }
 
 // Share (design 4.5): the URL already tracks every transition; rewrite it in
@@ -3490,6 +3491,7 @@ window.addEventListener("popstate", () => {
     const state = loadStateFromURL();
     clearView();
     if (!state.path.length) {
+        currentState = emptyState(); // nothing sits behind the title now
         updateBackButton();
         showTitle();
         refreshHistoryList();
@@ -3501,6 +3503,7 @@ window.addEventListener("popstate", () => {
     // state re-derives exactly as the original run produced it
     stepStates = computeStepStates(state);
     currentState = stepStates[stepStates.length - 1] || state;
+    writeAutosave(currentState);
     updateBackButton();
     renderForward(0).then(refreshHistoryList).then(refreshThreadsList).catch(e => error(e.message));
 });
@@ -3534,6 +3537,21 @@ function writeStore(key, value) {
 const SAVES_KEY = "vn-template.saves";
 const SETTINGS_KEY = "vn-template.settings.v2";
 const META_KEY = "vn-template.meta";
+const AUTOSAVE_KEY = "vn-template.autosave";
+
+// autosave (design 4.4): every state move parks the blob under its own key
+// so a fresh visit can offer Continue; an empty path never overwrites a run
+function writeAutosave(state) {
+    if (config.autosave === false) return;
+    if (!state || !state.path.length) return;
+    writeStore(AUTOSAVE_KEY, { ...state, savedAt: Date.now() });
+}
+
+function readAutosave() {
+    if (config.autosave === false) return null;
+    const saved = readStore(AUTOSAVE_KEY);
+    return saved && Array.isArray(saved.path) && saved.path.length ? saved : null;
+}
 
 // ---- persistent meta (design 4.3) ------------------------------------------
 // achievements, endings, playtime and the recap live outside the state blob:
@@ -3965,6 +3983,7 @@ function restoreState(restored, historyTarget, carry) {
     const url = new URL(window.location);
     url.searchParams.set("state", encodeState(restored));
     window.history.pushState(null, "", url);
+    writeAutosave(restored);
     if (historyTarget) armRollbackGate(historyTarget);
     const gate = rollbackGate;
     stepStates = computeStepStates(restored);
@@ -4223,8 +4242,10 @@ const titleScreen = document.getElementById("title-screen");
 
 function showTitle(parked = false) {
     titleScreen.hidden = false;
-    // a run parked behind the menu comes back through Continue (design 4.5)
-    document.getElementById("title-continue").hidden = !parked;
+    // a run parked behind the menu (4.5), or - on a fresh visit with no
+    // ?state= in the URL - the stored autosave, comes back through Continue
+    const bootAutosave = !parked && !new URLSearchParams(location.search).get("state");
+    document.getElementById("title-continue").hidden = !parked && !(bootAutosave && readAutosave());
     pauseCountdown();
     updateRecap();
     renderExtras(); // the hidden Extras panel is ready before it opens
@@ -4348,6 +4369,15 @@ function initControls() {
         showTitle(true); // no state moves: the run parks behind the menu
     });
     document.getElementById("title-continue").addEventListener("click", () => {
+        // a parked run just closes the menu; a fresh visit restores the
+        // autosave through the same path a save slot uses (design 4.4)
+        if (!currentState.path.length) {
+            const saved = readAutosave();
+            if (saved) {
+                restoreState(sanitizeState(saved)).then(refreshHistoryList).then(refreshThreadsList);
+                return;
+            }
+        }
         hideTitle(); // back onto the parked line; its clock resumes
     });
     document.getElementById("set-restart").addEventListener("click", () => {

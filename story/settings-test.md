@@ -6,6 +6,8 @@ Settings live behind the Settings button in the toolbar, and everything in them 
 
 The Title button on the toolbar parks the run behind the title screen: nothing moves, the address bar still reopens this exact moment, and Continue puts you back on the same line; New story starts over
 
+Every choice you make is autosaved too, so a fresh visit with no link in the address bar still offers Continue on the title screen
+
 /pause 1s
 
 The panel gives you story speed, font size, reduced motion, high contrast text, volume, mute, and Restart story

@@ -2730,6 +2730,13 @@ await clickChoice("What about when I end the story");
                        `len ${parkedText.length} -> ${lineText().length}`);
                     ck("title button carries its label",
                        $("btn-title").textContent === "Title", $("btn-title").textContent);
+
+                    // autosave (design 4.4): every state move parks the
+                    // blob, so a fresh visit can offer Continue
+                    const auto = JSON.parse(localStorage.getItem("vn-template.autosave") || "null");
+                    ck("autosave holds the run",
+                       !!auto && Array.isArray(auto.path) && auto.path.length > 0,
+                       auto ? `path ${auto.path.length}` : "missing");
                 }
 
                 // skip

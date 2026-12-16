@@ -432,6 +432,7 @@ def main() -> int:
     )
     cfg = (repo / "config.yaml").read_text()
     ck("achievements declared in config", "demo-badge:" in cfg)
+    ck("autosave declared in config", "autosave:" in cfg)
     idx = (repo / "src/index.html").read_text()
     ck(
         "extras panel + title button present",

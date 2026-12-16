@@ -857,6 +857,11 @@ default is `Title`) and `false` leaves it off the bar. It parks the run behind t
 screen without moving any state, so Continue, the link and your saves all pick up where you
 left off.
 
+`autosave: false` turns off the safety net under the manual slots: every state move normally
+parks the run in `localStorage`, so a fresh visit (no `?state=` in the URL) can offer
+**Continue** on the title screen. A URL state always wins over the autosave, and turning it
+off stops both the writes and the boot-time Continue.
+
 The `theme:` block is the story's visual identity, applied before a reader ever touches
 Settings:
 
@@ -889,6 +894,8 @@ The toolbar at the top of the page gives you:
 - **Title** - park the run behind the title screen (nothing is lost: the link still reopens
   this moment) and come back through Continue; `titleButton` in config.yaml relabels it, and
   `false` leaves it off the bar
+- **Continue** (title screen) - resumes the parked run, or on a fresh visit the last run
+  autosaved; `autosave: false` in config.yaml turns the autosave off
 - **Settings** - text speed (ms per character), font size, reduced motion, high contrast, auto
   reading, timed choices, volume, mute, language (when the story ships translations), restart
 

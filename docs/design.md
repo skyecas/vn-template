@@ -1142,6 +1142,28 @@ format or its own restore path.
   `<n> steps - played <h:mm:ss> - saved <locale date time>`; a slot written
   by an older build shows the step count alone
 
+#### Autosave
+
+- A safety net under the manual slots: every state move (a choice, a load,
+  a rollback, a step Back) writes the blob to its own key,
+  `vn-template.autosave`, as `{...state, savedAt}` - no `thumb`, no
+  `title`, no `playtime`: a canvas capture per step is not worth it for a
+  row nothing renders, and `sanitizeState` rebuilds whatever a restore
+  needs anyway. An empty path never overwrites a real autosave (backing
+  out to the title keeps the run it held)
+- The title screen offers **Continue** whenever a run sits behind it: the
+  parked run from the Title button (4.5), or - on a fresh visit whose URL
+  carries no `state=` - the stored autosave, which restores through the
+  same `restoreState()` a save slot uses. A URL state always wins: a
+  shared link or a reload replays from the address bar and never consults
+  the autosave
+- Author switch: `autosave: false` in config.yaml stops the writes and
+  hides the boot-time Continue; absent means on. The Save panel and the
+  saves-written stat do not change - autosave is not a slot
+- Ship shape: `config.yaml` `autosave: true`, a paragraph in
+  `story/settings-test.md`, a config presence check in `static_test.py`,
+  driver mode `main`
+
 #### Rollback (P12)
 
 Ren'Py-style step-back over the lines themselves, not just the node steps
