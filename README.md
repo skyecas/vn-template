@@ -212,6 +212,22 @@ Eight optional keys on a choice shape how it behaves:
 See `story/effects-test.md` for `effects` + `once`, `story/chance-test.md` for `chance` +
 `fallback` and `story/timed-demo.md` for `timeout` + `timeoutTo`.
 
+A `choices` entry may also be only a section header instead of a choice:
+
+```yaml
+choices:
+    - heading: Basics
+    - label: Read the glossary
+      to: glossary
+```
+
+`heading` works in frontmatter `choices:` and in `choices_from` shared files, but not in
+inline `/choices` blocks. A header is never clickable and counts as no choice for the
+checks (`single_choice`, `duplicate_choices`, graph edges); it shares the label rules -
+unique within the node, formatted like prose, `{name}` substitution allowed - and hides
+with its section once every choice under it is gone. See `story/_shared/menu.md` for the
+demo hub's grouped index.
+
 ### Shared menus
 
 A menu written once can ship on every page with `choices_from`, instead of copying the
@@ -243,6 +259,8 @@ Copied choices ride as menu entries: once the walk has visited their target they
 whatever the target's `revisit` says - the menu is an index of what you have not read
 yet. Story-authored edges keep the normal `revisit` rule, so a page that wants to be
 re-entered declares `revisit: true` and only story choices back into it stay on screen.
+A shared list can mix in `heading` entries (see Choices) to group a long menu into
+sections; the demo hub at `story/_shared/menu.md` does exactly that.
 
 ## Inline choices and anchors
 

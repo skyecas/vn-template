@@ -320,6 +320,19 @@ p {
     transform: translateY(0);
 }
 
+/* a section header between choice groups, never clickable (design 4.19) */
+.choice-heading {
+    font-family: var(--ui-font);
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    text-align: left;
+    opacity: 0.6;
+    padding: 0.7rem 0.2rem 0;
+    user-select: none;
+}
+
 /* ---- pov blocks --------------------------------------------------------- */
 .story-pov {
     position: relative;

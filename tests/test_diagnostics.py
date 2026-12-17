@@ -12,7 +12,7 @@ import re
 
 import pytest
 
-from compiler.checks import unknown_markers
+from compiler.checks import unknown_keys, unknown_markers
 
 BROKEN_EFFECT = '/set gold = "x" + 1\nEnd.\n'
 
@@ -74,3 +74,45 @@ def test_a_frontmatter_error_names_the_file_it_came_from(build_parts) -> None:
             }
         )
     assert str(err.value).startswith("story/alpha.md: frontmatter line")
+
+
+def test_a_heading_cannot_carry_other_keys(build_parts) -> None:
+    # design 4.19: a heading entry is only its header text
+    with pytest.raises(ValueError) as err:
+        build_parts(
+            {
+                "alpha.md": (
+                    "---\nstart: true\nchoices:\n"
+                    "    - heading: Basics\n      label: Go\n      to: beta\n"
+                    "---\n\nText.\n"
+                ),
+            }
+        )
+    assert "choice 1 heading cannot carry other keys" in str(err.value)
+
+
+def test_a_heading_must_be_a_non_empty_string(build_parts) -> None:
+    with pytest.raises(ValueError) as err:
+        build_parts(
+            {
+                "alpha.md": (
+                    "---\nstart: true\nchoices:\n    - heading: ''\n---\n\nText.\n"
+                ),
+            }
+        )
+    assert "choice 1 heading must be a non-empty string" in str(err.value)
+
+
+def test_an_inline_heading_is_an_unknown_key(build_parts) -> None:
+    # inline blocks are short sequences, not menus: the key never lands there
+    parts = build_parts(
+        {
+            "alpha.md": (
+                "---\nstart: true\n---\n\n/choices\n"
+                "- heading: Basics\n  label: Go\n/endchoices\n"
+            ),
+        }
+    )
+    flagged = unknown_keys(parts)
+    assert len(flagged) == 1
+    assert "inline choice 1 key 'heading'" in flagged[0].unknown_keys

@@ -90,3 +90,20 @@ def test_the_schema_rejects_a_menu_clock_on_an_inline_choice(
     inline["choices"][0]["timeout"] = 5
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(broken, SCHEMA)
+
+
+def test_the_schema_accepts_a_heading_entry(artifact: dict[str, Any]) -> None:
+    # design 4.19: a heading entry is only its header text
+    with_heading = copy.deepcopy(artifact)
+    variant = next(iter(with_heading["nodes"].values()))["variants"][0]
+    variant["choices"].insert(0, {"heading": "Section"})
+    jsonschema.validate(with_heading, SCHEMA)
+
+
+def test_the_schema_rejects_a_labelled_heading(artifact: dict[str, Any]) -> None:
+    # heading and choice keys on one entry match neither oneOf branch
+    broken = copy.deepcopy(artifact)
+    variant = next(iter(broken["nodes"].values()))["variants"][0]
+    variant["choices"].insert(0, {"heading": "Section", "label": "Go"})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(broken, SCHEMA)

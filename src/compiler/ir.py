@@ -37,6 +37,9 @@ class ChoiceIR:
     lock: str | None = None  # reason shown when `if` fails, choice stays visible (4.4)
     timeout: float | None = None  # seconds until this choice auto-fires (4.5)
     timeoutTo: str | None = None  # expiry target when it should not take the choice
+    # section header instead of a choice (4.19): only key allowed on the
+    # entry, label carries the header text so label rules still apply
+    heading: str | None = None
     # copied in by choices_from: hides its target once visited, whatever the
     # target's revisit says - the shared menu is an index, not a story edge
     menu: bool = False

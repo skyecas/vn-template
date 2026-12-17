@@ -91,11 +91,12 @@ CHOICE_KEYS = {
     "return",
     "timeout",
     "timeoutTo",
+    "heading",
 }
 
 
 def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR]:
-    """choices is a list of {label, to, if, lock, effects, once, chance, fallback, call, return, timeout, timeoutTo}"""
+    """choices is a list of {label, to, if, lock, effects, once, chance, fallback, call, return, timeout, timeoutTo} entries or {heading} section headers (4.19)"""
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -108,6 +109,18 @@ def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR
     for i, entry in enumerate(raw):
         if not isinstance(entry, dict):
             raise TypeError(f"choice {i + 1} must be a mapping with label and to")
+
+        # section header (4.19): only key allowed, no target, never clickable
+        if "heading" in entry:
+            if len(entry) != 1:
+                raise ValueError(f"choice {i + 1} heading cannot carry other keys")
+            header = entry["heading"]
+            if not isinstance(header, str) or not header.strip():
+                raise ValueError(f"choice {i + 1} heading must be a non-empty string")
+            choices.append(
+                ChoiceIR(label=header, target=None, file=filepath, heading=header)
+            )
+            continue
 
         label = entry.get("label")
         target = entry.get("to")

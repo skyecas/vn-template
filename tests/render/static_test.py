@@ -84,6 +84,7 @@ def main() -> int:
         "title": f"?state={state(['title-meta'])}",
         "povnop": f"?state={state(['pov-nopov'])}",
         "badvariant": f"?state={state(['colour-test'], [99])}",
+        "hub": f"?state={state(['colour-test'])}",
         "arraystate": f"?state={raw([1, 2, 3])}",
         "garbage": "?state=not-base64!!",
         "nodenotfound": f"?state={state(['nope-node'])}",
@@ -121,6 +122,30 @@ def main() -> int:
         ck(f"{name}: no captured errors", not errs, str(errs))
         hidden, text = status(doc)
         ck(f"{name}: status overlay hidden", hidden, f"text={text!r}")
+
+    # the hub's grouped menu: heading entries render as section headers
+    # between the buttons, never as choices of their own (design 4.19)
+    headings = re.findall(r'<div class="choice-heading">([^<]*)</div>', docs["hub"])
+    ck(
+        "hub: all five section headings render in order",
+        headings
+        == [
+            "Basics",
+            "Visuals and audio",
+            "Story state",
+            "Structure and data",
+            "Advanced",
+        ],
+        str(headings),
+    )
+    ck(
+        "hub: a heading is never rendered as a choice button",
+        re.search(
+            r'class="story-choice[^"]*"[^>]*>\s*(Basics|Advanced)\s*<', docs["hub"]
+        )
+        is None,
+        "",
+    )
 
     # graph.html: the interactive page ran its script to completion
     # (design 4.2); a throw mid-layout leaves the counts span empty or

@@ -455,26 +455,36 @@
       ]
     },
     "choice": {
-      "description": "frontmatter choice: always carries menu, timeout and timeoutTo (1.3, 4.5)",
-      "type": "object",
-      "required": ["label", "to", "once", "chance", "fallback", "call", "return", "menu", "timeout", "timeoutTo"],
-      "additionalProperties": false,
-      "properties": {
-        "label": {"type": "string", "minLength": 1},
-        "to": {"type": ["string", "null"]},
-        "once": {"type": "boolean"},
-        "chance": {"type": "integer", "minimum": 0, "maximum": 100},
-        "fallback": {"type": "boolean"},
-        "call": {"type": "boolean"},
-        "return": {"type": "boolean"},
-        "menu": {"type": "boolean"},
-        "timeout": {"type": ["number", "null"]},
-        "timeoutTo": {"type": ["string", "null"]},
-        "if": {"$ref": "#/$defs/condition"},
-        "effects": {"type": "array", "items": {"$ref": "#/$defs/effect"}},
-        "at": {"type": "string"},
-        "lock": {"type": "string"}
-      }
+      "description": "frontmatter choice (always carries menu, timeout and timeoutTo) or a heading entry that is only a section header (1.3, 4.5, 4.19)",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["heading"],
+          "additionalProperties": false,
+          "properties": {"heading": {"type": "string", "minLength": 1}}
+        },
+        {
+          "type": "object",
+          "required": ["label", "to", "once", "chance", "fallback", "call", "return", "menu", "timeout", "timeoutTo"],
+          "additionalProperties": false,
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "to": {"type": ["string", "null"]},
+            "once": {"type": "boolean"},
+            "chance": {"type": "integer", "minimum": 0, "maximum": 100},
+            "fallback": {"type": "boolean"},
+            "call": {"type": "boolean"},
+            "return": {"type": "boolean"},
+            "menu": {"type": "boolean"},
+            "timeout": {"type": ["number", "null"]},
+            "timeoutTo": {"type": ["string", "null"]},
+            "if": {"$ref": "#/$defs/condition"},
+            "effects": {"type": "array", "items": {"$ref": "#/$defs/effect"}},
+            "at": {"type": "string"},
+            "lock": {"type": "string"}
+          }
+        }
+      ]
     },
     "inlineChoice": {
       "description": "inline block choice: no menu, timeout or timeoutTo - a clock is frontmatter-only (4.5); then is the inline-only thread body (1.3)",

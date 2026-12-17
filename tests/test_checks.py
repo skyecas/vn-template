@@ -14,6 +14,7 @@ from compiler.checks import (
     list_types,
     looping_nodes,
     satisfiability,
+    single_choice,
     unknown_names,
     unlock_unknown,
     unlocked_unknown,
@@ -685,3 +686,45 @@ Done.
         ["start", "end"],
         ["start", "l1", "l2", "l2b", "end"],
     ]
+
+
+def test_headings_parse_but_do_not_count_as_choices(build_parts) -> None:
+    # design 4.19: a heading is only a header - parsed, never an exit, and
+    # invisible to single_choice's count
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+choices:
+    - heading: Basics
+    - label: Go
+      to: beta
+---
+
+Nothing.
+""",
+            "gamma.md": """---
+choices:
+    - label: One
+      to: beta
+    - label: Two
+      to: beta
+---
+
+More.
+""",
+            "beta.md": """---
+end: true
+---
+
+End.
+""",
+        }
+    )
+    alpha = next(part for part in parts.values() if part.id == "alpha")
+    choices = alpha.variants[0].choices
+    assert [choice.heading for choice in choices] == ["Basics", None]
+    assert choices[0].target is None
+    # gamma keeps two real choices, so the baseline suppression does not hide
+    # alpha's single exit - the header must not have counted as a second one
+    assert flagged(single_choice, parts) == ["alpha"]

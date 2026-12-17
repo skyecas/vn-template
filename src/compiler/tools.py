@@ -789,7 +789,7 @@ def write_report(
 <body>
 <h1>Story report</h1>
 <p class="muted">generated {generated} - {len(parts)} nodes,
-{sum(len(v.choices) for n in parts.values() for v in n.variants)} choices</p>
+{sum(1 for n in parts.values() for v in n.variants for c in v.choices if not c.heading)} choices</p>
 {"".join(sections)}
 <footer>vn-template compiler - design 4.2</footer>
 </body>

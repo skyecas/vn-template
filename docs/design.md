@@ -100,6 +100,7 @@ choices:
 | `timeout` | float seconds | frontmatter only: starts a countdown when the node's choices appear; on expiry this choice fires (4.5) |
 | `timeoutTo` | node id | with `timeout`: expiry enters this node instead of taking the choice; cannot combine with `call`, `return`, `at` or `chance` other than 100 (4.5) |
 | `then` | line-list | inline-only: the thread body a continue pick plays before the gather (1.3); a frontmatter `then` is `unknown_keys` |
+| `heading` | str | a section header instead of a choice: the entry carries only this key and renders as non-clickable text above its group (4.19) |
 
 `chance` is a pure offer predicate over the state blob - seeded rng, node id, choice index, visit number - so render and replay derive the same roll without writing to state; a failed roll hides the choice exactly like a false `if`. `fallback` choices render as ordinary buttons while any non-fallback choice is visible; when only fallbacks remain the node offers no buttons and the first fallback is taken on advance. `timeout`/`timeoutTo` are frontmatter-only - one `timeout` per part (`duplicate_timeout`), and an inline block that lists them is a build error.
 
@@ -2237,6 +2238,65 @@ optional and the defaults reproduce today's look exactly.
   a config presence check in `static_test.py` (142 -> 143), four checks in
   driver mode `main` (44 -> 48): the three named vars landed on the root
   and `--choice` still following the accent
+
+### 4.19 Choice headings - grouped menus
+
+A `choices` list may carry section headers, so a long menu reads as
+grouped sections instead of one flat run of buttons.
+
+- **Grammar:** an entry that carries only `heading: <str>` - any other
+  key beside it (`label`, `to`, `if`, ...) is a build error, and the
+  value must be a non-empty string. Headings work in frontmatter
+  `choices:` and in `choices_from` shared files; an inline `/choices`
+  block does not accept them (`unknown_keys`), because a mid-page block
+  is a short sequence, not a menu
+- **Not a choice:** a heading has no target, is never clickable, and is
+  excluded from `single_choice`, `duplicate_choices`, graph edges, the
+  `once`/`chance`/timeout machinery and both runtimes' visible-choice
+  lists. It does share the label rules: unique within the node (incl.
+  merged `choices_from` and every inline label), formatted like prose
+  (4.4) with `{name}` substitution, and collected for translations (4.9)
+- **Rendering:** headings draw in source order between the buttons as a
+  `.choice-heading` div rather than a button, staggered into the same
+  fade-in as the choices around them. A heading whose section shows no
+  choice (every target read, every gate closed) hides with it, so an
+  empty section leaves no orphan header
+- **Indexes:** a heading occupies its slot in `variant.choices`, so
+  `state.used` keys and `chance` hashes shift by position exactly like
+  any other list edit; the Python simulator and `script.js` count the
+  same way, which keeps parity (4.12)
+- **Ship shape:** the demo hub (`story/_shared/menu.md`) groups its
+  index with headings (4.20); README's Choices section documents the
+  entry; `static_test.py` pins the rendered heading on the hub
+  (143 -> 145); pytest pins the parse errors, the schema shape and the
+  single-choice accounting
+
+### 4.20 Demo story structure - intro path and grouped hub
+
+The repo's demo story opens with a short guided intro instead of
+dropping the reader onto the hub cold.
+
+- **Start node:** `story/intro.md` carries `start: true` and walks the
+  reader into the demo in two beats (`intro.md` -> `intro-about.md`);
+  each node authors two choices with distinct targets, so the
+  four-warning baseline (7) gains no `single_choice` or
+  `duplicate_choices` entry. The hub keeps its inbound edge, so
+  reachability is unchanged
+- **Hub:** `story/colour-test.md` (`chapter: The hub`) stays the index
+  page; its `choices_from: _shared/menu` list is grouped with `heading`
+  entries (4.19) into Basics, Visuals and audio, Story state,
+  Structure and data, and Advanced, in that order. Every label the
+  render battery clicks or orders by stays verbatim - only the order
+  and the headers move
+- **Render battery:** the drivers start from their own fixture
+  (`story/aaa.md`); `setup_build.py` strips `start: true` from
+  `intro.md` in the scratch copy (it stripped `colour-test.md` before),
+  so exactly one start node exists there
+- **Prose:** demo pages read as polished example content rather than
+  test scaffolding. Every string the battery pins - driver
+  `includes()`/`clickChoice` anchors and static_test text pins - stays
+  verbatim; those anchors are the regression net, the prose around
+  them is what gets rewritten
 
 ## 5. Feature phases
 

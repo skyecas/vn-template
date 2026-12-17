@@ -27,22 +27,27 @@ def emit_variant(variant: VariantIR) -> dict[str, Any]:
     out: dict[str, Any] = {
         "lines": variant.lines,
         "choices": [
-            {
-                "label": choice.label,
-                "to": choice.target,
-                "once": choice.once,
-                "chance": choice.chance,
-                "fallback": choice.fallback,
-                "call": choice.call,
-                "return": choice.return_,
-                "menu": choice.menu,
-                "timeout": choice.timeout,
-                "timeoutTo": choice.timeoutTo,
-            }
-            | ({"if": choice.cond} if choice.cond else {})
-            | ({"effects": choice.effects} if choice.effects else {})
-            | ({"at": choice.at} if choice.at else {})
-            | ({"lock": choice.lock} if choice.lock else {})
+            # a heading entry (4.19) is only its header text
+            (
+                {"heading": choice.heading}
+                if choice.heading
+                else {
+                    "label": choice.label,
+                    "to": choice.target,
+                    "once": choice.once,
+                    "chance": choice.chance,
+                    "fallback": choice.fallback,
+                    "call": choice.call,
+                    "return": choice.return_,
+                    "menu": choice.menu,
+                    "timeout": choice.timeout,
+                    "timeoutTo": choice.timeoutTo,
+                }
+                | ({"if": choice.cond} if choice.cond else {})
+                | ({"effects": choice.effects} if choice.effects else {})
+                | ({"at": choice.at} if choice.at else {})
+                | ({"lock": choice.lock} if choice.lock else {})
+            )
             for choice in variant.choices
         ],
     }

@@ -134,10 +134,11 @@ def all_choices(variant: VariantIR) -> list:
 
     graph checks walk this so an inline exit is a real edge; the renderer keeps
     reading variant.choices alone, because inline blocks offer at their own
-    text position instead of at the node's end
+    text position instead of at the node's end. Heading entries (4.19) are
+    not choices and never count here
     """
     return [
-        *variant.choices,
+        *(choice for choice in variant.choices if not choice.heading),
         *(_InlineChoice(data) for data in iter_inline_choices(variant.lines)),
     ]
 

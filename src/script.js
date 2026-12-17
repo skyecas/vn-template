@@ -869,6 +869,7 @@ function visibleChoices(state, node, variant, path, index) {
     const nodeId = path[index];
     const variantIndex = variantIndexFor(state, node, index);
     return (variant.choices || []).filter((choice, choiceIndex) => {
+        if (choice.heading) return false; // section header, not a choice (4.19)
         if (choice.once && state.used.includes(usedKey(nodeId, variantIndex, choiceIndex))) return false;
         if (choice.if && !evalCond(choice.if, state)) return false;
         if (!chanceOffered(state, nodeId, choiceIndex, choice.chance)) return false;
@@ -3222,7 +3223,25 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
         const drawn = isEnd ? [] : shown;
         const drawnSet = new Set(drawn);
         const lockedSet = new Set(locked);
+        // a heading draws only while its section shows a choice (4.19):
+        // everything read or gated away hides the header with it
+        const headedContent = new Set();
+        let section = null;
         for (const choice of variant.choices || []) {
+            if (choice.heading) section = choice;
+            else if (section && (drawnSet.has(choice) || lockedSet.has(choice))) {
+                headedContent.add(section);
+            }
+        }
+        for (const choice of variant.choices || []) {
+            if (choice.heading) {
+                if (!headedContent.has(choice)) continue;
+                const heading = document.createElement("div");
+                heading.className = "choice-heading";
+                heading.innerHTML = choiceHtml(choice.heading, null, state.vars);
+                buttons.push(heading);
+                continue;
+            }
             const isLocked = lockedSet.has(choice);
             if (!isLocked && !drawnSet.has(choice)) continue;
             const choiceButton = document.createElement("button");
@@ -3281,10 +3300,12 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
 
     // enable the active choices once they are all on screen; disabled buttons
     // are skipped by the keyboard, so past choices stay out of the tab order;
-    // locked buttons never enable (design 4.4)
+    // locked buttons never enable (design 4.4); heading divs are not buttons
     if (isCurrent) {
         for (const button of buttons) {
-            if (!button.classList.contains("locked")) button.disabled = false;
+            if (button.tagName === "BUTTON" && !button.classList.contains("locked")) {
+                button.disabled = false;
+            }
         }
 
         const delay = autoDelay();
@@ -4610,6 +4631,7 @@ function refreshDebug() {
             lockedChoices(state, node, variant, state.path, state.path.length - 1),
         );
         (variant.choices || []).forEach((choice, i) => {
+            if (choice.heading) return; // section header, nothing to gate (4.19)
             const failure = choiceFailure(state, node, choice, i);
             const locked = !failure && lockedSet.has(choice) ? choice.lock : null;
             const flags = [

@@ -662,6 +662,8 @@ def visible_choices(
     variant_index = variant_index_for(state, node, index)
     visible: list[tuple[int, dict[str, Any]]] = []
     for choice_index, choice in enumerate(variant.get("choices") or []):
+        if choice.get("heading"):
+            continue  # section header, not a choice (4.19)
         if (
             choice.get("once")
             and used_key(node_id, variant_index, choice_index) in state["used"]
