@@ -107,6 +107,7 @@ def main() -> int:
         "tunnelret": f"?state={raw({'v': 2, 'path': ['tunnel-test', 'tunnel-hall', 'tunnel-test'], 'variants': [0, 0, 0], 'povColours': {}})}",
         "tunnelpop2": f"?state={raw({'v': 2, 'path': ['tunnel-test', 'tunnel-hall', 'tunnel-search', 'tunnel-hall', 'tunnel-test'], 'variants': [0, 0, 0, 0, 0], 'povColours': {}})}",
         "debug": f"?state={state(['effects-test'])}&debug=1",
+        "textbox": f"?state={state(['textbox-test'])}",
         "gallery": f"?meta={raw({'endings': ['end']})}",
         "metabad": "?meta=not-base64!!",
         "extrasopen": "?extras=1",
@@ -145,6 +146,24 @@ def main() -> int:
         )
         is None,
         "",
+    )
+
+    # textbox mode (design 4.21): the single-step shared link paces, so the
+    # dump holds the first line only - proof the line loop parked for a click
+    textbox = docs["textbox"]
+    node_divs = re.findall(r'<div class="story-node[^"]*"', textbox)
+    live_nodes = [div for div in node_divs if "live" in div.split('"')[1].split()]
+    lines = re.findall(r'<div class="story-line[ "]', textbox)
+    ck(
+        "textbox: the live node wears .live under the box body class",
+        re.search(r"<body[^>]*presentation-textbox", textbox) is not None
+        and len(live_nodes) == 1,
+        f"live={len(live_nodes)}, nodes={len(node_divs)}",
+    )
+    ck(
+        "textbox: the draw parked after the first line",
+        len(lines) == 1 and 'class="story-choice' not in textbox,
+        f"lines={len(lines)}",
     )
 
     # graph.html: the interactive page ran its script to completion

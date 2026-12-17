@@ -46,6 +46,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `atmosphere-mood` `accent-mood` | str/num | **new** | strength term for the two dials (P16, 4.14) |
 | `bars` | bool | **new** | cinematic letterbox bars while the node draws (P16, 4.14) |
 | `after` | list | **new** | effects queued for `in:` turns later: `- in: 2 / effects: [...]` (P17, 4.15) |
+| `presentation` | str | **new** | `book` (default) or `textbox`: overrides `config.yaml`'s `presentation:` while this node is the live draw (4.21) |
 
 Unknown node or choice keys are a **build error** (`unknown_keys`), not silently ignored.
 
@@ -704,7 +705,7 @@ Render receives the finished blob and draws it; it never writes to it.
 
 ### 2.4 Runtime responsibilities
 
-**Does:** load `story.json` + `config.yaml`; own the state blob (URL sync incl. `pushState`/`replaceState`, 3 save slots, popstate, history snapshots, jump-to-step, line-level rollback); run the transition function; render token streams through the existing visual machinery; input (advance/reveal, click-to-advance, 1-9 hotkeys, auto-advance, timed choices, panels, toolbar).
+**Does:** load `story.json` + `config.yaml`; own the state blob (URL sync incl. `pushState`/`replaceState`, 3 save slots, popstate, history snapshots, jump-to-step, line-level rollback); run the transition function; render token streams through the existing visual machinery under the active presentation mode (4.21); input (advance/reveal, click-to-advance, 1-9 hotkeys, auto-advance, timed choices, panels, toolbar).
 
 **Stops doing:** parsing any syntax - no marker regexes, no condition regexes, no `{}` logic, no frontmatter awareness.
 
@@ -2298,6 +2299,95 @@ dropping the reader onto the hub cold.
   `includes()`/`clickChoice` anchors and static_test text pins - stays
   verbatim; those anchors are the regression net, the prose around
   them is what gets rewritten
+
+### 4.21 Presentation modes - book default and classic textbox
+
+The reading surface so far is one shape: a scrolling document where every
+node stacks below the last and the view follows the bottom (2.4).
+`presentation:` makes that shape a choice: `book` stays the default and
+ships unchanged, `textbox` is the classic visual-novel page - one node on
+screen in a fixed bottom box, every line after the first waiting for a
+click.
+
+#### Selection
+
+- `config.yaml` gains `presentation: book`; absent means `book`, so every
+  existing story renders exactly as before
+- A node's frontmatter `presentation:` overrides the config while that
+  node is the live draw, so a story can flip into the box for one scene
+  and fall back on the next node (a node with no key takes the config
+  value again)
+- The value must be `book` or `textbox`. An invalid frontmatter value is
+  a load-time build error (`presentation must be 'book' or 'textbox'`),
+  raised beside the other frontmatter diagnostics and not as a registry
+  check - the registry stays at 74 checks and four baseline warnings. An
+  invalid config value is ignored at runtime: the reader gets `book`
+- IR and artifact: `NodeIR.presentation: str | None`, emitted as
+  `presentation` on the node when set (schema: optional enum, 2.5).
+  Presentation is display only - it never enters the state blob, the
+  graph, the URL or any check, like language (4.9)
+
+#### The box
+
+- `body.presentation-textbox` restyles `#story-container` into a fixed
+  bottom box: its own scrollbar, a max height around 40vh, the panel
+  chrome from `theme.panelColour`, and clearance for the toolbar and the
+  bottom bar. The stage, sprites and scene keep the space above it. It is
+  the same container - no second text surface - so history, rollback,
+  `/input`, message bubbles, POV blocks, anchors and the redo button all
+  land in the box with no per-feature branch
+- One page at a time: the live node's container wears `.live` (marked
+  on every draw, in both modes) and CSS hides every other `.story-node`
+  under the textbox body class. A resume step (1.9) is choice-only, so
+  its caller's text node wears `.live` beside it - a tunnel return shows
+  the scene it resumes instead of an empty box. Nothing leaves the DOM:
+  the history panel, skip's `read` marking and any `textContent` read
+  see every node exactly as book mode does
+- `keepView()` follows the box's own scroll position under the same
+  120px rule it uses on the window; in book mode the window follow is
+  untouched
+
+#### One line per click
+
+- A draw of exactly one fresh step - a choice pick, a `next:`
+  fall-through, a fresh run's first node, a shared link whose path is one
+  node - paces: the line loop parks before every line after the first
+  that actually draws, and the line waits until the reader clicks or
+  presses Space/Enter. The first line draws on entry so the box is never
+  empty, and the node's choices appear after the last line with no extra
+  click
+- The park is the rollback park's shape (4.4): a waiter the advance
+  releases, aborted by a `clearView` generation bump on wake. A click
+  while the current line is still typing finishes that line (the existing
+  click-to-finish contract) and is consumed there, so one press never
+  skips a line: the advance releases a pending park before it reaches
+  the reveal
+- A draw of more than one step (Back, load, jump, a shared link onto a
+  longer path, a jump-to-step) draws instantly with no parks: history the
+  reader has already read is never re-clicked. Skip drains a pending
+  park like any wait, so skip-read still fast-forwards the whole node
+- Nothing else moves: inline blocks and `/input` already stop the line
+  loop where they sit, so pacing stops there too; auto-advance, timed
+  choices, the echo, the 1-9 hotkeys and the single-choice advance all
+  fire exactly when they do in book mode, just after the last line
+  instead of after an automatic reveal
+
+#### Unchanged contract
+
+State, transitions, the URL, saves, history, rollback, the toolbar and
+every check behave identically in both modes; a presentation flip is a
+repaint concern, never a state one. The simulator mirrors none of it -
+there is nothing to mirror.
+
+- **Ship shape:** `story/textbox-test.md` opts in from the hub's Visuals
+  section; README gains a Presentation modes section, a frontmatter table
+  row and a Configuration note; `static_test.py` dumps a one-node textbox
+  state and pins the body class, the single `.live` node and the park
+  (one line drawn, no choices); `run_drivers.py` gains a `textbox` mode
+  that clicks through the demo - one press per line, the choices after
+  the last line with no press of their own, the box dropping on the next
+  node; pytest pins the closed value's build error and the schema enum;
+  the generator stays at 74 checks and the four baseline warnings
 
 ## 5. Feature phases
 

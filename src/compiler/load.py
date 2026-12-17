@@ -72,6 +72,7 @@ NODE_KEYS = {
     "accent-mood",
     "bars",
     "after",
+    "presentation",
     "choices",
     "choices_from",
     "storylets",
@@ -555,6 +556,17 @@ def find_parts() -> dict[str, NodeIR]:
             node.next = str(metadata["next"])
         if node.next_if is None and metadata.get("if") is not None:
             node.next_if = parse_condition(metadata.get("if"))
+        # design 4.21: presentation is display only, but the value is closed -
+        # a typo must fail the build, not silently render as book
+        if metadata.get("presentation") is not None:
+            presentation = metadata["presentation"]
+            if presentation not in ("book", "textbox"):
+                raise ValueError(
+                    f"{f}: presentation must be 'book' or 'textbox', "
+                    f"got {presentation!r}"
+                )
+            if node.presentation is None:
+                node.presentation = presentation
         if storylet is not None and node.storylet is None:
             node.storylet = storylet  # first declaration wins across variants (1.10)
         debug(f"added {f.name} to {pathname}", "parse")

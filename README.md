@@ -129,6 +129,7 @@ among every node that marks it.
 | `next:` | node id to continue to automatically; see Automatic continuation below |
 | `if` (with `next`) | condition for the continuation; when false the page falls through to its choices |
 | `revisit: true` | the node may be re-entered through a loop; default is `false` |
+| `presentation:` | `book` (default) or `textbox`: the reading surface this node uses; see Presentation modes below |
 | `chapter:` | sticky label for the bottom bar until another node sets one; see Configuration below |
 | `pace:` | default pace for the whole node, see `/pace` below |
 | `colour:` | default colour for the whole node, see `/colour` below |
@@ -710,6 +711,25 @@ Every node that draws also enters with a short fade and rise (`nodeTransitionTim
 default, `0` disables), unless the reader asked for reduced motion or the draw is a skip. See
 `story/voice-test.md`.
 
+## Presentation modes
+
+`presentation: textbox` in a node's front matter swaps the scrolling book for a classic
+visual-novel box while that node is live: one node on screen, its text in a fixed panel at
+the bottom with its own scrollbar, and every line after the first waiting for a click. The
+first line draws on entry so the box is never empty, the choices appear after the last line
+with no extra click, and a click while a line is still typing finishes that line rather than
+skipping it. Skip still fast-forwards the whole node.
+
+`config.yaml`'s `presentation: book` is the default every node without the key takes; the
+value must be `book` or `textbox`, and a typo in front matter fails the build while a bad
+config value falls back to `book`. Presentation is display only: state, saves, the URL, Back,
+rollback and every check behave exactly the same in both modes, and a draw of more than one
+step (Back, load, a shared link onto a longer path) stays instant so history is never
+re-clicked. The box wears the panel chrome from `theme.panelColour`.
+
+See `story/textbox-test.md` - the hub's "How do I switch between the book and a classic
+textbox" entry.
+
 ## Translations
 
 `python3 src/generate_story.py --translations` writes `src/translations/messages.pot`: one
@@ -870,6 +890,9 @@ exactly one choice, so branching points are never guessed at, and any reader inp
 `blipInterval` (ms) is how often a line taps its `/voice` blip while it types.
 `nodeTransitionTime` (ms) is how long a node takes to fade and rise in when it draws; `0`
 disables the entrance.
+`presentation: book` picks the default reading surface - `book` is the scrolling document,
+`textbox` the classic fixed bottom box (see Presentation modes below) - and a node's
+`presentation:` front matter overrides it while that node is live.
 
 `hud: [name, ...]` lists the vars the bottom bar shows beside the current chapter label; each
 renders as `name: value` once the story has set it (unset vars leave their slot out), and a

@@ -39,6 +39,10 @@
         "revisit": {"description": "true when every variant opts into loops (1.2)", "type": "boolean"},
         "title": {"type": ["string", "null"]},
         "chapter": {"type": ["string", "null"]},
+        "presentation": {
+          "description": "book (default) or textbox: display only (4.21)",
+          "enum": ["book", "textbox"]
+        },
         "next": {"type": "string"},
         "nextIf": {"$ref": "#/$defs/condition"},
         "variants": {

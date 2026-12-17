@@ -107,3 +107,19 @@ def test_the_schema_rejects_a_labelled_heading(artifact: dict[str, Any]) -> None
     variant["choices"].insert(0, {"heading": "Section", "label": "Go"})
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(broken, SCHEMA)
+
+
+def test_the_schema_accepts_a_presentation_mode(artifact: dict[str, Any]) -> None:
+    # design 4.21: the optional enum carries either closed value
+    with_mode = copy.deepcopy(artifact)
+    next(iter(with_mode["nodes"].values()))["presentation"] = "textbox"
+    jsonschema.validate(with_mode, SCHEMA)
+
+
+def test_the_schema_rejects_an_unknown_presentation_mode(
+    artifact: dict[str, Any],
+) -> None:
+    broken = copy.deepcopy(artifact)
+    next(iter(broken["nodes"].values()))["presentation"] = "bok"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(broken, SCHEMA)

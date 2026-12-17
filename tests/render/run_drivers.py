@@ -47,6 +47,7 @@ DRIVERS = {
     "rollback": 18,
     "gating": 20,
     "unlocks": 23,
+    "textbox": 14,
 }
 PREREQS = {"extras2": ["extras"]}
 # drivers whose pages wait out multi-second reveals under virtual time

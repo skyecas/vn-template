@@ -40,6 +40,7 @@ One node = one entry under `story.json` `nodes`.
 | `chapter` | `str \| None` | `None` | `chapter` |
 | `next` | `str \| None` | `None` | `next` (key omitted when `None`) |
 | `next_if` | `dict \| None` | `None` | `nextIf` (key omitted when `None`) |
+| `presentation` | `str \| None` | `None` | `presentation` = `book` or `textbox` (key omitted when `None`; display only, 4.21) |
 | `storylet` | `dict \| None` | `None` | source only: `{when, weight, label}` (1.10); pool expansion runs at the end of load and prepends generated choices |
 | `revisit` | property | - | `revisit` = `all(variant.revisit)` (1.2) |
 

@@ -116,3 +116,23 @@ def test_an_inline_heading_is_an_unknown_key(build_parts) -> None:
     flagged = unknown_keys(parts)
     assert len(flagged) == 1
     assert "inline choice 1 key 'heading'" in flagged[0].unknown_keys
+
+
+def test_an_invalid_presentation_value_fails_the_build(build_parts) -> None:
+    # design 4.21: the value is closed, so a typo cannot silently read as book
+    with pytest.raises(ValueError) as err:
+        build_parts({"alpha.md": "---\nstart: true\npresentation: bok\n---\n\nText.\n"})
+    assert "presentation must be 'book' or 'textbox'" in str(err.value)
+    assert str(err.value).startswith("story/alpha.md:")
+
+
+def test_a_valid_presentation_value_lands_on_the_node(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": "---\nstart: true\npresentation: textbox\n---\n\nText.\n",
+            "beta.md": "---\nend: true\n---\n\nDone.\n",
+        }
+    )
+    assert parts["alpha"].presentation == "textbox"
+    # absent means the config default, never an explicit "book"
+    assert parts["beta"].presentation is None

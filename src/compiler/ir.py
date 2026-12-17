@@ -98,6 +98,8 @@ class NodeIR:
     chapter: str | None = None
     next: str | None = None
     next_if: dict | None = None
+    # book (default) or textbox: display only, never state (design 4.21)
+    presentation: str | None = None
     # how this node offers itself: {when, weight, label} or None (design 1.10)
     storylet: dict | None = None
 

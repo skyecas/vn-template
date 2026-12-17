@@ -2397,6 +2397,60 @@ await clickChoice("What about when I end the story");
                labels().includes("Restart story"), labels().join(" | "));
         }
 
+        // design 4.21: the textbox node parks its lines - one press lands
+        // exactly one line, the choices follow the last one, the box is
+        // the live node's own mode and leaves with it
+        async function textboxTest() {
+            // instant reveals keep every count deterministic; the parks are
+            // the feature under test and do not depend on the reveal rate
+            config.textSpeed = 0;
+            // the live node only: past nodes keep their lines in the DOM
+            const lines = () =>
+                document.querySelectorAll(".story-node.live .story-line").length;
+            const liveNodes = () => document.querySelectorAll(".story-node.live").length;
+            const boxed = () => document.body.classList.contains("presentation-textbox");
+            const press = () => $("story-container").dispatchEvent(
+                new MouseEvent("click", { bubbles: true }));
+            const advanceTo = async n => {
+                for (let i = 0; i < 30 && lines() < n; i++) {
+                    press();
+                    await wait(300);
+                }
+                return lines();
+            };
+
+            $("title-start").click();
+            for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
+            await wait(1500);
+            ck("textbox: the start menu draws in book mode", !boxed());
+
+            await clickChoice("Colours");
+            ck("textbox: the hub stays in book mode", !boxed());
+            ck("textbox: the hub draws every line at once", lines() > 5, String(lines()));
+
+            await clickChoice("How do I switch between the book and a classic textbox");
+            ck("textbox: the demo node flips the body into the box", boxed());
+            ck("textbox: exactly one live node wears .live",
+               liveNodes() === 1, String(liveNodes()));
+            ck("textbox: the first line drew on entry", lines() === 1, String(lines()));
+
+            // 5 prose lines plus the closing heading: each press lands one
+            for (let n = 2; n <= 6; n++) {
+                const got = await advanceTo(n);
+                ck(`textbox: press ${n - 1} lands exactly one more line`, got === n, String(got));
+            }
+            // no press here: the choices follow the last line on their own
+            await waitFor(() => !!document.querySelector(".story-choice:not([disabled])"));
+            ck("textbox: choices appear after the last line with no extra press",
+               !!document.querySelector(".story-choice:not([disabled])") && lines() === 6,
+               `lines=${lines()}`);
+            ck("textbox: the box carries the shared menu",
+               activeLabels().length > 20, String(activeLabels().length));
+
+            await clickChoice("How can I change the text speed");
+            ck("textbox: leaving the node drops the box", !boxed());
+        }
+
         window.addEventListener("load", async () => {
             try {
                 // the next: and tunnel drivers need a crafted starting link; land
@@ -2483,6 +2537,12 @@ await clickChoice("What about when I end the story");
 
                 if (mode === "gating") {
                     await gatingTest();
+                    emit();
+                    return;
+                }
+
+                if (mode === "textbox") {
+                    await textboxTest();
                     emit();
                     return;
                 }

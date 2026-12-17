@@ -1329,20 +1329,31 @@ function endFollow() {
     followActive = false;
 }
 function keepView() {
-    const near =
-        document.body.scrollHeight - (window.scrollY + window.innerHeight) <= 120;
+    // in the textbox the box scrolls itself; in book mode the window does (4.21)
+    const box = document.body.classList.contains("presentation-textbox");
+    const near = box
+        ? storyContainer.scrollHeight - (storyContainer.scrollTop + storyContainer.clientHeight) <= 120
+        : document.body.scrollHeight - (window.scrollY + window.innerHeight) <= 120;
     if (!near && !followActive) return;
     followActive = true;
     clearTimeout(followTimer);
     followTimer = setTimeout(endFollow, 1200);
-    window.scrollTo({
-        top: document.body.scrollHeight,
-        behavior: motionReduced() ? "auto" : "smooth"
-    });
+    if (box) {
+        storyContainer.scrollTo({
+            top: storyContainer.scrollHeight,
+            behavior: motionReduced() ? "auto" : "smooth"
+        });
+    } else {
+        window.scrollTo({
+            top: document.body.scrollHeight,
+            behavior: motionReduced() ? "auto" : "smooth"
+        });
+    }
 }
 // a wheel/touch away from the bottom ends the flight immediately, so the
 // next reveal checks distance alone and stays put
 window.addEventListener("scrollend", endFollow);
+storyContainer.addEventListener("scrollend", endFollow);
 
 async function loadConfig() {
     let configText;
@@ -1440,6 +1451,7 @@ function wait(ms) {
 function triggerSkip() {
     if (pendingInput) return; // an unprompted input holds the story (4.6)
     if (rollbackGate) disarmRollbackGate(); // skip walks out of a rollback park
+    wakeLineParks(); // and out of a parked textbox line (4.21)
     skipMode = true;
     // a running clock drains instantly: skipping never waits (4.5)
     if (countdown) {
@@ -1524,6 +1536,34 @@ function stepForwardFromPark() {
     if (!rollbackGate) return;
     rollbackGate.target = storyHistory.length + 1;
     wakeParks();
+}
+
+// textbox pacing (design 4.21): a paced draw parks the line loop here
+// between lines, and the advance releases it; same generation abort as
+// the rollback park above
+let lineParkWaiters = [];
+let linePacing = false; // a paced textbox draw is in flight
+let lineDone = false; // the current line was finished by a click
+
+function wakeLineParks() {
+    const waiters = lineParkWaiters;
+    lineParkWaiters = [];
+    for (const resolve of waiters) resolve();
+}
+
+async function parkForLine(ctx) {
+    if (!linePacing || skipMode || ctx.generation !== renderGeneration) return;
+    await new Promise(resolve => lineParkWaiters.push(resolve));
+    if (ctx.generation !== renderGeneration) return; // wiped while parked
+}
+
+// the live page's mode: the node's own key, else the author's config (4.21)
+function nodePresentation(node) {
+    return (node && node.presentation) || config.presentation || "book";
+}
+
+function setPresentation(mode) {
+    document.body.classList.toggle("presentation-textbox", mode === "textbox");
 }
 
 // step one line back: the entry's snapshot (or the nearest earlier one)
@@ -1740,6 +1780,7 @@ function unwrapChars(root) {
 }
 
 async function revealLine(element) {
+    lineDone = false; // each line gets its own click-to-finish (4.21)
     const speed = parseFloat(element.dataset.speed);
     // the author's switch, reduced motion, or a skip already running: the
     // old fade keeps the pacing and drops the animation
@@ -1760,13 +1801,13 @@ async function revealLine(element) {
     const blipEvery = Number(config.blipInterval) || 60;
     let shown = 0;
     let lastBlip = 0;
-    while (shown < spans.length && !skipMode) {
+    while (shown < spans.length && !skipMode && !lineDone) {
         // nested timers clamp to about 4ms, so a step carries that long's
         // worth of characters and every step still adds up to the window
         const take = perChar > 0 ? Math.max(1, Math.ceil(4 / perChar)) : spans.length;
         const end = Math.min(spans.length, shown + take);
         await wait(take * perChar);
-        if (skipMode) break;
+        if (skipMode || lineDone) break;
         if (voiceName && Date.now() - lastBlip >= blipEvery) {
             playSfx(voiceName);
             lastBlip = Date.now();
@@ -2674,14 +2715,14 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // a whole-line marker runs its command and emits no text
     if (entry.length === 1 && entry[0].t === "mk" && EXCLUSIVE_MARKERS.has(entry[0].k)) {
         await runMarker(entry[0], ctx);
-        return;
+        return false;
     }
     // line effects already ran at entry; they never draw
-    if (entry.length === 1 && entry[0].t === "fx") return;
+    if (entry.length === 1 && entry[0].t === "fx") return false;
     // design 4.6: the /input line asks, or prints the answer the blob holds
     if (entry.length === 1 && entry[0].t === "input") {
         await renderInputEntry(entry[0], ctx);
-        return;
+        return true;
     }
 
     const marks = newMarks();
@@ -2689,7 +2730,7 @@ async function renderLineTokens(entry, ctx, lineIndex) {
         // the response echo: brackets around the standing pick's label, or
         // nothing at all when no pick stands yet - no line, no history
         // entry (design 4.4)
-        if (!currentResponse) return;
+        if (!currentResponse) return false;
         marks.text = `[${t(currentResponse, ctx.state.vars)}]`;
     } else {
         collectTokens([entry], ctx, lineIndex, marks);
@@ -2760,6 +2801,7 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // state for rollback - so entry i's snapshot is the state line i had
     // (4.4 P12); a rollback parks here with the line drawn
     await recordLine(lineHtml, marks.pov || ctx.partpov, ctx);
+    return true;
 }
 
 // landingIn: whether this line list reaches the anchor without mutating
@@ -2805,7 +2847,13 @@ async function renderLineList(entries, ctx) {
             }
             continue;
         }
-        await renderLineTokens(entry, ctx, lineIndex);
+        // textbox pacing (4.21): every line after the first waits for a
+        // click; branches and thread bodies park the same way
+        if (linePacing && ctx.drewLine) {
+            await parkForLine(ctx);
+            if (ctx.generation !== renderGeneration) return;
+        }
+        if (await renderLineTokens(entry, ctx, lineIndex)) ctx.drewLine = true;
     }
 }
 
@@ -2868,6 +2916,7 @@ async function renderText(nodeContainer, state, node, variant, nodeId, storyInde
         isCurrent,
         landing: (state.anchors && state.anchors[storyIndex]) || null,
         stopped: false,
+        drewLine: false, // textbox pacing: the first drawn line never parks (4.21)
         generation: renderGeneration,
     };
 
@@ -3139,7 +3188,18 @@ function advanceOrReveal() {
         stepForwardFromPark();
         return;
     }
+    // textbox pacing (4.21): a parked line advances one line; a line still
+    // typing finishes that line alone - one press never skips the node
+    if (lineParkWaiters.length) {
+        wakeLineParks();
+        return;
+    }
     if (textRevealing) {
+        if (linePacing) {
+            lineDone = true;
+            for (const entry of [...pendingWaits]) entry.finish();
+            return;
+        }
         triggerSkip();
         return;
     }
@@ -3362,14 +3422,35 @@ async function renderNode(state, storyIndex, node) {
     // create the node container
     const nodeContainer = document.createElement("div");
     nodeContainer.className = "story-node";
+    nodeContainer.dataset.step = storyIndex;
+    const isCurrent = storyIndex >= stepStates.length - 1;
+    if (isCurrent) {
+        // the live page picks the mode (4.21); one page at a time: only the
+        // live container keeps .live, and the textbox CSS hides the rest
+        // without anything leaving the DOM
+        setPresentation(nodePresentation(node));
+        for (const other of storyContainer.querySelectorAll(".story-node.live")) {
+            other.classList.remove("live");
+        }
+        nodeContainer.classList.add("live");
+        // a resume step is choice-only (1.9): its caller's text wears .live
+        // beside it, so a tunnel return shows the scene it resumes
+        if (state.resume && state.resume[storyIndex]) {
+            const nodeId = state.path[storyIndex];
+            for (let j = storyIndex - 1; j >= 0; j--) {
+                if (state.path[j] !== nodeId) continue;
+                const prior = storyContainer.querySelector(`.story-node[data-step="${j}"]`);
+                if (prior) prior.classList.add("live");
+                break;
+            }
+        }
+    }
     // design 4.8: a fresh node fades and rises in, unless the reader asked
     // for reduced motion or the draw is a skip - both draw instantly
     if (!motionReduced() && !skipMode && Number(config.nodeTransitionTime) > 0) {
         nodeContainer.classList.add("node-enter");
     }
     storyContainer.appendChild(nodeContainer);
-
-    const isCurrent = storyIndex >= stepStates.length - 1;
 
     // a resume step shows the caller's choices only: no text, no effects, no
     // variant re-pick (design 1.9); the tunnel transcript stays above it
@@ -3390,14 +3471,26 @@ async function renderNode(state, storyIndex, node) {
     keepView();
 }
 
-// draw every step from fromIndex on, each from its own snapshot
-async function renderForward(fromIndex) {
+// draw every step from fromIndex on, each from its own snapshot; paced
+// marks a forward draw that may pace its lines (design 4.21)
+async function renderForward(fromIndex, paced = false) {
     const generation = renderGeneration;
     updateBackButton();
     updateRollbackButton();
+    // exactly one fresh step in the textbox paces; every replay (and a
+    // multi-step fall-through chain) draws instantly
+    const steps = stepStates.length - fromIndex;
+    linePacing =
+        paced &&
+        steps === 1 &&
+        !skipMode &&
+        nodePresentation(storyData.nodes[stepStates[fromIndex].path[fromIndex]]) === "textbox";
     for (let i = fromIndex; i < stepStates.length; i++) {
         // the view was cleared underneath us, stop appending
         if (generation !== renderGeneration) return;
+        // an inline exit grew this draw into a multi-step one: the new step
+        // joins the instant crowd, pacing only ever owns its first step (4.21)
+        if (i > fromIndex) linePacing = false;
 
         const state = stepStates[i];
         const node = storyData.nodes[state.path[i]];
@@ -3431,6 +3524,7 @@ async function renderForward(fromIndex) {
 
         await renderNode(state, i, node);
     }
+    linePacing = false; // the draw (and its parks) is over
     refreshDebug();
     renderHud(); // the bar follows whatever the draw just published (4.5)
 }
@@ -3451,7 +3545,7 @@ async function applyAndRender(action) {
     for (const step of result.steps) stepStates.push(step.state);
     currentState = result.state;
     saveStateToURL(result.state);
-    await renderForward(from);
+    await renderForward(from, true);
 }
 
 // wipe every trace of the previous run so a re-render starts clean
@@ -3462,8 +3556,13 @@ function clearView() {
     lastHistorySer = null;
     rollbackCarry = null;
     disarmRollbackGate(); // a parked rollback walk dies with the wiped page
+    wakeLineParks(); // so does a parked textbox line (4.21)
+    linePacing = false;
+    lineDone = false;
     updateRollbackButton();
     skipMode = false;
+    // the wiped page's mode dies with it: back to the author's default
+    setPresentation(config.presentation || "book");
     cancelAutoAdvance();
     cancelCountdown(); // the wiped page's clock dies with it (4.5)
     // a parked mid-node pick belongs to the wiped page: let its walk stop
@@ -3519,7 +3618,7 @@ async function resetStory() {
     currentState = result.state;
     saveStateToURL(result.state);
 
-    return renderForward(0);
+    return renderForward(0, true);
 }
 
 // the browser Back button should walk the choices back
@@ -4690,7 +4789,9 @@ async function initStory() {
             // rebuilt exactly, then draw the whole path
             stepStates = computeStepStates(state);
             currentState = stepStates[stepStates.length - 1] || state;
-            await renderForward(0);
+            // a shared link onto one node is a fresh read: it paces like a
+            // live draw; a longer path is history and draws instantly (4.21)
+            await renderForward(0, true);
         } else {
             currentState = emptyState();
             // nothing in the url yet: the reader picks when to begin

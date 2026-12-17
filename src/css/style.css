@@ -64,6 +64,34 @@ p {
     );
 }
 
+/* classic textbox mode (design 4.21): the live node's lines sit in a fixed
+   box at the bottom with their own scroll; every other node is hidden but
+   stays in the DOM, so Back and the transcript keep working */
+body.presentation-textbox #story-container {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 11; /* under the title (12) and the hud (14) */
+    width: min(100%, var(--max-text-width));
+    height: 40vh;
+    min-height: 0;
+    margin: 0 auto;
+    padding: 0.9rem 1.1rem 1rem;
+    overflow-y: auto;
+    /* the box itself is the click and wheel target now (4.21) */
+    pointer-events: auto;
+    background: color-mix(in srgb, var(--panel) 94%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+    border-radius: var(--radius) var(--radius) 0 0;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+}
+/* one page at a time: only the live node's text shows (4.21) */
+body.presentation-textbox .story-node:not(.live) {
+    display: none;
+}
+
 #story-container h1,
 #story-container h2 {
     font-family: var(--font);

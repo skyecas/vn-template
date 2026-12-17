@@ -73,6 +73,8 @@ def generate_json(
             "title": node_title(node),
             "chapter": node.chapter,
         }
+        if node.presentation:
+            entry["presentation"] = node.presentation
         if node.next:
             entry["next"] = node.next
         if node.next_if:

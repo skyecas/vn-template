@@ -38,6 +38,8 @@ choices:
       to: sprite-juice
     - label: How do I light a scene
       to: scene-atmosphere
+    - label: How do I switch between the book and a classic textbox
+      to: textbox-test
     - heading: Story state
     - label: How can I make the story remember choices
       to: flags-test
