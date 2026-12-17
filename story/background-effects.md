@@ -3,41 +3,40 @@ revisit: false
 choices_from: _shared/menu
 ---
 
-We can change the background to show different changes in the story
+A background colour sets the scene for the whole part
 
 /background aquamarine
 
-For example, we can use `/background (colour)` to fade in a new colour
+`/background (colour)` fades in a new colour
 
-Lets pause and appreciate it
+Hold here a moment and watch it land
 
-What if we want to show the focus slowly narrowing in?
+Now let the focus narrow
 
 /focus 80%
 
-We can use `/focus (percent)%` to say what fraction of the screen should be visible under a vignette
+`/focus (percent)%` sets how much of the screen stays visible under the vignette
 
-You can use it to show a few different things
+It suits a few different moods
 
 /pause 1s
 /focus 30%
 
-like a character slowly getting sleepier, or maybe something else
+a character growing sleepier, for one
 
 /pause 1s
 /focus reset
 
-You can use `/focus reset` to go back to normal!
+`/focus reset` returns to normal
 
-
-We can also remove the background colors with `/background reset`
+`/background reset` clears the colour again
 
 /background reset
 
-That's exciting isn't it?
+Back to the plain stage
 
-You should probably note, effects will persist until the next part that writes a new one (either in the metadata or in the text as commands). it's possible for a background colour to stay for many choices if you don't reset/overwrite it!
+Effects persist until the next part writes a new one, through the front matter or a marker, so a colour can outlive many choices if nothing overwrites it
 
-sometimes it's faster just to use `/effect reset` to remove all of the changes above
+`/effect reset` clears every effect above in one go
 
 /effect reset

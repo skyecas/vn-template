@@ -4,16 +4,16 @@ choices_from: _shared/menu
 pace: slow
 ---
 
-This is a test of different speeds
+A quick tour of the different speeds
 
-You can specify a colour for the entire story part
+The `pace` key in the front matter sets a speed for the entire story part
 
-It can be a raw time in ms per character, otherwise it will use the config default
+It takes a raw time in milliseconds per character, or falls back to the config default
 
-You can also apply modifiers, fastest-slowest
+Modifiers work too, from fastest to slowest
 
-/pace 100ms you can specify pace per character in millis too
+/pace 100ms pace per character in milliseconds
 
-/slowest or specify a modified per character to change the speed
+/slowest or specify a modifier per character to change the speed
 
-/slow you can still only have one though!
+/slow only one pace marker applies per line

@@ -18,7 +18,7 @@ The moment this page appeared, `sets: flags-demo-seen` in the front matter raise
 
 Flags survive Back, saving and loading, and they live in the URL too, so a link you send someone carries the story state with it
 
-They do nothing on their own, they only gate choices: the menu above now carries a choice labelled "Open the page only a flag can reach", and it stayed hidden until you read this page
+They do nothing on their own, they only gate choices: the shared menu now carries a choice labelled "Open the page only a flag can reach", and it stayed hidden until you read this page
 
 If you had gone straight to any other page first, that choice would not have been there at all
 

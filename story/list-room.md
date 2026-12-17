@@ -24,6 +24,6 @@ Bread joins the pack on entry: `/set pack + bread` appends one item, and appendi
 
 `pack - rope` is the matching remove: it takes every occurrence of one item out, and a sign before an atom is a list op where a sign before a number would stay a numeric delta
 
-The gated choice above reads `pack has bread`, which is true the moment you walk in because the entry line put it there
+The gated choice reads `pack has bread`, which is true the moment you walk in because the entry line put it there
 
 Clearing is the last spell: `clear pack` deletes the variable outright, so the only thing waiting on the way back in is the bread the entry line adds again

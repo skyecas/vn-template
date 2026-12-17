@@ -5,4 +5,4 @@ end: true
 
 This is just an ending node.
 
-See how nicely it asks you to redo the story from the begining?
+Notice how nicely it offers to start the whole story over from the beginning?

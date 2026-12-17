@@ -8,14 +8,14 @@ colour: red
 
 This is a test of different colours
 
-You can specify a colour for the entire story part
+The `colour` key in the front matter tints the entire story part
 
-/gold or specify a new colour per sentence
+/gold a marker of its own starts a new colour from this sentence on
 
-/green there can only be one colour per sentence (waht would gold-green even be?)
+/green there can only be one colour per sentence (what would gold-green even be?)
 
-/mediumpurple you can use and of the 148 CSS3 colours
+/mediumpurple any of the 148 CSS3 colours works
 
-/colour #ef0 or specify a hex code with `/colour (code)`
+/colour #ef0 or a hex code with `/colour (code)`
 
-let's learn about some other modifiers. each can be stacked, like `colour` and `speed`
+Other markers stack with this one - `colour` pairs with `speed`, for instance

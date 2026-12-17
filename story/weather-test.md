@@ -4,11 +4,11 @@ choices_from: _shared/menu
 pace: slower
 ---
 
-We can add background effects that will persist until they're removed or overwritten, that signify certain weathers for moods.
+Weather effects persist until something removes or overwrites them, so a mood can outlive the part that set it
 
-These can be applied as either `/(weather)` in the text, or `weather: (weather)` on the story part metadata.
+Apply one with a `/(weather)` marker in the text or `weather: (weather)` in the front matter
 
-our options are:
+The shipped options:
 
 /rain
 rain
@@ -32,6 +32,6 @@ sunny
 
 /clear
 
-Clear and none will remove
+`/clear` (or `none`) removes the weather
 
 /pause 1s

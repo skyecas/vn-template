@@ -4,9 +4,9 @@ choices_from: _shared/menu
 message-pov: You
 ---
 
-This is a demonstration of how to show messages in a chat, if you want
+Here is how messages read like a chat
 
-You just add `/message (name)` in front of a line, and you're good to go!
+Put `/message (name)` in front of a line and it renders as that speaker
 
 /message You this is a pretty cool message
 
@@ -14,11 +14,11 @@ You just add `/message (name)` in front of a line, and you're good to go!
 
 /message You You can send multiple messages in series
 
-/message You see how it stacks very nicely with multiple messages
+/message You they stack cleanly, one after another
 
-/message You and you can even write a lot of things and hope for the best that it will oroperly be resized and wrap around lines, oh look, it does!
+/message You and a long message wraps onto several lines without breaking the layout
 
-we can split up messages with regular text
+Regular text splits up the thread between messages
 
 The colours of messages mirror the POV colours for every speaker, so make sure to add that to the `povColours` config option if you don't want it chosen randomly!
 
@@ -26,13 +26,13 @@ The colours of messages mirror the POV colours for every speaker, so make sure t
 
 /message author wow, that's cool
 
-/message-unsent You What about a message I've typed but not sent, how will I show that? Well, `message-unsent` will show that!
+/message-unsent You What about a message I've typed but not sent? `message-unsent` shows exactly that!
 
-by default the POV of the messages will be the owner of the first message.
+By default the messages take their POV from the first speaker
 
-If, however, you would like to change that, you can assign the `message-pov: (namme)` metadata to the story. the same works with `pov: (name)` metadata too.
+If, however, you would like to change that, assign the `message-pov: (name)` metadata to the story; the same works with the `pov: (name)` metadata
 
-the `/message-unsent (name)` command will only work for the message-pov person (as other people in a conversation can't see what you haven't sent!)
+The `/message-unsent (name)` command only works for the message-pov person - other people in a conversation can't see what you haven't sent!
 
 /message-title fun chat time
 
