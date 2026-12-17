@@ -67,11 +67,11 @@ def main() -> int:
     audio.mkdir(exist_ok=True)
     (audio / "theme.wav").write_bytes(silent_wav())
     (audio / "door.wav").write_bytes(silent_wav())
-    colour_test = BUILD / "story/colour-test.md"
-    colour_test.write_text(
-        colour_test.read_text(encoding="utf-8").replace("start: true\n", "", 1),
-        encoding="utf-8",
-    )
+    # the drivers start from their own fixture (aaa.md) and nothing in the
+    # scratch story links to the intro path, so drop those two pages rather
+    # than strip a start - otherwise they are unreachable (design 4.20)
+    for name in ("intro.md", "intro-about.md"):
+        (BUILD / "story" / name).unlink()
 
     page = BUILD / "src/index.html"
     html = page.read_text(encoding="utf-8")

@@ -2289,9 +2289,10 @@ dropping the reader onto the hub cold.
   render battery clicks or orders by stays verbatim - only the order
   and the headers move
 - **Render battery:** the drivers start from their own fixture
-  (`story/aaa.md`); `setup_build.py` strips `start: true` from
-  `intro.md` in the scratch copy (it stripped `colour-test.md` before),
-  so exactly one start node exists there
+  (`story/aaa.md`); `setup_build.py` drops `intro.md` and
+  `intro-about.md` from the scratch copy - nothing there links to the
+  intro, so keeping it would trip `unreachable_nodes`, and the real
+  start node is exercised by the generator baseline instead
 - **Prose:** demo pages read as polished example content rather than
   test scaffolding. Every string the battery pins - driver
   `includes()`/`clickChoice` anchors and static_test text pins - stays

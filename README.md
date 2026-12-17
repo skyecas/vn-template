@@ -106,6 +106,12 @@ pov: narrator
 The text of the node goes here.
 ```
 
+The shipped demo story opens at `story/intro.md` (`start: true`): a two-beat guided
+walkthrough (`intro.md` -> `story/intro-about.md`) that points the reader at the hub,
+`story/colour-test.md`, where the shared menu groups every demo page into sections
+with `heading` entries. Keep `start: true` on one node - a random start is picked
+among every node that marks it.
+
 ## Frontmatter keys
 
 | key | meaning |
