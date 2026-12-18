@@ -36,9 +36,17 @@
         <button id="btn-share" type="button">Share</button>
         <button id="btn-title" type="button">Title</button>
         <button id="btn-settings" type="button" aria-expanded="false" aria-controls="settings-panel">Settings</button>
+        <div id="more-wrap">
+            <button id="btn-more" type="button" aria-expanded="false" aria-controls="more-menu" aria-haspopup="true">&#8943;</button>
+            <div id="more-menu" class="panel" hidden>
+                <button id="btn-threads" type="button" aria-expanded="false" aria-controls="threads-panel">Threads</button>
+                <button id="btn-share" type="button">Share</button>
+            </div>
+        </div>
     </nav>
 
     <div id="hud" hidden></div>
+    <button id="jump-live" type="button" hidden>Jump to latest</button>
 
     <section id="history-panel" class="panel" aria-label="Story history" hidden>
         <div class="panel-head">
@@ -102,6 +110,18 @@
         <label class="setting">
             <input id="set-timed-choices" type="checkbox">
             Timed choices (let clocks run)
+        </label>
+        <label class="setting">
+            <input id="set-compact-choices" type="checkbox">
+            Compact choices (smaller blocks)
+        </label>
+        <label class="setting">
+            <input id="set-instant-choices" type="checkbox">
+            Choices appear at once (no stagger)
+        </label>
+        <label class="setting">
+            <input id="set-wide-choices" type="checkbox">
+            Wide choices (use the whole screen width)
         </label>
         <label class="setting" id="set-lang-row" hidden>
             Language

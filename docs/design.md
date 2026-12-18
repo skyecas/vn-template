@@ -2389,6 +2389,98 @@ there is nothing to mirror.
   node; pytest pins the closed value's build error and the schema enum;
   the generator stays at 74 checks and the four baseline warnings
 
+### 4.22 Reader-facing polish - history, view return, choice layout, toolbar scope
+
+Everything here is display or reader preference: no IR, no config keys, no
+checks. State, saves, the URL and every jump keep the exact shape 4.4 gave
+them.
+
+#### History panel formatting
+
+- Every history entry also records `chapter`, the sticky label derived at
+  draw time exactly the way the HUD derives it (4.5); a run that never sets
+  `chapter:` records null throughout
+- The list renders a `.history-head` row whenever the chapter changes, so a
+  long read groups under its chapters; a chapter-less story gets no headers
+  and keeps the flat list
+- The entry the reader is on wears an accent bar and a small "you are here"
+  tag instead of the inline suffix
+- The panel opens at the current line (scrolled to the bottom) and follows
+  new lines only when it was already at the bottom, so reading upward is
+  never yanked down; headers are plain rows, never jump targets, and every
+  entry keeps its 4.4 click and rollback behaviour
+
+#### Jump to the live line
+
+- Book mode only (the textbox scrolls itself): while the window sits more
+  than 120px from the bottom - the same rule the follow uses - a fixed
+  "Jump to latest" button shows bottom-right, above the HUD bar
+- Scroll position drives it (a window scroll listener plus the draw path),
+  so it appears the moment the reader scrolls up and hides on the title
+  screen, in the textbox, and back at the bottom
+- Clicking it scrolls to the bottom (instant under reduced motion) and
+  re-arms the follow for the duration of the glide, so a draw landing
+  mid-glide keeps the view
+
+#### Choice presentation settings
+
+- Three reader settings, persisted with the rest under `SETTINGS_KEY`, all
+  off by default: `compactChoices`, `instantChoices`, `wideChoices`
+- Compact (`body.compact-choices`) tightens the choice blocks: less padding
+  and gap, a smaller label
+- Instant drops the `choiceSpeed` stagger: the choice loops append every
+  button in one pass and enable them as a group; the CSS fade is untouched,
+  so they still arrive as a soft block rather than a pop
+- Wide (`body.wide-choices`) breaks the choice block out of the 700px text
+  column to `min(100vw - 4rem, 96rem)` centred on the viewport, book mode
+  only (the box already spans); `overflow-x: clip` guards a scrollbar wider
+  than the 4rem gutter
+- The Settings panel gains three rows after Timed choices; the toggles only
+  touch body classes and one loop guard, so the default (all off) leaves
+  every driver, static case and check exactly where it was
+
+#### Toolbar scope
+
+- `body.on-title`, set by `showTitle` and cleared by `hideTitle` (every
+  path into both, popstate included): the bar keeps only Settings and Stats
+  - Back, Rollback, History, Skip, Save, Share, Title and the overflow
+  cannot act without a live run
+- During a run, Threads and Share sit behind a `⋯` overflow (`btn-more` to
+  `more-menu`): the menu is a `.panel` like every other, so the existing
+  toggle wiring, Esc and open-one-panel-at-a-time rules apply unchanged,
+  and the buttons keep their ids and handlers, so drivers and aria are
+  untouched. Picking a menu entry opens its panel and closes the menu
+- Run bar: Back, Rollback, History, Skip, Save, Stats, Title, Settings,
+  `⋯`. Title bar: Settings, Stats
+
+#### Auto reading in the textbox (amends 4.21)
+
+- A paced park releases itself after `autoDelay()` when `settings.autoRead`
+  is on: the box steps line by line on that beat, hands-off, and a click
+  still releases immediately (the next park arms its own beat)
+- The beat re-checks the setting before waking: switching auto reading off
+  while a line waits parks it again for a click, and switching it on while
+  a line waits releases that line at once so the beat starts from there;
+  Skip, load and `clearView` drain parks exactly as 4.21 describes
+- Auto reading's branch behaviour (4.5) is untouched: at a choice block it
+  still waits, so a textbox run ends at the same pick a book run does
+
+#### Ship shape
+
+- README: Controls gains the title-screen scope, the `⋯` menu and the
+  jump-to-live button, the History bullet gains grouping and the current
+  marker, Settings lists the three new rows, the Thread tracker points at
+  `⋯`, and Presentation modes gains the auto-reading line (stays under 20
+  lines)
+- The scratch start fixture gains a `chapter:` so the history grouping has
+  something to group under in the drivers
+- Tests: main driver +13 (title scope, run bar restore, `⋯` menu, history
+  grouping and open-at-current and hold-still, jump-to-live both ways,
+  three settings rows) to 61; textbox driver +6 (start-menu stagger, auto
+  reading steps and holds the box, off parks the line, the click lands, an
+  instant menu lands together) to 20; pytest 222, generator 74 checks with
+  the four baseline warnings, and static 151 all unchanged
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)

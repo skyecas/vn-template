@@ -22,7 +22,7 @@ import tempfile
 from harness import BUILD, find_browser, require_build, served
 
 DRIVERS = {
-    "main": 48,
+    "main": 61,
     "flags": 10,
     "media": 10,
     "next": 12,
@@ -47,7 +47,7 @@ DRIVERS = {
     "rollback": 18,
     "gating": 20,
     "unlocks": 23,
-    "textbox": 14,
+    "textbox": 20,
 }
 PREREQS = {"extras2": ["extras"]}
 # drivers whose pages wait out multi-second reveals under virtual time

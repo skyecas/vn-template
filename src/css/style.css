@@ -361,6 +361,28 @@ body.presentation-textbox .story-node:not(.live) {
     user-select: none;
 }
 
+/* choice layout settings (4.22): two body classes, defaults off */
+body.compact-choices .story-choices {
+    gap: 0.2rem;
+    margin-top: 0.5rem;
+}
+
+body.compact-choices .story-choice {
+    padding: 0.3rem 0.8rem;
+    font-size: 0.92em;
+}
+
+/* wide choices break out of the 700px column to the whole screen, centred;
+   the 4rem gutter keeps a fat scrollbar inside the viewport (4.22) */
+body.wide-choices:not(.presentation-textbox) .story-choices {
+    width: min(calc(100vw - 4rem), 96rem);
+    margin-left: calc(50% - min(50vw - 2rem, 48rem));
+}
+
+body.wide-choices {
+    overflow-x: clip;
+}
+
 /* ---- pov blocks --------------------------------------------------------- */
 .story-pov {
     position: relative;
@@ -791,6 +813,18 @@ body.screen-shake .screen-flash {
     outline-offset: 2px;
 }
 
+/* the title screen only keeps what can act without a run (4.22) */
+body.on-title #btn-back,
+body.on-title #btn-rollback,
+body.on-title #btn-history,
+body.on-title #btn-skip,
+body.on-title #btn-save,
+body.on-title #btn-share,
+body.on-title #btn-title,
+body.on-title #more-wrap {
+    display: none;
+}
+
 .panel {
     position: fixed;
     top: calc(var(--toolbar-height) + 0.6rem);
@@ -815,6 +849,33 @@ body.screen-shake .screen-flash {
 
 .panel[hidden] {
     display: none;
+}
+
+/* the ⋯ overflow: a small panel docked to its own button (4.22) */
+#more-wrap {
+    display: flex;
+    align-items: center;
+}
+
+#more-menu {
+    top: calc(var(--toolbar-height) + 0.35rem);
+    left: auto;
+    right: 0.8rem;
+    transform: none;
+    width: auto;
+    min-width: 11rem;
+    padding: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+#more-menu[hidden] {
+    display: none;
+}
+
+#more-menu button {
+    width: 100%;
 }
 
 .panel-head {
@@ -851,6 +912,18 @@ body.screen-shake .screen-flash {
     opacity: 0.85;
 }
 
+/* a chapter change opens a group: a plain row, never a jump target (4.22) */
+#history-list li.history-head {
+    list-style: none;
+    margin: 1rem 0 0.45rem -1.4rem;
+    padding-bottom: 0.3rem;
+    font-size: 0.78em;
+    font-weight: bold;
+    letter-spacing: 0.05em;
+    opacity: 0.6;
+    border-bottom: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+}
+
 #history-list li.has-pov::before {
     content: attr(data-pov) ": ";
     font-weight: bold;
@@ -869,10 +942,22 @@ body.screen-shake .screen-flash {
     outline: 1px solid var(--accent);
 }
 
+#history-list li.history-current {
+    opacity: 1;
+    border-left: 3px solid var(--accent);
+    padding-left: 0.5rem;
+}
+
 #history-list li.history-current::after {
-    content: " (you are here)";
-    font-size: 0.8em;
-    opacity: 0.75;
+    content: "you are here";
+    display: inline-block;
+    margin-left: 0.55rem;
+    padding: 0.05rem 0.5rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
+    font-size: 0.68em;
+    vertical-align: middle;
+    opacity: 0.9;
 }
 
 .history-empty {
@@ -1113,6 +1198,33 @@ body.high-contrast .story-choice.locked {
 
 #hud[hidden] {
     display: none;
+}
+
+/* jump to the live line (4.22): book mode, away from the bottom only */
+#jump-live {
+    position: fixed;
+    right: 1rem;
+    bottom: 3.1rem; /* above the HUD bar */
+    z-index: 13;
+    padding: 0.45rem 0.9rem;
+    font-family: var(--ui-font);
+    font-size: 0.85rem;
+    color: var(--text);
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+
+#jump-live[hidden] {
+    display: none;
+}
+
+#jump-live:hover {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .hud-chapter {

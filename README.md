@@ -576,7 +576,7 @@ name; the domains never meet. `unknown_names` and `set_but_never_read` cover thr
 
 ## Thread tracker
 
-The toolbar's **Threads** button opens a tracker over that same state: every open thread
+The toolbar's **Threads** button (behind **⋯**) opens a tracker over that same state: every open thread
 with its beat count (`mystery - 3 beats`), completed rows after them struck through and
 marked `done`, and an empty note until the story opens the first one. Ids render raw the
 way the HUD shows vars, the panel repaints on Back, jump-to-step and load the way the
@@ -726,6 +726,9 @@ config value falls back to `book`. Presentation is display only: state, saves, t
 rollback and every check behave exactly the same in both modes, and a draw of more than one
 step (Back, load, a shared link onto a longer path) stays instant so history is never
 re-clicked. The box wears the panel chrome from `theme.panelColour`.
+
+With **Auto reading** on, the box steps its lines on that mode's own beat instead of
+waiting for clicks; switching it off parks the line again for a click.
 
 See `story/textbox-test.md` - the hub's "How do I switch between the book and a classic
 textbox" entry.
@@ -934,8 +937,9 @@ keys still work; `theme:` wins when both are present.
 The toolbar at the top of the page gives you:
 
 - **Back** - undo the last choice (also wired to the browser Back button)
-- **History** - every line read so far; click an earlier line to jump back to the start of
-  that step, dropping everything after it
+- **History** - every line read so far, grouped under chapter headers with the line you are
+  on marked; click an earlier line to jump back to the start of that step, dropping
+  everything after it
 - **Skip** - fast-forward the current node's remaining text, then keep going through nodes
   you have already read; it stops at the first node you have not
 - **Save** - a Quicksave row plus three save slots in `localStorage`, with load and delete;
@@ -951,7 +955,10 @@ The toolbar at the top of the page gives you:
 - **Continue** (title screen) - resumes the parked run, or on a fresh visit the last run
   autosaved; `autosave: false` in config.yaml turns the autosave off
 - **Settings** - text speed (ms per character), font size, reduced motion, high contrast, auto
-  reading, timed choices, volume, mute, language (when the story ships translations), restart
+  reading, timed choices, choice layout (compact, at once, wide), volume, mute, language (when
+  the story ships translations), restart
+- **⋯** - Threads and Share, kept off the main bar; on the title screen the bar keeps only
+  Settings and Stats, since nothing else can act without a run
 
 `Esc` closes any open panel.
 
@@ -964,7 +971,8 @@ While reading you can also:
 - **Click anywhere** (or press `Space` / `Enter`) - finish the current line's reveal, or, when
   the story is at a single choice, follow it; a branching point still needs an explicit pick
 - **Scrolling up** pauses the follow: the story stops yanking the view down until you scroll
-  back to the bottom, where tracking picks up again
+  back to the bottom, where tracking picks up again; a **Jump to latest** button sits
+  bottom-right while you are away and returns you to the live line
 - **`1`-`9`** - pick that numbered choice directly
 - **`Ctrl+S` / `Ctrl+Shift+S`** - quicksave, and load it back again (`Cmd` on macOS); both are
   ignored while a form control has focus

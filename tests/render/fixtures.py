@@ -9,6 +9,7 @@ from __future__ import annotations
 FIXTURES = {
     "story/aaa.md": """---
 start: true
+chapter: Menus
 choices:
     - label: Message without pov metadata
       to: msg-nopov

@@ -1329,6 +1329,7 @@ function endFollow() {
     followActive = false;
 }
 function keepView() {
+    refreshJumpLive(); // the button tracks every draw and scroll (4.22)
     // in the textbox the box scrolls itself; in book mode the window does (4.21)
     const box = document.body.classList.contains("presentation-textbox");
     const near = box
@@ -1354,6 +1355,29 @@ function keepView() {
 // next reveal checks distance alone and stays put
 window.addEventListener("scrollend", endFollow);
 storyContainer.addEventListener("scrollend", endFollow);
+
+// jump to the live line (4.22): book mode only, and only while the window
+// is away from the bottom - the follow's own 120px rule
+function refreshJumpLive() {
+    const btn = document.getElementById("jump-live");
+    if (!btn) return;
+    const onTitle = document.body.classList.contains("on-title");
+    const box = document.body.classList.contains("presentation-textbox");
+    const near = document.body.scrollHeight - (window.scrollY + window.innerHeight) <= 120;
+    btn.hidden = onTitle || box || near;
+}
+window.addEventListener("scroll", refreshJumpLive, { passive: true });
+document.getElementById("jump-live").addEventListener("click", () => {
+    // glide down and hold the follow while it runs, so a draw landing
+    // mid-glide keeps the view (same shape as keepView)
+    window.scrollTo({
+        top: document.body.scrollHeight,
+        behavior: motionReduced() ? "auto" : "smooth"
+    });
+    followActive = true;
+    clearTimeout(followTimer);
+    followTimer = setTimeout(endFollow, 1200);
+});
 
 async function loadConfig() {
     let configText;
@@ -1510,13 +1534,14 @@ async function maybeParkRollback(ctx) {
     }
 }
 
-// every rendered line records itself here: the entry names its step (4.4)
-// and carries the state it was drawn in when the blob moved (P12)
+// every rendered line records itself here: the entry names its step (4.4),
+// carries the state it was drawn in when the blob moved (P12) and the
+// sticky chapter it drew under, for the history grouping (4.22)
 async function recordLine(html, pov, ctx) {
     if (ctx.generation !== renderGeneration) return; // a wiped page never records
     const ser = JSON.stringify(ctx.state);
     const i = storyHistory.length;
-    const entry = { html, pov, step: ctx.stepIndex };
+    const entry = { html, pov, step: ctx.stepIndex, chapter: chapterForState(ctx.state) };
     if (rollbackCarry && i < rollbackCarry.length) {
         // rebuilding a prefix: the history being rebuilt owns the snapshots,
         // so a shared entry stays shared and a mid-step move keeps its state
@@ -1553,7 +1578,16 @@ function wakeLineParks() {
 
 async function parkForLine(ctx) {
     if (!linePacing || skipMode || ctx.generation !== renderGeneration) return;
+    // auto reading releases the park on its own beat instead of a click,
+    // and re-checks the setting when the beat lands (4.22)
+    let beat = null;
+    if (settings.autoRead) {
+        beat = setTimeout(() => {
+            if (settings.autoRead) wakeLineParks();
+        }, autoDelay());
+    }
     await new Promise(resolve => lineParkWaiters.push(resolve));
+    if (beat) clearTimeout(beat);
     if (ctx.generation !== renderGeneration) return; // wiped while parked
 }
 
@@ -1564,6 +1598,7 @@ function nodePresentation(node) {
 
 function setPresentation(mode) {
     document.body.classList.toggle("presentation-textbox", mode === "textbox");
+    refreshJumpLive(); // the box scrolls itself, so the button goes with the mode
 }
 
 // step one line back: the entry's snapshot (or the nearest earlier one)
@@ -2997,7 +3032,7 @@ async function renderInlineButtons(block, visible, ctx, mode, onPick, locked = [
             button.disabled = true;
             container.appendChild(button);
             keepView();
-            await wait(parseFloat(config.choiceSpeed));
+            if (!settings.instantChoices) await wait(parseFloat(config.choiceSpeed)); // 4.22
             continue;
         }
         button.className = "story-choice";
@@ -3013,7 +3048,7 @@ async function renderInlineButtons(block, visible, ctx, mode, onPick, locked = [
         container.appendChild(button);
         buttons.push({ button, c });
         keepView();
-        await wait(parseFloat(config.choiceSpeed));
+        if (!settings.instantChoices) await wait(parseFloat(config.choiceSpeed)); // 4.22
     }
 
     if (mode.live) {
@@ -3355,7 +3390,8 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
     for (const button of buttons) {
         choicesContainer.appendChild(button);
         keepView();
-        await wait(speed);
+        // instant choices append in one pass and enable as a group (4.22)
+        if (!settings.instantChoices) await wait(speed);
     }
 
     // enable the active choices once they are all on screen; disabled buttons
@@ -3979,6 +4015,10 @@ function loadSettings() {
     settings.muted = stored.muted === true;
     settings.autoRead = stored.autoRead === true;
     settings.timedChoices = stored.timedChoices !== false;
+    // design 4.22: the choice layout trio, all off unless asked for
+    settings.compactChoices = stored.compactChoices === true;
+    settings.instantChoices = stored.instantChoices === true;
+    settings.wideChoices = stored.wideChoices === true;
     // design 4.9: only a code the story actually ships can come back
     settings.lang = typeof stored.lang === "string" ? stored.lang : null;
     // design 4.6: 80-160% in steps of 5, whatever an older store held
@@ -3993,6 +4033,8 @@ function applyFontScale() {
 function applySettings() {
     if (settings.textSpeed !== null) config.textSpeed = settings.textSpeed;
     document.body.classList.toggle("high-contrast", settings.highContrast);
+    document.body.classList.toggle("compact-choices", settings.compactChoices);
+    document.body.classList.toggle("wide-choices", settings.wideChoices);
     applyFontScale();
     for (const track of bgmTracks) track.volume = musicVolume();
 }
@@ -4012,8 +4054,12 @@ function refreshHistoryList() {
     if (panel && !panel.hidden) renderHistoryList();
 }
 
-function renderHistoryList() {
+function renderHistoryList(follow = false) {
     const list = document.getElementById("history-list");
+    const panel = document.getElementById("history-panel");
+    // open at the current line; while open, follow new lines only from the
+    // bottom, so reading upward is never yanked down (4.22)
+    const stick = follow || panel.scrollHeight - panel.scrollTop - panel.clientHeight < 40;
     list.textContent = "";
     if (!storyHistory.length) {
         const li = document.createElement("li");
@@ -4024,8 +4070,18 @@ function renderHistoryList() {
     }
     const current = stepStates.length - 1;
     const newest = storyHistory.length - 1;
+    let lastChapter = null;
     for (let i = 0; i < storyHistory.length; i++) {
         const entry = storyHistory[i];
+        // a plain row when the sticky chapter changes; chapter-less runs
+        // never group (4.22)
+        if (entry.chapter && entry.chapter !== lastChapter) {
+            const head = document.createElement("li");
+            head.className = "history-head";
+            head.textContent = t(entry.chapter);
+            list.appendChild(head);
+        }
+        lastChapter = entry.chapter || lastChapter;
         const li = document.createElement("li");
         li.innerHTML = entry.html;
         if (entry.pov) {
@@ -4062,6 +4118,7 @@ function renderHistoryList() {
         }
         list.appendChild(li);
     }
+    if (stick) panel.scrollTop = panel.scrollHeight;
 }
 
 // the thread tracker (4.17): repaint only while the panel is open, the
@@ -4378,6 +4435,9 @@ const titleScreen = document.getElementById("title-screen");
 
 function showTitle(parked = false) {
     titleScreen.hidden = false;
+    // the bar only keeps what can act without a run (4.22)
+    document.body.classList.add("on-title");
+    refreshJumpLive();
     // a run parked behind the menu (4.5), or - on a fresh visit with no
     // ?state= in the URL - the stored autosave, comes back through Continue
     const bootAutosave = !parked && !new URLSearchParams(location.search).get("state");
@@ -4392,6 +4452,8 @@ function showTitle(parked = false) {
 
 function hideTitle() {
     titleScreen.hidden = true;
+    document.body.classList.remove("on-title");
+    refreshJumpLive();
     resumeCountdown(); // a parked clock picks up where the title paused it
 }
 
@@ -4401,7 +4463,7 @@ function openPanel(btnId) {
     closeAllPanels();
     panel.hidden = false;
     btn.setAttribute("aria-expanded", "true");
-    if (panel.id === "history-panel") renderHistoryList();
+    if (panel.id === "history-panel") renderHistoryList(true); // opens at the current line
     if (panel.id === "threads-panel") renderThreadsList();
     if (panel.id === "save-panel") renderSaveSlots();
     if (panel.id === "stats-panel") renderStats();
@@ -4424,6 +4486,7 @@ function initControls() {
         ["btn-save", "save-panel"],
         ["btn-stats", "stats-panel"],
         ["btn-settings", "settings-panel"],
+        ["btn-more", "more-menu"], // the ⋯ overflow holding Threads and Share (4.22)
     ];
 
     for (const [btnId, panelId] of toggles) {
@@ -4594,6 +4657,8 @@ function initControls() {
     autoReadInput.addEventListener("change", () => {
         settings.autoRead = autoReadInput.checked;
         writeStore(SETTINGS_KEY, settings);
+        // a line already waiting for a click starts the beat from there (4.22)
+        if (settings.autoRead) wakeLineParks();
     });
 
     const timedInput = document.getElementById("set-timed-choices");
@@ -4603,6 +4668,30 @@ function initControls() {
         writeStore(SETTINGS_KEY, settings);
         // the kill-switch cancels a clock already running (design 4.5)
         if (!settings.timedChoices) cancelCountdown();
+    });
+
+    // choice layout (design 4.22): two body classes, one loop guard
+    const compactInput = document.getElementById("set-compact-choices");
+    compactInput.checked = settings.compactChoices;
+    compactInput.addEventListener("change", () => {
+        settings.compactChoices = compactInput.checked;
+        document.body.classList.toggle("compact-choices", settings.compactChoices);
+        writeStore(SETTINGS_KEY, settings);
+    });
+
+    const instantInput = document.getElementById("set-instant-choices");
+    instantInput.checked = settings.instantChoices;
+    instantInput.addEventListener("change", () => {
+        settings.instantChoices = instantInput.checked;
+        writeStore(SETTINGS_KEY, settings);
+    });
+
+    const wideInput = document.getElementById("set-wide-choices");
+    wideInput.checked = settings.wideChoices;
+    wideInput.addEventListener("change", () => {
+        settings.wideChoices = wideInput.checked;
+        document.body.classList.toggle("wide-choices", settings.wideChoices);
+        writeStore(SETTINGS_KEY, settings);
     });
 
     // design 4.9: the row exists only for a story that ships translations
@@ -4639,6 +4728,9 @@ const settings = {
     timedChoices: true, // countdown kill-switch, on unless turned off (4.5)
     fontSize: 100, // story text as a percent of its base size (design 4.6)
     lang: null, // the reader's language choice, source language when null (4.9)
+    compactChoices: false, // tighter choice blocks (design 4.22)
+    instantChoices: false, // choices append in one pass, no stagger (4.22)
+    wideChoices: false, // choices break out of the text column (4.22)
 };
 
 // Start the rendering of the story plz

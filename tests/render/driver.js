@@ -1445,7 +1445,7 @@ await clickChoice("What about when I end the story");
             ck("p3c: the recap says the run finished",
                /finished "Chain end"/.test(recap), recap);
             ck("p3c: the recap lists the route chapters",
-               /Route: Alpha > Beta/.test(recap), recap);
+               /Route: .*Alpha > Beta/.test(recap), recap);
         }
 
         // design 4.6: an /input line asks once and keeps its answer across a
@@ -2421,6 +2421,9 @@ await clickChoice("What about when I end the story");
 
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
+            ck("textbox: start menu choices stagger in",
+               document.querySelectorAll(".story-choice").length < 5,
+               String(document.querySelectorAll(".story-choice").length));
             await wait(1500);
             ck("textbox: the start menu draws in book mode", !boxed());
 
@@ -2447,8 +2450,46 @@ await clickChoice("What about when I end the story");
             ck("textbox: the box carries the shared menu",
                activeLabels().length > 20, String(activeLabels().length));
 
+            // auto reading (4.22): back out, then re-enter with it on - the
+            // parks release on their own beat, with no clicks at all. Back
+            // walks line by line, so keep going until the box drops
+            settings.autoRead = true;
+            for (let i = 0; i < 30 && boxed(); i++) {
+                $("btn-back").click();
+                await wait(250);
+            }
+            await waitFor(() => !!document.querySelector(".story-choice:not([disabled])"));
+            await clickChoice("How do I switch between the book and a classic textbox");
+            await waitFor(() => lines() >= 3);
+            ck("textbox: auto reading steps the box without clicks",
+               lines() >= 3, String(lines()));
+            ck("textbox: auto reading keeps the box", boxed(), String(boxed()));
+            // switching it off parks the line again, waiting for a click
+            settings.autoRead = false;
+            cancelAutoAdvance();
+            const held = lines();
+            await wait(1800); // well past one beat (autoDelay is 1000ms)
+            ck("textbox: auto reading off parks the line for a click",
+               lines() === held, `${held} -> ${lines()}`);
+            press();
+            await wait(400);
+            ck("textbox: the click lands the next line",
+               lines() === held + 1, String(lines()));
+            await advanceTo(6);
+            await waitFor(() => !!document.querySelector(".story-choice:not([disabled])"));
+
             await clickChoice("How can I change the text speed");
             ck("textbox: leaving the node drops the box", !boxed());
+
+            // instant choices (4.22): Back re-renders the shared menu in one
+            // pass - staggered, the first poll would still be arriving
+            settings.instantChoices = true;
+            $("btn-back").click();
+            for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
+            ck("textbox: instant choices land together",
+               document.querySelectorAll(".story-choice").length >= 10,
+               String(document.querySelectorAll(".story-choice").length));
+            settings.instantChoices = false;
         }
 
         window.addEventListener("load", async () => {
@@ -2661,6 +2702,16 @@ await clickChoice("What about when I end the story");
                 ck("back disabled on title", $("btn-back").disabled);
                 ck("no continue without a run", $("title-continue").hidden);
 
+                // the bar only keeps what can act without a run (4.22)
+                const runOnly = ["btn-back", "btn-rollback", "btn-history", "btn-skip",
+                                 "btn-save", "btn-share", "btn-title", "btn-more"];
+                ck("title bar hides the run-only buttons",
+                   runOnly.every(id => $(id).offsetParent === null),
+                   "visible: " + runOnly.filter(id => $(id).offsetParent !== null).join(","));
+                ck("title bar keeps Settings and Stats",
+                   $("btn-settings").offsetParent !== null && $("btn-stats").offsetParent !== null,
+                   `settings=${$("btn-settings").offsetParent !== null} stats=${$("btn-stats").offsetParent !== null}`);
+
                 // settings reachable from the title
                 $("title-settings").click();
                 await wait(100);
@@ -2678,6 +2729,29 @@ await clickChoice("What about when I end the story");
                 ck("title hidden after start", $("title-screen").hidden);
                 ck("story rendered", !!document.querySelector(".story-choice"));
                 ck("back starts disabled", $("btn-back").disabled);
+                ck("the run brings its buttons back",
+                   $("btn-skip").offsetParent !== null && $("btn-more").offsetParent !== null,
+                   `skip=${$("btn-skip").offsetParent !== null} more=${$("btn-more").offsetParent !== null}`);
+
+                // the ⋯ overflow holds the two controls that rarely need the
+                // bar (4.22); picking a menu entry opens its panel and
+                // closes the menu
+                $("btn-more").click();
+                await wait(100);
+                const menuOpened = !$("more-menu").hidden;
+                $("btn-more").click();
+                await wait(100);
+                ck("more menu opens and closes", menuOpened && $("more-menu").hidden,
+                   `opened=${menuOpened}`);
+                $("btn-more").click();
+                await wait(100);
+                $("btn-threads").click();
+                await wait(100);
+                ck("threads opens from the more menu",
+                   !$("threads-panel").hidden && $("more-menu").hidden,
+                   `threads=${!$("threads-panel").hidden} menu=${!$("more-menu").hidden}`);
+                $("btn-threads").click();
+                await wait(100);
 
                 // history panel
                 $("btn-history").click();
@@ -2686,6 +2760,28 @@ await clickChoice("What about when I end the story");
                 const items = $("history-list").children.length;
                 ck("history has entries", items > 0, "count=" + items);
                 ck("aria-expanded set", $("btn-history").getAttribute("aria-expanded") === "true");
+                ck("history groups under chapter headers",
+                   $("history-list").querySelectorAll(".history-head").length >= 1,
+                   String($("history-list").querySelectorAll(".history-head").length));
+                // this window is taller than the run, so squeeze the panel
+                // and inflate the rows until the list really scrolls - then
+                // the open-at-current and hold-still rules are observable (4.22)
+                $("history-list").style.fontSize = "1.5rem";
+                $("history-panel").style.maxHeight = "60px";
+                const historyGap = () =>
+                    $("history-panel").scrollHeight - $("history-panel").scrollTop
+                    - $("history-panel").clientHeight;
+                $("btn-history").click(); // close
+                await wait(50);
+                $("btn-history").click(); // reopen: opens at the current line
+                await wait(100);
+                ck("history opens at the current line", historyGap() < 40, String(historyGap()));
+                $("history-panel").scrollTop = 0;
+                refreshHistoryList();
+                ck("history holds still while reading upward",
+                   $("history-panel").scrollTop === 0, String($("history-panel").scrollTop));
+                $("history-panel").style.maxHeight = "";
+                $("history-list").style.fontSize = "";
                 $("btn-history").click();
                 ck("history panel closes", $("history-panel").hidden);
 
@@ -2750,6 +2846,34 @@ await clickChoice("What about when I end the story");
 
                     await forwardStep();
                     ck("forward restores the choice", !!document.querySelector(".story-choice"));
+
+                    // jump to the live line (4.22): away from the bottom the
+                    // button returns you; this window is taller than the run,
+                    // so stretch the page to make scrolling real. The reduced
+                    // motion rule gives every element a 0.01ms transition, and
+                    // those freeze in this driver, so cut the stretch free of it
+                    const stretchBox = $("story-container");
+                    stretchBox.style.transition = "none";
+                    stretchBox.style.setProperty("min-height", "4000px", "important");
+                    await wait(100);
+                    window.scrollTo(0, 0);
+                    // a follow still in flight from the draw would drag the view
+                    // back to the bottom; the browser fires scrollend after a
+                    // real scroll, so end it the same way here
+                    window.dispatchEvent(new Event("scrollend"));
+                    await wait(300);
+                    ck("jump-to-live appears when scrolled away",
+                       !$("jump-live").hidden, String($("jump-live").hidden));
+                    $("jump-live").click();
+                    await wait(500);
+                    const liveGap =
+                        document.body.scrollHeight - (window.scrollY + window.innerHeight);
+                    ck("jump-to-live returns to the bottom",
+                       $("jump-live").hidden && liveGap <= 120,
+                       `hidden=${$("jump-live").hidden} gap=${liveGap}`);
+                    stretchBox.style.removeProperty("min-height");
+                    stretchBox.style.removeProperty("transition");
+                    await wait(100);
 
                     // load the saved slot back
                     $("btn-save").click();
@@ -2827,6 +2951,23 @@ await clickChoice("What about when I end the story");
                 ck("high contrast applies", document.body.classList.contains("high-contrast"));
                 ck("settings persisted", !!localStorage.getItem("vn-template.settings.v2"));
                 $("set-high-contrast").click();
+
+                // choice layout rows (4.22): two body classes, one setting
+                $("set-compact-choices").click();
+                $("set-wide-choices").click();
+                $("set-instant-choices").click();
+                await wait(100);
+                ck("compact choices applies",
+                   document.body.classList.contains("compact-choices"),
+                   String(document.body.classList.contains("compact-choices")));
+                ck("wide choices applies",
+                   document.body.classList.contains("wide-choices"),
+                   String(document.body.classList.contains("wide-choices")));
+                ck("instant choices reads back", settings.instantChoices === true,
+                   String(settings.instantChoices));
+                $("set-compact-choices").click();
+                $("set-wide-choices").click();
+                $("set-instant-choices").click();
 
                 // escape closes
                 document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
