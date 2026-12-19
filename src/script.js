@@ -2590,6 +2590,7 @@ function newMarks() {
         pov: null,
         message: null,
         unsent: null,
+        sheet: null, // design 4.23: "letter" or "handwriting", the sheet it joins
     };
 }
 
@@ -2621,6 +2622,9 @@ function collectToken(token, ctx, lineIndex, marks) {
             else if (token.k === "pov" && marks.pov === null) marks.pov = token.v;
             else if (token.k === "message" && marks.message === null) marks.message = token.v;
             else if (token.k === "messageUnsent" && marks.unsent === null) marks.unsent = token.v;
+            else if ((token.k === "letter" || token.k === "handwriting") && marks.sheet === null) {
+                marks.sheet = token.k; // design 4.23: first marker of the line wins
+            }
             break;
     }
 }
@@ -2660,6 +2664,7 @@ async function drawInputValue(value, ctx) {
     ctx.lastmessageobj = null;
     ctx.lastmessagepov = null;
     ctx.messagetitle = null;
+    closeSheet(ctx); // the answer is plain prose, so it closes any sheet (4.23)
     ctx.lastpovcontainer = addNewLine(
         ctx.partpovcontainer || ctx.storyPart,
         storyLine,
@@ -2746,6 +2751,13 @@ async function renderInputEntry(token, ctx) {
     await drawInputValue(value, ctx);
 }
 
+// a paper sheet ends when a drawn line arrives without its marker (4.23);
+// the element stays in the view, only the grouping state resets
+function closeSheet(ctx) {
+    ctx.sheet = null;
+    ctx.sheetKind = null;
+}
+
 async function renderLineTokens(entry, ctx, lineIndex) {
     // a whole-line marker runs its command and emits no text
     if (entry.length === 1 && entry[0].t === "mk" && EXCLUSIVE_MARKERS.has(entry[0].k)) {
@@ -2791,9 +2803,34 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // captured before the reveal wraps the line's chars for the typewriter
     const lineHtml = storyLine.innerHTML;
 
-    // render as a message or not
+    // render as a message, a sheet line, or plain prose
     const foundmessagepov = marks.unsent || marks.message;
-    if (foundmessagepov) {
+    const sheetKind = foundmessagepov ? null : marks.sheet;
+    // any drawn line without the sheet marker ends the sheet: the same rule
+    // that ends a message thread, and a marker-only line draws nothing so it
+    // leaves the sheet open (design 4.23)
+    if (sheetKind !== ctx.sheetKind) closeSheet(ctx);
+    if (sheetKind) {
+        if (!ctx.sheet) {
+            ctx.sheet = document.createElement("div");
+            ctx.sheet.className = sheetKind;
+            ctx.sheet.appendChild(storyLine);
+            // inserted with its first line, so the entrance flourish runs
+            // once the sheet has anything to show
+            ctx.storyPart.appendChild(ctx.sheet);
+        } else {
+            ctx.sheet.appendChild(storyLine);
+        }
+        ctx.sheetKind = sheetKind;
+        // the sheet carries its own colour, so pov and message grouping both
+        // start over behind it (the message rule, mirrored)
+        ctx.messagescontainer = null;
+        ctx.lastmessageobj = null;
+        ctx.lastmessagepov = null;
+        ctx.messagetitle = null;
+        ctx.lastpovcontainer = null;
+        ctx.lastpov = null;
+    } else if (foundmessagepov) {
         if (!ctx.partmessagepov) ctx.partmessagepov = foundmessagepov;
         [ctx.messagescontainer, ctx.lastmessageobj, ctx.lastmessagepov] = formatMessage(
             ctx.storyPart,
@@ -2946,6 +2983,9 @@ async function renderText(nodeContainer, state, node, variant, nodeId, storyInde
         lastmessagepov: null,
         lastpov: null,
         lastpovcontainer: null,
+        // paper sheets (design 4.23): the open element and the kind that fills it
+        sheet: null,
+        sheetKind: null,
         // inline picks (design 1.3) and anchor landing (1.6) read these
         stepIndex: storyIndex,
         isCurrent,

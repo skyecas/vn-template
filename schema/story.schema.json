@@ -116,9 +116,9 @@
       "properties": {"t": {"const": "var"}, "name": {"type": "string"}}
     },
     "tokMk": {
-      "description": "marker record; pos/file/m ride along for sprite and asset markers (4.7)",
+      "description": "marker record; pos/file/m ride along for sprite and asset markers (4.7); a sheet marker (4.23) carries no v",
       "type": "object",
-      "required": ["t", "k", "v"],
+      "required": ["t", "k"],
       "additionalProperties": false,
       "properties": {
         "t": {"const": "mk"},
@@ -127,7 +127,14 @@
         "pos": {"type": "string"},
         "file": {"type": "string"},
         "m": {"type": "string"}
-      }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"k": {"enum": ["letter", "handwriting"]}}},
+          "then": {"not": {"required": ["v"]}},
+          "else": {"required": ["v"]}
+        }
+      ]
     },
     "tokIf": {
       "type": "object",

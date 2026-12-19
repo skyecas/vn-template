@@ -17,6 +17,10 @@ choices:
       to: title-meta
     - label: Pov without part metadata
       to: pov-nopov
+    - label: Letter sheet
+      to: sheet-letter
+    - label: Handwriting sheet
+      to: sheet-hand
     - label: Colours
       to: colour-test
     - label: Flags demo
@@ -89,6 +93,28 @@ choices:
 /pov narrator pov marker with no pov metadata
 a plain line in between
 /pov narrator a second pov line
+""",
+    "story/sheet-letter.md": """---
+choices:
+    - label: Back
+      to: colour-test
+---
+
+/letter The kettle is on and the door is bolted.
+
+/letter Nothing else moves tonight.
+
+the plain line that closes the sheet
+""",
+    "story/sheet-hand.md": """---
+choices:
+    - label: Back
+      to: colour-test
+---
+
+/handwriting remember the milk
+
+/handwriting and the blue coat
 """,
 }
 

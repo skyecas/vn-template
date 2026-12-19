@@ -711,6 +711,24 @@ Every node that draws also enters with a short fade and rise (`nodeTransitionTim
 default, `0` disables), unless the reader asked for reduced motion or the draw is a skip. See
 `story/voice-test.md`.
 
+## Letters and handwriting
+
+`/letter <text>` and `/handwriting <text>` dress prose as a document: the marker starts the line,
+one per line, and the text after it is ordinary prose with every inline rule intact. Text is
+required, so a bare `/letter` fails `unknown_markers` like any misspelling. Consecutive letter
+lines collect into one paper sheet and consecutive handwriting lines into one handwritten sheet;
+the next drawn line without the marker closes it, the same rule that ends a message thread.
+
+The letter sheet is a `--panel` card with a hairline border, a soft shadow and a hair of rotation,
+set in the story's own font so a themed story stays themed. The handwriting sheet wears the same
+footprint in `--hand-font` (`"Segoe Script", "Bradley Hand", "Chalkboard SE",
+"URW Chancery L", "Z003", cursive` by default)
+on ruled paper, rotated the other way; `theme.custom` in `config.yaml` overrides it like any
+other `--` var. Both sheets are `max-width: 70%` like a message bubble, animate once as they
+arrive at `nodeTransitionTime`, and reduced motion makes them instant. They are display only:
+no state, no config key, and history records their lines exactly as it does any other. See
+`story/letters-test.md` - the hub's "How do I show a letter or handwriting" entry.
+
 ## Presentation modes
 
 `presentation: textbox` in a node's front matter swaps the scrolling book for a classic
@@ -839,7 +857,8 @@ with no response yet it draws nothing - no text, no history entry, no rollback t
 Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
 
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
-`/effect reset`, `/weather`, `/sfx`, `/voice`, `/message-title`, `/input`, `/show`, `/expr`,
+`/effect reset`, `/weather`, `/sfx`, `/voice`, `/message-title`, `/letter`, `/handwriting`,
+`/input`, `/show`, `/expr`,
 `/hide`, `/move`, `/flip`, `/shake`, `/flash`, `/atmosphere`, `/atmosphere-mood`, `/accent`,
 `/accent-mood`, `/bars` and `/after`. Everything else is inline and can sit anywhere
 in the text, with the marker itself stripped out.
@@ -874,6 +893,8 @@ in the text, with the marker itself stripped out.
 | `/bars [on\|off]` | cinematic letterbox bars over the page; bare `/bars` is `on` |
 | `/after <n> <effect>` | queues the effect for `<n>` turns later; `/after clear` wipes the queue |
 | `/voice file` / `/voice none` | sets the blip later lines tap while they type; `none` stops it |
+| `/letter <text>` | a line of a letter; consecutive lines share one paper sheet (4.23) |
+| `/handwriting <text>` | a line of a handwritten note; consecutive lines share one sheet (4.23) |
 
 `fastest`, `faster`, `fast`, `slow`, `slower`, `slowest` are the named paces; their multipliers
 come from `paceMultipliers` in `config.yaml`.

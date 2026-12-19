@@ -378,6 +378,8 @@ number is needed later fails `expression`.
 | `/after <n> <effect>` | P17: queue one effect to apply `<n>` turns later (4.15) |
 | `/after clear` | P17: wipe every effect still queued (4.15) |
 | `/voice <file>` / `/voice none` | P4: set the typewriter blip for the lines that follow (4.8) |
+| `/letter <text>` | a line of a letter; consecutive lines share one paper sheet (4.23) |
+| `/handwriting <text>` | a line of a handwritten note; consecutive lines share one sheet (4.23) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
 | `[...]` | echo the choice-response in brackets (4.4); only as the whole line - anywhere else it is literal text |
@@ -2480,6 +2482,97 @@ them.
   reading steps and holds the box, off parks the line, the click lands, an
   instant menu lands together) to 20; pytest 222, generator 74 checks with
   the four baseline warnings, and static 151 all unchanged
+
+### 4.23 Letters and handwriting - prose on paper
+
+Two new line markers that dress prose as a document: `/letter` and
+`/handwriting`. Presentation only - no IR fields, no config keys, no
+frontmatter, and no new checks (the registry stays at 74). Both ride the
+line the way every line marker does: the marker starts the line, one per
+line, and the text after it is ordinary translatable prose.
+
+#### Syntax and grouping
+
+- `/letter <text>` - one line of a letter; `/handwriting <text>` - one line
+  of a handwritten note. Text is required: a bare `/letter` with nothing
+  after it is not the marker and fails `unknown_markers` like any other
+  misspelling
+- Consecutive letter lines collect into one `.letter` sheet, consecutive
+  handwriting lines into one `.handwriting` sheet; the next drawn line
+  without the marker closes the sheet, exactly the rule that ends a message
+  thread (marker-only lines that draw nothing leave the sheet open, and the
+  other marker closes it)
+- A sheet sits in the story part where a `.messages` block would, holds any
+  inline markup prose can (`{subs}`, emphasis, sequences), and its lines
+  keep `/voice`, pacing and the typewriter reveal unchanged; sheets render
+  inside the textbox like any block (4.21)
+
+#### Presentation
+
+- Letter: a paper card - `--panel` background, hairline border, soft shadow,
+  generous padding, a hair of rotation (-0.4deg) so it reads as a sheet laid
+  on the page; the story's own font carries the body, so a themed story
+  stays themed
+- Handwriting: the same footprint, but set in `--hand-font` (a new CSS var,
+  default `"Segoe Script", "Bradley Hand", "Chalkboard SE", "URW Chancery L",
+  "Z003", cursive` - the Ghostscript calligraphic faces cover the Linux box
+  that has none of the first three), ink
+  in `--text`, a faint ruled-line background and the opposite rotation
+  (+0.3deg); authors override it through the existing `custom:` block
+  (`4.18` already writes arbitrary `--` vars), so no theme key is added
+- Per-sheet width follows the bubble rule (`max-width: 70%`, alternating
+  margins) so a sheet never spans wider than a message would; `.unsent`
+  styling, POV colours and merge classes stay message-only
+
+#### Entrance flourish
+
+- A sheet that draws animates once as it appears: the letter unrolls
+  (fade in, drop, settle into its rotation) and the handwriting fades in
+  with a small settle, both one-shot at `--node-enter-dur` and the easing
+  the node transition uses
+- The reduced-motion rule flattens them to instant (0.01ms, iteration 1),
+  so no JS branch and no `motionReduced()` call; the typewriter keeps pacing
+  the lines inside the sheet as it does anywhere else
+- History records the line HTML exactly as today (4.4), so rollback and the
+  transcript show the text; the grouping and the flourish are draw-time
+  decoration, like the message merge classes
+
+#### Compiler and tooling
+
+- `patterns.py` gains `LETTER_PATTERN` / `HANDWRITING_PATTERN` (anchored,
+  text required) and both join `STRIPPABLE_MARKERS`, so `unknown_markers`
+  stays quiet; the lexer gets a whole-line branch next to `messageTitle`
+  emitting `{"t":"mk","k":"letter"}` plus the remainder as a literal token,
+  so the text flows through prose lint and `--translations` untouched; the
+  `tokMk` arm of `schema/story.schema.json` requires `v` for every marker
+  except the two sheet kinds, which carry none
+- No check rows: the start-line and one-per-line rules are inherent to the
+  whole-line branch, so `design.md` 4.1 and the README Checks line are
+  unchanged; `simulator.py` needs no edit - the kind rides a multi-token
+  line, so a headless walk already draws its text through the `lit` tokens
+  like any prose line, and its pov scan only ever reads `pov`, `message`
+  and `messageUnsent`, so the new kind passes it by
+
+#### Demo and docs
+
+- `story/letters-test.md` opens from the hub under Visuals and audio ("How
+  do I show a letter or handwriting"): a three-line letter (salutation,
+  body, signature in one sheet), a handwritten postscript, plain prose
+  between them to show the sheet closing, and a closing note that
+  `custom: --hand-font` swaps the hand
+- README: the marker table gains the two rows and the feature list gains
+  one line (stays under 20 non-empty lines); 1.6's marker table already
+  carries both rows
+
+#### Ship shape
+
+- Checks unchanged: registry 74, baseline warnings four, pytest 222
+- static +2 assertions over two new cases (each case also earns the
+  no-captured-errors and status-hidden guards, so the run moves 151 ->
+  157), with the two fixtures in `tests/render/fixtures.py`
+- Drivers unchanged (main 61, textbox 20, the rest as they stand); ruff,
+  deno and the generator stay as they are; the §7 screenshot pass covers
+  the new demo's two sheets
 
 ## 5. Feature phases
 

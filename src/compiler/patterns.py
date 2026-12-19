@@ -191,6 +191,11 @@ META_MESSAGE_PATTERN = re.compile(r"^\w+$")
 MESSAGE_TITLE_PATTERN = re.compile(r"^/message-title ([^/]+)$", re.IGNORECASE)
 META_MESSAGE_TITLE_PATTERN = re.compile(r"^.+$")
 
+# letters and handwriting (design 4.23): whole line, text required, so a bare
+# `/letter` matches nothing and falls through to unknown_markers
+LETTER_PATTERN = re.compile(r"^/letter (.+)$", re.IGNORECASE)
+HANDWRITING_PATTERN = re.compile(r"^/handwriting (.+)$", re.IGNORECASE)
+
 PAUSE_PATTERN = re.compile(r"^/pause \d+\s?(?:ms|s)$", re.IGNORECASE)
 
 BACKGROUND_EFFECTS_PATTERN = re.compile(

@@ -83,6 +83,8 @@ def main() -> int:
         "msg": f"?state={state(['msg-nopov'])}",
         "title": f"?state={state(['title-meta'])}",
         "povnop": f"?state={state(['pov-nopov'])}",
+        "letters": f"?state={state(['sheet-letter'])}",
+        "hands": f"?state={state(['sheet-hand'])}",
         "badvariant": f"?state={state(['colour-test'], [99])}",
         "hub": f"?state={state(['colour-test'])}",
         "arraystate": f"?state={raw([1, 2, 3])}",
@@ -204,6 +206,35 @@ def main() -> int:
     ck(
         "/pov without part metadata renders",
         "pov marker with no pov metadata" in body_text(docs["povnop"]),
+    )
+
+    # paper sheets (design 4.23): a run of marker lines shares one element
+    # and the next drawn line lands outside it
+    def sheet(doc: str, cls: str) -> str:
+        start = doc.find(f'<div class="{cls}"')
+        if start < 0:
+            return ""
+        depth = 0
+        for tag in re.finditer(r"<div\b|</div>", doc[start:]):
+            depth = depth + 1 if tag.group(0) != "</div>" else depth - 1
+            if depth == 0:
+                return doc[start : start + tag.end()]
+        return doc[start:]
+
+    letter_body = body_text(sheet(docs["letters"], "letter"))
+    ck(
+        "letter lines share one .letter sheet, the plain line closes it",
+        "The kettle is on" in letter_body
+        and "Nothing else moves tonight" in letter_body
+        and "closes the sheet" not in letter_body
+        and "closes the sheet" in body_text(docs["letters"]),
+        letter_body[:150],
+    )
+    hand_body = body_text(sheet(docs["hands"], "handwriting"))
+    ck(
+        "handwriting lines share one .handwriting sheet",
+        "remember the milk" in hand_body and "blue coat" in hand_body,
+        hand_body[:150],
     )
     ck(
         "stale variant index still renders",

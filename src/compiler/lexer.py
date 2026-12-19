@@ -32,9 +32,11 @@ from .patterns import (
     EXPR_PATTERN,
     FLASH_PATTERN,
     FLIP_PATTERN,
+    HANDWRITING_PATTERN,
     HIDE_PATTERN,
     IF_PATTERN,
     INPUT_PATTERN,
+    LETTER_PATTERN,
     MESSAGE_LINE_PATTERN,
     MESSAGE_TITLE_PATTERN,
     MESSAGE_UNSENT_PATTERN,
@@ -188,6 +190,12 @@ def lex_line(text: str) -> list[dict] | None:
         return [_mk("voice", match.group(1))]
     if match := MESSAGE_TITLE_PATTERN.match(stripped):
         return [_mk("messageTitle", match.group(1))]
+    # letters and handwriting (design 4.23): the marker opens a paper sheet
+    # and the rest of the line lexes as the prose that fills it
+    if match := LETTER_PATTERN.match(stripped):
+        return [{"t": "mk", "k": "letter"}, *lex_content(match.group(1))]
+    if match := HANDWRITING_PATTERN.match(stripped):
+        return [{"t": "mk", "k": "handwriting"}, *lex_content(match.group(1))]
     if match := ANCHOR_PATTERN.match(stripped):
         # invisible landing point for a choice's `at` (design 1.3/1.6)
         return [_mk("anchor", match.group(1))]

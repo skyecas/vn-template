@@ -11,6 +11,8 @@
     --toast: var(--bg);
     --radius: 8px;
     --font: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    /* the hand a /handwriting sheet is set in (design 4.23) */
+    --hand-font: "Segoe Script", "Bradley Hand", "Chalkboard SE", "URW Chancery L", "Z003", cursive;
     --ui-font: system-ui, -apple-system, "Segoe UI", sans-serif;
     --max-text-width: 700px;
     --scene-padding: 2rem;
@@ -529,6 +531,80 @@ body.wide-choices {
     }
     90% {
         transform: translateX(-50%) translateY(-0.2em);
+    }
+}
+
+/* letters and handwriting (design 4.23): a paper sheet in the story flow,
+   grouped from the run of marker lines that wrote it */
+
+.letter,
+.handwriting {
+    box-sizing: border-box;
+    /* the bubble's width rule, so a sheet never spans wider than a message */
+    max-width: 70%;
+    margin: 0 2em 1em;
+    padding: 1.2em 1.5em;
+    color: inherit;
+    text-align: left;
+    position: relative;
+}
+
+/* a sheet carries its own lines: the story's spacing rhythm belongs to the
+   page, and the handwriting's rules need the line height to stay exact */
+.letter .story-line,
+.handwriting .story-line {
+    margin-bottom: 0;
+}
+
+.letter {
+    background: var(--panel);
+    border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+    border-radius: 3px;
+    box-shadow: 0 12px 26px color-mix(in srgb, #000 32%, transparent);
+    /* a hair of rotation: a sheet laid on the page */
+    transform: rotate(-0.4deg);
+    animation: letter-in var(--node-enter-dur, 400ms) ease both;
+}
+@keyframes letter-in {
+    from {
+        opacity: 0;
+        transform: translateY(-0.75rem) rotate(-3deg);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) rotate(-0.4deg);
+    }
+}
+
+.handwriting {
+    font-family: var(--hand-font);
+    color: var(--text);
+    /* ruled paper: one line under every text line, the first rule clearing
+       the padding so the text sits between rules */
+    background:
+        repeating-linear-gradient(
+            to bottom,
+            transparent 0,
+            transparent calc(1.65em - 1px),
+            color-mix(in srgb, var(--text) 22%, transparent) calc(1.65em - 1px),
+            color-mix(in srgb, var(--text) 22%, transparent) 1.65em
+        )
+        var(--panel);
+    border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+    border-radius: 3px;
+    box-shadow: 0 10px 22px color-mix(in srgb, #000 28%, transparent);
+    padding: 1.65em 1.5em 0.6em;
+    transform: rotate(0.3deg);
+    animation: hand-in var(--node-enter-dur, 400ms) ease both;
+}
+@keyframes hand-in {
+    from {
+        opacity: 0;
+        transform: translateY(0.35rem) rotate(0.3deg);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) rotate(0.3deg);
     }
 }
 

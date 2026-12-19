@@ -34,9 +34,11 @@ from .patterns import (
     EXPR_PATTERN,
     FLASH_PATTERN,
     FLIP_PATTERN,
+    HANDWRITING_PATTERN,
     HEX_COLOURS,
     HIDE_PATTERN,
     INPUT_PATTERN,
+    LETTER_PATTERN,
     MESSAGE_PATTERN,
     MESSAGE_TITLE_PATTERN,
     META_COLOUR_PATTERN,
@@ -350,6 +352,8 @@ STRIPPABLE_MARKERS = [
     POV_PATTERN,
     MESSAGE_PATTERN,
     MESSAGE_TITLE_PATTERN,
+    LETTER_PATTERN,
+    HANDWRITING_PATTERN,
     PAUSE_PATTERN,
     WEATHER_PATTERN,
     SFX_PATTERN,
@@ -441,6 +445,11 @@ def prose_lint(parts: dict[str, NodeIR]) -> list[str]:
         for part in path.variants:
             for index, (line_no, raw) in enumerate(part.src):
                 stripped = raw.strip()
+                # a sheet marker hands its text to the lint (design 4.23)
+                for pattern in (LETTER_PATTERN, HANDWRITING_PATTERN):
+                    if marked := pattern.match(stripped):
+                        stripped = marked.group(1)
+                        break
                 if not stripped or stripped.startswith(("/", "\\")):
                     continue
                 where = _located(part, index, line_no)

@@ -24,6 +24,8 @@ choices:
       to: pov-test
     - label: How can I show messages between people
       to: messages-test
+    - label: How do I show a letter or handwriting
+      to: letters-test
     - label: How can I visually show the weather at that time
       to: weather-test
     - label: How can I add extra background effects
