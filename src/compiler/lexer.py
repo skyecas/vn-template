@@ -16,6 +16,7 @@ from .patterns import (
     ACCENT_PATTERN,
     AFTER_CLEAR_PATTERN,
     AFTER_PATTERN,
+    AMBIENCE_PATTERN,
     ANCHOR_PATTERN,
     ATMOSPHERE_MOOD_PATTERN,
     ATMOSPHERE_PATTERN,
@@ -188,6 +189,9 @@ def lex_line(text: str) -> list[dict] | None:
     if match := VOICE_PATTERN.match(stripped):
         # design 4.8: display state, the reader's current typewriter blip
         return [_mk("voice", match.group(1))]
+    if match := AMBIENCE_PATTERN.match(stripped):
+        # design 4.24: the sound bed that outlives the node it started in
+        return [_mk("ambience", match.group(1))]
     if match := MESSAGE_TITLE_PATTERN.match(stripped):
         return [_mk("messageTitle", match.group(1))]
     # letters and handwriting (design 4.23): the marker opens a paper sheet

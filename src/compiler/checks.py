@@ -18,6 +18,7 @@ from .patterns import (
     ACCENT_PATTERN,
     AFTER_CLEAR_PATTERN,
     AFTER_PATTERN,
+    AMBIENCE_PATTERN,
     ANCHOR_PATTERN,
     ATMOSPHERE_MOOD_PATTERN,
     ATMOSPHERE_PATTERN,
@@ -358,6 +359,7 @@ STRIPPABLE_MARKERS = [
     WEATHER_PATTERN,
     SFX_PATTERN,
     VOICE_PATTERN,
+    AMBIENCE_PATTERN,
     BACKGROUND_EFFECTS_PATTERN,
     CONDITIONAL_STRIP_PATTERN,
     EFFECT_LINE_STRIP,
@@ -2088,6 +2090,19 @@ def missing_voice(parts: dict[str, NodeIR]) -> list[VariantIR]:
         for part in path.variants:
             for line in part.text.splitlines():
                 for name in VOICE_PATTERN.findall(line.strip()):
+                    if _asset_missing(name, "audio"):
+                        nodes.append(part)
+                        break
+    return nodes
+
+
+def missing_ambience(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """a /ambience naming no audio file behind it (design 4.24)"""
+    nodes = []
+    for path in parts.values():
+        for part in path.variants:
+            for line in part.text.splitlines():
+                for name in AMBIENCE_PATTERN.findall(line.strip()):
                     if _asset_missing(name, "audio"):
                         nodes.append(part)
                         break

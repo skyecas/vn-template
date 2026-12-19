@@ -37,6 +37,7 @@ EXCLUSIVE_MARKERS = {
     "background",
     "weather",
     "sfx",
+    "ambience",
     "messageTitle",
     "anchor",
     "show",

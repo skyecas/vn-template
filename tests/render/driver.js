@@ -631,15 +631,35 @@
             ck("media: sfx line consumed",
                !storyText().includes("/sfx"), storyText());
 
+            // design 4.24: the ambience bed starts with the node
+            ck("media: ambience bed started",
+               ambienceName === "demo-loop.wav", String(ambienceName));
+
             await clickChoice("Look closer");
             ck("media: image cleared by none",
                img.style.opacity === "0" || !(img.style.backgroundImage || "").includes("room.png"),
                `opacity=${img.style.opacity} bg=${img.style.backgroundImage}`);
             ck("media: music cleared by none", musicName === null, String(musicName));
 
+            // the bed is line state: it carries across the node change the
+            // music frontmatter just cleared (4.24)
+            ck("media: bed persists while music clears",
+               ambienceName === "demo-loop.wav" && musicName === null,
+               `ambience=${ambienceName} music=${musicName}`);
+
             await clickChoice("Back");
             ck("media: image returns on back",
                (img.style.backgroundImage || "").includes("room.png"), img.style.backgroundImage);
+            ck("media: bed survives the round trip",
+               ambienceName === "demo-loop.wav", String(ambienceName));
+
+            // the porch node's /ambience none stops the bed again
+            const stepped = await clickChoice("Step out");
+            await waitFor(() => ambienceName === null, 60);
+            ck("media: /ambience none stops the bed",
+               ambienceName === null,
+               `stepped=${stepped} ambience=${ambienceName} `
+               + `path=${(currentState.path || []).join(">")}`);
         }
 
         // persistent meta: unlock grant + toast, then title-screen gallery
@@ -830,7 +850,10 @@ ck("extras: gallery page landed",
                storyText().includes("Achievements are persistent badges"));
 
             let btn = null;
-            for (let i = 0; i < 80 && !btn; i++) {
+            // the gallery's whole menu fades in as one batch at choiceSpeed
+            // before any button enables, so this window scales with the hub's
+            // size (42 entries ~= 23s of virtual time)
+            for (let i = 0; i < 160 && !btn; i++) {
                 btn = [...document.querySelectorAll(".story-choice")]
                     .find(b => b.textContent === "Claim the demo badge" && !b.disabled);
                 if (!btn) await wait(250);

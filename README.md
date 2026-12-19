@@ -711,6 +711,18 @@ Every node that draws also enters with a short fade and rise (`nodeTransitionTim
 default, `0` disables), unless the reader asked for reduced motion or the draw is a skip. See
 `story/voice-test.md`.
 
+## Ambience
+
+`/ambience <file>` starts a second looping layer under the node's music: the marker sits alone on
+its line, names a file in `src/audio/` (the same rules as `/sfx`), and the bed keeps playing
+across nodes until another `/ambience` changes it. `/ambience none` stops it; `reset` and `clear`
+are the same stop words `/voice` uses. It shares the music volume slider and mute, crossfades on
+a swap the way the two music tracks do, and dies with the view: `clearView` silences it, so a
+reload, the browser Back button or a shared link starts silent and the replayed markers rebuild
+the bed exactly as they rebuild the weather. A file that is not there fails the build
+(`missing_ambience`). Headless CI never hears any of it - the media driver asserts the layer
+starts, persists onto the next node and stops on `none`. See `story/ambience-test.md`.
+
 ## Letters and handwriting
 
 `/letter <text>` and `/handwriting <text>` dress prose as a document: the marker starts the line,
@@ -857,8 +869,8 @@ with no response yet it draws nothing - no text, no history entry, no rollback t
 Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
 
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
-`/effect reset`, `/weather`, `/sfx`, `/voice`, `/message-title`, `/letter`, `/handwriting`,
-`/input`, `/show`, `/expr`,
+`/effect reset`, `/weather`, `/sfx`, `/ambience`, `/voice`, `/message-title`, `/letter`,
+`/handwriting`, `/input`, `/show`, `/expr`,
 `/hide`, `/move`, `/flip`, `/shake`, `/flash`, `/atmosphere`, `/atmosphere-mood`, `/accent`,
 `/accent-mood`, `/bars` and `/after`. Everything else is inline and can sit anywhere
 in the text, with the marker itself stripped out.
@@ -879,6 +891,7 @@ in the text, with the marker itself stripped out.
 | `/bounce` `/blink` `/glow` `/wave` | animation applied to the line; several can be combined |
 | `/rain` `/snow` `/fog` `/fireflies` `/sunny` | weather effect; `/clear` or `/none` stops it |
 | `/sfx name` | plays `src/audio/name` once; line must contain nothing else |
+| `/ambience name` | loops `src/audio/name` as a sound bed under the music; `/ambience none` stops it |
 | `/show name@left` | puts a sprite from `src/sprites/` on the stage; slot is `left`, `center` or `right` |
 | `/expr name@happy` | changes that sprite's picture to `name-happy.ext`; no `@expr` returns to `name.ext` |
 | `/hide name` / `/hide all` | takes a sprite, or the whole stage, off screen |
@@ -1012,7 +1025,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 74 checks over the story. Failures (❌) stop generation and
+`python3 src/generate_story.py` runs 75 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages

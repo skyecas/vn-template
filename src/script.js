@@ -2245,6 +2245,10 @@ function screenFlash(colour) {
 const bgmTracks = [new Audio(), new Audio()];
 let bgmIndex = 0;
 let musicName = null;
+// a second pair for the ambience bed (design 4.24): one crossfade, one bus
+const ambTracks = [new Audio(), new Audio()];
+let ambIndex = 0;
+let ambienceName = null;
 const sfxCache = new Map();
 
 // values that mean "turn it off" rather than naming a file (patterns.CLEAR_VALUES)
@@ -2403,6 +2407,7 @@ function applySceneKeys(variant, state) {
 }
 
 for (const track of bgmTracks) track.loop = true;
+for (const track of ambTracks) track.loop = true;
 
 // setInterval rather than rAF: the story flow never waits on this, and a
 // fade that depends on frames stalling would leave the volume wherever it was
@@ -2455,6 +2460,36 @@ function stopMusic() {
     for (const track of bgmTracks) fadeAudio(track, 0, 300, () => track.pause());
 }
 
+// the sound bed (design 4.24): line state like /weather, crossfaded like
+// music; stop words fade it out, anything else starts or swaps it
+function updateAmbience(track) {
+    if (!track) return; // no word on this line: keep the bed that is there
+    if (track === ambienceName) return;
+
+    const outgoing = ambTracks[ambIndex];
+    fadeAudio(outgoing, 0, 400, () => outgoing.pause());
+
+    if (CLEAR_VALUES.has(track.toLowerCase())) {
+        ambienceName = null;
+        return;
+    }
+
+    ambienceName = track;
+    ambIndex = 1 - ambIndex;
+    const incoming = ambTracks[ambIndex];
+    incoming.src = `audio/${track}`;
+    incoming.volume = 0;
+    // the same autoplay bargain as music: a shared link may not have a
+    // gesture yet, so this is allowed to fail quietly
+    incoming.play().catch(() => {});
+    fadeAudio(incoming, musicVolume(), 400);
+}
+
+function stopAmbience() {
+    ambienceName = null;
+    for (const track of ambTracks) fadeAudio(track, 0, 300, () => track.pause());
+}
+
 function playSfx(name) {
     let el = sfxCache.get(name);
     if (!el) {
@@ -2494,9 +2529,10 @@ function updateEffect(effectType, value) {
 
 // whole-line markers the lexer keeps exclusive: they never emit text
 const EXCLUSIVE_MARKERS = new Set([
-    "pause", "focus", "effectReset", "background", "weather", "sfx", "messageTitle",
-    "anchor", "show", "expr", "hide", "voice", "move", "flip", "shake", "flash",
-    "atmosphere", "atmosphereMood", "accent", "accentMood", "bars",
+    "pause", "focus", "effectReset", "background", "weather", "sfx", "ambience",
+    "messageTitle", "anchor", "show", "expr", "hide", "voice", "move", "flip",
+    "shake", "flash", "atmosphere", "atmosphereMood", "accent", "accentMood",
+    "bars",
 ]);
 
 async function runMarker(token, ctx) {
@@ -2521,6 +2557,9 @@ async function runMarker(token, ctx) {
             break;
         case "sfx":
             playSfx(token.v);
+            break;
+        case "ambience":
+            updateAmbience(token.v);
             break;
         case "voice":
             // "none" (and its synonyms) turn the blip off again
@@ -3663,6 +3702,7 @@ function clearView() {
     document.body.style.background = config.backgroundColour || "#111";
     storyContainer.style.color = config.textColour || "#eee";
     weatherCanvas.className = "";
+    stopAmbience(); // the bed is line state: the wiped run rebuilds it (4.24)
     effectOverlay.style.setProperty("--focus-size", "105%");
     // the scene look dies with the wiped run too (design 4.14)
     atmosphere = null;
@@ -4076,7 +4116,7 @@ function applySettings() {
     document.body.classList.toggle("compact-choices", settings.compactChoices);
     document.body.classList.toggle("wide-choices", settings.wideChoices);
     applyFontScale();
-    for (const track of bgmTracks) track.volume = musicVolume();
+    for (const track of [...bgmTracks, ...ambTracks]) track.volume = musicVolume();
 }
 
 // jump-to-step (design 4.4): an entry names the step it was drawn in, and
@@ -4680,7 +4720,9 @@ function initControls() {
     volumeInput.addEventListener("input", () => {
         settings.volume = Number(volumeInput.value) / 100;
         volumeOut.textContent = `${volumeInput.value}%`;
-        if (!settings.muted) for (const track of bgmTracks) track.volume = settings.volume;
+        if (!settings.muted) {
+            for (const track of [...bgmTracks, ...ambTracks]) track.volume = settings.volume;
+        }
         writeStore(SETTINGS_KEY, settings);
     });
 
@@ -4688,7 +4730,7 @@ function initControls() {
     muteInput.checked = settings.muted;
     muteInput.addEventListener("change", () => {
         settings.muted = muteInput.checked;
-        for (const track of bgmTracks) track.volume = musicVolume();
+        for (const track of [...bgmTracks, ...ambTracks]) track.volume = musicVolume();
         writeStore(SETTINGS_KEY, settings);
     });
 

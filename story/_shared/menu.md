@@ -34,6 +34,8 @@ choices:
       to: images-test
     - label: How can I play music and sound effects
       to: audio-test
+    - label: How do I add a sound bed
+      to: ambience-test
     - label: How do I put characters on the screen
       to: sprites-test
     - label: How do I juice up sprites

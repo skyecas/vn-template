@@ -12,6 +12,7 @@ from compiler.checks import (
     background_effect_markers,
     colour_markers,
     colour_metadata,
+    missing_ambience,
     pause_markers,
     sfx_markers,
     weather_markers,
@@ -76,6 +77,20 @@ def test_valid_markers_report_nothing(build_parts) -> None:
         sfx_markers,
     ):
         assert check(parts) == [], check.__name__
+
+
+def test_missing_ambience_names_the_file(build_parts, tmp_path) -> None:
+    audio = tmp_path / "src" / "audio"
+    audio.mkdir(parents=True)
+    (audio / "here.wav").write_bytes(b"")
+    parts = build_parts(
+        {
+            "alpha.md": PART.format("/ambience here.wav\n/ambience none"),
+            "beta.md": "---\nrevisit: false\n---\n\n/ambience nope.wav\nEnd.\n",
+        }
+    )
+    # the present file and the stop word pass; only the absent one is flagged
+    assert [hit.pathname for hit in missing_ambience(parts)] == ["beta"]
 
 
 def test_the_chain_is_dropped_when_the_line_is_the_parts_own(build_parts) -> None:

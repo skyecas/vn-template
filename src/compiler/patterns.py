@@ -212,6 +212,9 @@ SFX_PATTERN = re.compile(r"^/sfx ([\w.-]+)$", re.IGNORECASE)
 # the typewriter blip the following lines tap while they type (design 4.8)
 VOICE_PATTERN = re.compile(r"^/voice ([\w.-]+)$", re.IGNORECASE)
 
+# a looping sound bed under the music, set from a line (design 4.24)
+AMBIENCE_PATTERN = re.compile(r"^/ambience ([\w.-]+)$", re.IGNORECASE)
+
 # line-only structural markers for /if blocks
 IF_PATTERN = re.compile(r"^/if\s+(.+)$", re.IGNORECASE)
 ELSE_PATTERN = re.compile(r"^/else$", re.IGNORECASE)

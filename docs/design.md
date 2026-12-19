@@ -380,6 +380,7 @@ number is needed later fails `expression`.
 | `/voice <file>` / `/voice none` | P4: set the typewriter blip for the lines that follow (4.8) |
 | `/letter <text>` | a line of a letter; consecutive lines share one paper sheet (4.23) |
 | `/handwriting <text>` | a line of a handwritten note; consecutive lines share one sheet (4.23) |
+| `/ambience <file>` / `/ambience none` | loop `src/audio/<file>` as a sound bed under the music until changed or cleared (4.24) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
 | `[...]` | echo the choice-response in brackets (4.4); only as the whole line - anywhere else it is literal text |
@@ -844,8 +845,8 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `expression` | error | a name used in arithmetic that the story writes as a string, a bool or a list, at a condition site or inside an effect's expression (4.16) |
 | `prose_lint` | error | a repeated word ("many many") or a double space inside a prose line; marker, blank and comment lines are not prose |
 
-The registry holds **74 checks** today - the generator prints each one as
-`index/74` against that list, and the README's Checks line says the same.
+The registry holds **75 checks** today - the generator prints each one as
+`index/75` against that list, and the README's Checks line says the same.
 Every per-wave count written elsewhere here (`64` at P7, `66` through P11)
 is that wave's total, not today's.
 
@@ -2573,6 +2574,99 @@ line, and the text after it is ordinary translatable prose.
 - Drivers unchanged (main 61, textbox 20, the rest as they stand); ruff,
   deno and the generator stay as they are; the §7 screenshot pass covers
   the new demo's two sheets
+
+### 4.24 Ambience - a sound bed under the music
+
+A second looping audio layer, started from a line the way `/weather` is
+started: `/ambience rain.wav` begins or swaps the bed, `/ambience none`
+stops it. Music keeps its frontmatter role (one track chosen per node);
+ambience is the reader's rain, wind or room-tone that outlives the node it
+started in. No IR fields beyond the marker token and no config keys; one
+new check takes the registry from 74 to 75.
+
+#### Syntax and semantics
+
+- `/ambience <file>` - exclusive line, the whole 1.6 family rule: alone on
+  its line, one per line, must start it; loops `src/audio/<file>` as the
+  ambience layer
+- `/ambience none` stops it; `reset` and `clear` are the same stop words
+  (`CLEAR_VALUES`, the family `/voice` and frontmatter `music:` already
+  speak)
+- The bed is line state like `/weather`: it carries across nodes until
+  another `/ambience` changes it, survives ordinary choices, and dies with
+  the view - `clearView()` stops it, so a reload, the browser Back button,
+  a save restore and a shared link start silent and the replayed markers
+  rebuild the bed exactly as they rebuild the weather (`runMarker` runs on
+  every draw, live or replay; `liveRender` only silences meta grants)
+- One audio bus for the reader: the bed shares `musicVolume()` and the
+  music slider, crossfades over 400ms through `fadeAudio` on a swap, and
+  its `play()` is allowed to fail quietly before a gesture, like music's
+  and `/sfx`'s
+
+#### Compiler and tooling
+
+- `patterns.py` gains `AMBIENCE_PATTERN` (`^/ambience ([\w.-]+)$`,
+  anchored, the file name required) and it joins `STRIPPABLE_MARKERS`, so
+  `unknown_markers` stays quiet on a well-formed line; the lexer gets a
+  whole-line branch next to `/voice` emitting
+  `{"t":"mk","k":"ambience","v":<file>}` - a plain `tokMk`, so
+  `schema/story.schema.json` needs no edit (the 4.23 arm already requires
+  `v` for every non-sheet marker)
+- One check: `missing_ambience` (`src/audio/<file>` must exist, folder
+  escapes refused, stop words skip), the `missing_voice` shape; registry
+  74 -> 75, so the 4.1 sentence and the README's Checks line both say 75.
+  Placement rides `unknown_markers` exactly as `/voice`'s does - the
+  anchored pattern fails to strip a bare `/ambience`, trailing text or a
+  mid-line marker, so the sweep reports it - and a `commands_in_text`
+  row would be dead code for an anchored pattern, so none is added
+- `simulator.py` gains `ambience` in its `EXCLUSIVE_MARKERS` copy and
+  `script.js`'s own set gains it too - the line draws nothing, same as
+  `/sfx`, and the two lists stay in step
+
+#### Runtime
+
+- `runMarker` gets `case "ambience": updateAmbience(token.v)` beside
+  `/sfx`; `updateAmbience` mirrors `updateMusic`: a second pair of looping
+  `<audio>` elements crossfading through `fadeAudio`, keyed by
+  `ambienceName` so redrawing the same marker is a no-op, stop words
+  fading the pair out and nulling the name
+- `clearView()` calls `stopAmbience()` next to the weather wipe;
+  `resetStory` needs no separate stop because it clears first (music needs
+  its own because clearView deliberately leaves the node's track playing)
+
+#### Demo and docs
+
+- `story/ambience-test.md` opens from the hub under Visuals and audio ("How
+  do I add a sound bed"): starts `demo-loop.wav`, explains the
+  cross-node persistence and the stop words, stops it again
+- README: a `## Ambience` section near the voice docs (under 20 non-empty
+  lines), a marker-table row, and `/ambience` in the line-wide markers
+  list; the Checks line moves to 75
+- `tests/render/fixtures.py`: the media driver's nodes gain the marker -
+  `media-demo` starts `demo-loop.wav` (and turns `revisit: true`, without
+  which the revisit gate hides every choice that points back at it and the
+  driver's round trip silently never happened), `media-zoom` deliberately
+  carries no marker so the bed's persistence across a node change is
+  observable while `music: none` clears the other layer, and a new
+  non-end `media-porch` carries `/ambience none` (an `end` node draws none
+  of its lines, so `media-out` cannot host the stop line)
+
+#### Ship shape
+
+- Registry 75 (the 4.1 sentence and the README Checks line move with it),
+  baseline warnings four; pytest 222 -> 223 (one missing-file test that
+  creates its `src/audio` file in the test's tmp dir, with the stop word
+  and a present file passing in the same test)
+- static unchanged at 157 (audio has no DOM to assert); the media driver
+  moves 10 -> 14: bed started, bed persists while music clears, bed
+  survives the round trip Back, `/ambience none` stops it on the porch
+- The extras driver's claim window widens 80 -> 160 polls: the hub entry
+  adds one button to every `choices_from` page, buttons enable only after
+  the whole menu finishes its `choiceSpeed` stagger, and the gallery page
+  (claim + 41 menu entries) had been clearing its fixed 20s window by
+  under a second
+- ruff, deno and the generator stay as they are; nothing new for the §7
+  screenshot pass (no visual change)
 
 ## 5. Feature phases
 

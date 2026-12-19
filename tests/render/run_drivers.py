@@ -24,7 +24,7 @@ from harness import BUILD, find_browser, require_build, served
 DRIVERS = {
     "main": 61,
     "flags": 10,
-    "media": 10,
+    "media": 14,
     "next": 12,
     "tunnel": 15,
     "inline": 20,

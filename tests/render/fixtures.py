@@ -143,18 +143,21 @@ def silent_wav(seconds: float = 0.2) -> bytes:
 # image background, looping music and an inline sfx marker
 MEDIA_FIXTURES = {
     "story/media-demo.md": """---
-revisit: false
+revisit: true
 image: room.png
 music: theme.wav
 choices:
     - label: Look closer
       to: media-zoom
+    - label: Step out
+      to: media-porch
     - label: Leave
       to: media-out
 ---
 
 You step into the room.
 /sfx door.wav
+/ambience demo-loop.wav
 """,
     "story/media-zoom.md": """---
 revisit: false
@@ -166,6 +169,16 @@ choices:
 ---
 
 A faded photograph sits on the desk.
+""",
+    "story/media-porch.md": """---
+revisit: false
+choices:
+    - label: Back inside
+      to: media-demo
+---
+
+You step onto the porch and let the room go quiet.
+/ambience none
 """,
     "story/media-out.md": """---
 end: true
