@@ -2435,9 +2435,12 @@ them.
   button in one pass and enable them as a group; the CSS fade is untouched,
   so they still arrive as a soft block rather than a pop
 - Wide (`body.wide-choices`) breaks the choice block out of the 700px text
-  column to `min(100vw - 4rem, 96rem)` centred on the viewport, book mode
-  only (the box already spans); `overflow-x: clip` guards a scrollbar wider
-  than the 4rem gutter
+  column to `min(100vw - 4rem, 96rem)` centred on the viewport and lays the
+  choices in a wrapping grid (`repeat(auto-fill, minmax(min(16rem, 100%),
+  1fr))`), so a long menu reads as columns and rows of small boxes rather
+  than one tall stack of full-width rows; section headings and the countdown
+  bar span the whole row. Book mode only (the box already spans);
+  `overflow-x: clip` guards a scrollbar wider than the 4rem gutter
 - The Settings panel gains three rows after Timed choices; the toggles only
   touch body classes and one loop guard, so the default (all off) leaves
   every driver, static case and check exactly where it was

@@ -1370,6 +1370,14 @@ await clickChoice("What about when I end the story");
                $("btn-share").disabled && $("btn-share").offsetParent === null,
                `disabled=${$("btn-share").disabled} shown=${$("btn-share").offsetParent !== null}`);
 
+            // auto reading ships on (4.25); the clock section below needs a
+            // parked run like pre-4.25, so hold it - and the lone-choice
+            // beat - off here and hand it back before the chain
+            ck("p3c: auto reading defaults on", $("set-auto-read").checked,
+               String($("set-auto-read").checked));
+            config.autoAdvance = 0;
+            settings.autoRead = false;
+
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
             await wait(1500);
@@ -1448,10 +1456,9 @@ await clickChoice("What about when I end the story");
                currentState.path.length === 6 && !bar(),
                JSON.stringify(currentState.path));
 
-            // auto reading: on by default (4.25), stored when flipped, holds
-            // at the branch, flows the chain
-            ck("p3c: auto reading defaults on", $("set-auto-read").checked,
-               String($("set-auto-read").checked));
+            // auto reading: handed back after the parked clock section (4.25),
+            // stored when flipped, holds at the branch, flows the chain
+            settings.autoRead = true;
             $("btn-settings").click();
             await wait(150);
             $("set-auto-read").click(); // off...
@@ -2582,6 +2589,14 @@ await clickChoice("What about when I end the story");
                 if (["next", "tunnel", "inline", "math", "unlocks", "weave"].includes(mode)) {
                     config.textSpeed = 0;
                 }
+                // ...and the same flows pin the 4.25 pacing defaults: the
+                // lone-choice beat and auto reading would walk the run past a
+                // parked assertion while a wait is in flight (p3c exercises
+                // both on purpose; main pins them inside its chrome flow)
+                if (["next", "tunnel", "inline", "media", "gating", "textbox", "p3b"].includes(mode)) {
+                    config.autoAdvance = 0;
+                    settings.autoRead = false;
+                }
 
                 // every visit lands on the title now (4.25): a link's run
                 // waits behind Continue, which is where the state-carrying
@@ -2949,12 +2964,25 @@ await clickChoice("What about when I end the story");
                        !$("jump-live").hidden,
                        `hidden=${$("jump-live").hidden} h=${document.body.scrollHeight} y=${window.scrollY} vh=${window.innerHeight} body=${document.body.className}`);
                     $("jump-live").click();
-                    await wait(500);
+                    // the glide settles on the compositor; poll for the
+                    // button to clear rather than guessing one beat. A
+                    // headless run can sit on the last scroll event, so
+                    // give the scrollend recheck the nudge a real browser
+                    // fires when the scroll completes
+                    let scrolls = 0;
+                    const countScroll = () => scrolls++;
+                    window.addEventListener("scroll", countScroll, { passive: true });
+                    let cleared = await waitFor(() => $("jump-live").hidden, 24);
+                    if (!cleared) {
+                        window.dispatchEvent(new Event("scrollend"));
+                        cleared = await waitFor(() => $("jump-live").hidden, 4);
+                    }
+                    window.removeEventListener("scroll", countScroll);
                     const liveGap =
                         document.body.scrollHeight - (window.scrollY + window.innerHeight);
                     ck("jump-to-live returns to the bottom",
-                       $("jump-live").hidden && liveGap <= 120,
-                       `hidden=${$("jump-live").hidden} gap=${liveGap}`);
+                       cleared && liveGap <= 120,
+                       `hidden=${$("jump-live").hidden} gap=${liveGap} scrolls=${scrolls} h=${document.body.scrollHeight} y=${window.scrollY} vh=${window.innerHeight}`);
                     stretchBox.style.removeProperty("min-height");
                     stretchBox.style.removeProperty("transition");
                     await wait(100);

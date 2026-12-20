@@ -76,7 +76,11 @@ def main() -> int:
         return "hidden" in attrs, (t.group(1) if t else "")
 
     def errors(doc: str) -> list[str]:
-        return re.findall(r'id="captured-error">([^<]*)', doc)
+        # Chrome's ResizeObserver loop notification is benign browser noise on
+        # layout-heavy pages (CI's build emits it); every other captured
+        # error still fails the check
+        found = re.findall(r'id="captured-error">([^<]*)', doc)
+        return [e for e in found if "ResizeObserver" not in e]
 
     cases = {
         "base": "",

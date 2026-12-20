@@ -1353,7 +1353,10 @@ function keepView() {
 }
 // a wheel/touch away from the bottom ends the flight immediately, so the
 // next reveal checks distance alone and stays put
-window.addEventListener("scrollend", endFollow);
+window.addEventListener("scrollend", () => {
+    endFollow();
+    refreshJumpLive(); // the button rechecks when a scroll settles (4.25)
+});
 storyContainer.addEventListener("scrollend", endFollow);
 
 // jump to the live line (4.22): book mode only, and only while the window
@@ -4734,8 +4737,12 @@ function initControls() {
         }
         if (!storyContainer.childElementCount) {
             // a shared link onto one node is a fresh read: it paces like a
-            // live draw; a longer path is history and draws instantly (4.21)
+            // live draw; a longer path is history and draws instantly (4.21).
+            // The menu drops first: a block that parks mid-render (design
+            // 1.3) would hold the title screen up over the running story
+            hideTitle();
             await renderForward(0, true);
+            return;
         }
         hideTitle(); // back onto the parked line; its clock resumes
     });

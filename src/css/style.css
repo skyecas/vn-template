@@ -230,18 +230,15 @@ body.presentation-textbox .story-node:not(.live) {
     pointer-events: auto;
     transition: opacity 0.4s ease, background-color 0.2s ease,
         border-color 0.2s ease, transform 0.15s ease;
-    /* group fade (4.25): the JS appends every button in one pass, so all
-       these animations start on the same frame and read as one fade */
-    animation: choice-in 0.4s ease both;
 }
 
-@keyframes choice-in {
-    from {
+/* group fade (4.25): the JS appends every button in one pass, so each one
+   starts at 0 on the same frame and the untouched opacity transition draws
+   the group in - ending on the button's own state opacity (selected 0.6,
+   unselected 0.2), which a filled keyframe animation would clobber */
+@starting-style {
+    .story-choice {
         opacity: 0;
-    }
-
-    to {
-        opacity: 1;
     }
 }
 
@@ -406,10 +403,19 @@ body.compact-choices .story-choice {
 }
 
 /* wide choices break out of the 700px column to the whole screen, centred;
-   the 4rem gutter keeps a fat scrollbar inside the viewport (4.22) */
+   the 4rem gutter keeps a fat scrollbar inside the viewport (4.22); the
+   wrapping grid lays a long menu in columns and rows of small boxes */
 body.wide-choices:not(.presentation-textbox) .story-choices {
     width: min(calc(100vw - 4rem), 96rem);
     margin-left: calc(50% - min(50vw - 2rem, 48rem));
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+}
+
+/* section headers and the countdown bar ride a full row of their own */
+body.wide-choices .choice-heading,
+body.wide-choices .choice-timer {
+    grid-column: 1 / -1;
 }
 
 body.wide-choices {
@@ -1349,7 +1355,7 @@ body.high-contrast .story-choice.locked {
     padding: 0.55rem 0.25rem;
     border: 0;
     border-bottom: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
-    border-radius: 0;
+    border-radius: var(--radius);
     background: transparent;
     color: inherit;
     text-align: left;
