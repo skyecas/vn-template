@@ -22,7 +22,7 @@ import tempfile
 from harness import BUILD, find_browser, require_build, served
 
 DRIVERS = {
-    "main": 61,
+    "main": 62,
     "flags": 10,
     "media": 14,
     "next": 12,
@@ -31,8 +31,8 @@ DRIVERS = {
     "extras": 10,
     "extras2": 7,
     "p3b": 35,
-    "p3c": 26,
-    "p3d": 24,
+    "p3c": 27,
+    "p3d": 25,
     "sprites": 17,
     "scene": 9,
     "after": 9,
@@ -114,7 +114,7 @@ def run_driver(
         # full node reveal three times over; voice types whole pages out four
         # times over
         # the floor is 150000 because fairmath needs ~59000 virtual ms on its
-        # own (every hub return redraws the whole menu at choiceSpeed); the
+        # own (every hub return redraws the whole menu in one group fade); the
         # budget is only a cap - the dump fires when the driver finishes, so
         # headroom costs no wall time
         "--virtual-time-budget=400000"

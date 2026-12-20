@@ -2668,6 +2668,169 @@ new check takes the registry from 74 to 75.
 - ruff, deno and the generator stay as they are; nothing new for the §7
   screenshot pass (no visual change)
 
+### 4.25 Defaults overhaul and reset controls
+
+Everything here is presentation and reader comfort: no IR changes, no new
+checks. The config defaults shift to what a fresh reader should get, the
+typography moves to a bundled Literata, the toolbar becomes context-aware,
+the title screen lands on every visit, and Settings gains an escalating
+reset dropdown with a confirmed clear-cache wipe.
+
+**Numbering:** this wave takes 4.25; the roadmap's `/note` moves to 4.26
+and chapter cards to 4.27.
+
+#### Config defaults
+
+| key | old | new | note |
+|---|---|---|---|
+| `textSpeed` | 10 | 15 | ms per character |
+| `autoAdvance` | 0 | 800 | ms before a lone choice auto-follows and the auto-reading beat |
+| `theme.accentColour` | `#0a84ff` | `#c4b5fd` | pale lilac |
+| `theme.font` | Georgia... | Literata, Georgia... | bundled woff2 first |
+
+Unchanged: `fadeDuration` 400, `nodeTransitionTime` 400 (fade+rise),
+`maxTextWidth` 700, `theme.cornerRadius` 8px, `presentation: book`,
+`hud: [score, coins]`, `titleButton: "Title"`, `autosave: true`.
+`choiceSpeed` is removed (see group fade below).
+
+Reader-settings defaults in `script.js`:
+- `autoRead`: `false` → `true` (auto-reading ON)
+- `volume`: `0.7` → `0.5` (50%)
+- Text-speed slider: `step="5"` → `step="1"` (1ms precision)
+
+#### Typography: bundled Literata
+
+- Two woff2 files in `src/fonts/`: Literata normal (variable, wght
+  400-900, so one file covers regular and bold) and Literata italic (400i);
+  the OFL licence file ships alongside
+- `@font-face` rules at the top of `style.css` with `font-display: swap`
+- `theme.font` becomes `"Literata, Georgia, 'Iowan Old Style', serif"`; the
+  CSS `:root` `--font` follows the same chain
+
+#### Colour: pale lilac accent
+
+- `theme.accentColour` and `:root` `--accent` default to `#c4b5fd`
+- Every fallback literal `var(--accent, #0a84ff)` in CSS updates to
+  `#c4b5fd` (focus rings, toast border, choice outlines)
+
+#### Layout and chrome
+
+- `#story-container` line-height: 1.65 → 1.75
+- `#achievement-toast` moves from `right/bottom` to top-centre:
+  `top: calc(var(--toolbar-height) + 0.75rem); left: 50%;
+  transform: translateX(-50%)` (clearing the fixed bar); the `toast-pop`
+  keyframes fold the centring offset into their `transform`
+
+#### Choice presentation: group fade
+
+- The choice append loop drops the per-choice `choiceSpeed` stagger: every
+  choice in a node appends in one pass and fades in as a group (the CSS
+  `opacity 0.4s` transition is untouched)
+- `choiceSpeed` is removed from `config.yaml` (the group fade has no
+  inter-choice delay); the `instantChoices` reader setting is removed too
+  (there is no stagger left to disable); `compactChoices` and
+  `wideChoices` stay
+
+#### Title screen: every visit, book look
+
+- Boot always shows the title screen, even when the URL carries `?state=`;
+  **Continue** enters the run (URL state wins over the autosave, as 4.4
+  specifies), **New story** resets and starts fresh
+- Continue shows whenever a URL state or an autosave exists (the current
+  `bootAutosave && readAutosave()` gate widens to `state.path.length ||
+  readAutosave()`)
+- The title card reads as a book: Literata heading, a cover-like frame
+  (subtle border/texture from the panel chrome), the menu buttons laid out
+  as a table of contents; the exact visual treatment is implementation
+  freedom within the frosted-panel language
+- The toolbar **Title** button (already `titleButton`-gated) parks a live
+  run behind the title; the title screen itself keeps only Settings and
+  Stats (4.22 scope, unchanged)
+
+#### Context-aware toolbar
+
+The bar shows only what can act right now; Save and Settings never park in
+the `⋯` menu; everything else starts parked there visible-but-disabled and
+moves into the bar (enabled) when its rule turns true.
+
+Relevance rules (re-evaluated on every state move and boot):
+
+| button | relevant when |
+|---|---|
+| Back | `currentState.path.length > 1` (can step back) |
+| Rollback | `storyHistory.length >= 2` (a rollback point exists) |
+| History | `storyHistory.length > 0` (has read lines) |
+| Skip | `storyHistory.length > 0` (has read lines) |
+| Stats | the story tracks stats (`config.hud` non-empty, or `achievements`/`unlocks` declared) |
+| Threads | the story defines threads (the IR contains thread ops) and a run is in progress |
+| Share | a run is in progress (`currentState.path.length > 0` and not on the title) |
+| Title | a run is in progress (same rule as Share) |
+
+DOM structure: each button lives in exactly one place. Save, Settings and
+the `⋯` toggle stay in the nav. The other eight buttons start in the
+`⋯` menu (disabled). When a rule turns true the button moves into the nav
+before Save; when it turns false it moves back into the menu and disables
+itself. `getElementById` still resolves (one copy per id), so handlers,
+aria and driver lookups are unchanged; the 4.22 duplicate-id bug (nav and
+menu copies of Threads and Share both shipping) is fixed by this single-
+copy layout.
+
+On the title screen `⋯` is hidden (4.22), so parked buttons are invisible
+there; the nav keeps Settings and Stats, plus Save only when a run exists
+to save - matching the 4.22 title scope.
+
+#### Settings: reset dropdown and clear cache
+
+- The `set-restart` button at the bottom of Settings becomes a dropdown
+  (a native `<select>` plus an Apply button) with escalating destructive
+  options, each one's blast radius strictly wider than the last:
+  1. **Restart story** - resets the current run (the existing
+     `closeAllPanels(); hideTitle(); resetStory();` behaviour)
+  2. **Reset settings** - wipes `settings.v2` so every reader setting
+     returns to its default; saves, autosave and meta survive
+  3. **Remove achievements** - clears `meta.achievements` and
+     `meta.unlocks` (the persistent badges), keeping endings, playtime,
+     read nodes, saves and settings
+  4. **Clear saves** - wipes the manual slots and the autosave; meta and
+     settings survive
+  5. **Clear personal stats** - wipes `vn-template.meta` entirely
+     (endings, playtime, read nodes, lastRun, badges); saves and settings
+     survive
+  6. **Clear cache** - wipes every `vn-template.*` key from
+     `localStorage` and reloads to the title screen
+- The first two apply directly (the reader can re-make either choice);
+  the four irreversible ones open a modal confirmation - a centred
+  overlay in the frosted panel language with **Cancel** and the action's
+  name as the confirm button; Cancel closes it, confirming performs the
+  wipe (the last one then calling `window.location.reload()`)
+
+#### Ship shape
+
+- pytest: the settings-defaults assertions move (autoRead, volume,
+  text-speed step); no count change expected beyond updated expectations
+- static: config key presence checks unchanged (no removed key is
+  asserted); `id="btn-share"`, `id="btn-title"` and `id="btn-threads"`
+  still appear in `index.html` (now inside the `⋯` menu), so the
+  presence checks pass; a new check may assert the Literata `@font-face`
+  rules and the `src/fonts/*.woff2` files
+- main driver: the toolbar-scope assertions (title bar hides run-only
+  buttons, run bar restores them, `⋯` menu opens/closes, Threads from the
+  menu) re-baseline against the single-copy layout; the "threads opens
+  from the more menu" check now clicks the real menu entry (the previous
+  duplicate-id bug meant it was clicking the nav copy)
+- textbox driver: "start menu choices stagger in" becomes a group-fade
+  check (all choices present at once); the `instantChoices` round-trip
+  test is removed with the setting
+- p3c driver: the auto-read toggle test flips (autoRead defaults on, so
+  one click turns it off; the test either skips the click or toggles
+  twice); the pacing windows absorb the 800ms default beat
+- p3d driver: the font-slider step assertion moves from `"5"` to `"1"`
+- extras driver: the claim window (160 polls) re-tunes against group-fade
+  choices and the 800ms auto-read beat; `instantChoices` references are
+  removed
+- ruff, deno and the generator are untouched; the `§7` screenshot pass
+  picks up the new accent, Literata and toast position
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)

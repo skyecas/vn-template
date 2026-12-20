@@ -516,6 +516,21 @@ def main() -> int:
             for k in ("panelColour", "toolbarColour", "toastColour", "custom")
         ),
     )
+    # bundled Literata (design 4.25): both @font-face rules point at files
+    # that ship next to the stylesheet's parent directory
+    css = (repo / "src/css/style.css").read_text()
+    ck(
+        "Literata font-face rules present",
+        css.count('font-family: "Literata"') == 2
+        and "literata-latin.woff2" in css
+        and "literata-italic-latin.woff2" in css,
+    )
+    ck(
+        "Literata woff2 files and licence ship",
+        (repo / "src/fonts/literata-latin.woff2").is_file()
+        and (repo / "src/fonts/literata-italic-latin.woff2").is_file()
+        and (repo / "src/fonts/OFL.txt").is_file(),
+    )
     idx = (repo / "src/index.html").read_text()
     ck(
         "extras panel + title button present",

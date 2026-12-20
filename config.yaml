@@ -1,6 +1,5 @@
 # config.yaml
-textSpeed: 10                     # ms per character (Settings: 0-100, step 5)
-choiceSpeed: 300                   # ms per choice fade
+textSpeed: 15                     # ms per character (Settings: 0-100, step 1)
 fadeDuration: 400                  # fade-in duration in ms
 typewriter: true                   # reveal a line character by character (design 4.8)
 presentation: book                 # book (scrolling document) or textbox (classic VN box, design 4.21)
@@ -14,9 +13,10 @@ shakeScale: 9                      # px the default /shake rattles the screen; 0
 maxTextWidth: 700
 
 # ms to wait after a node's text finishes before auto-following its only
-# choice; 0 disables it (the reader clicks instead). Only ever fires when a
-# node has exactly one choice, so branching points are never guessed at
-autoAdvance: 0
+# choice, and the beat auto reading steps on; 0 makes auto reading fall
+# back to one second. Only ever fires when a node has exactly one choice,
+# so branching points are never guessed at (design 4.25)
+autoAdvance: 800
 
 # the bottom bar's contents: listed vars show as "name: value" once the
 # story has set them; a node's chapter: label rides along on its own
@@ -52,12 +52,12 @@ unlocks:
   secret-door: "The secret door"
 
 theme:
-  font: "Georgia, 'Iowan Old Style', 'Times New Roman', serif"   # story text
+  font: "Literata, Georgia, 'Iowan Old Style', serif"           # story text (Literata bundled, 4.25)
   uiFont: "system-ui, -apple-system, 'Segoe UI', sans-serif"     # toolbar, panels, buttons
   textColour: "#e8e6e3"
   darkTextColour: "#1b1b1f"        # text colour over light backgrounds
   backgroundColour: "#0e0e12"
-  accentColour: "#0a84ff"          # primary buttons, hovers, focus rings
+  accentColour: "#c4b5fd"          # primary buttons, hovers, focus rings
   cornerRadius: "8px"              # buttons, choices, panels
 
   # how /pov sections are drawn:

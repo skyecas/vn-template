@@ -1405,7 +1405,7 @@ function applyTheme() {
     config.textColour = theme.textColour ?? config.textColour ?? "#e8e6e3";
     config.darkTextColour = theme.darkTextColour ?? config.darkTextColour ?? "#1b1b1f";
     config.backgroundColour = theme.backgroundColour ?? config.backgroundColour ?? "#0e0e12";
-    config.accentColour = theme.accentColour ?? config.redoButtonColour ?? "#0a84ff";
+    config.accentColour = theme.accentColour ?? config.redoButtonColour ?? "#c4b5fd";
     config.povStyle = theme.povStyle === "box" ? "box" : "header";
 
     const root = document.documentElement.style;
@@ -1631,6 +1631,7 @@ function rollbackOne() {
 function updateRollbackButton() {
     const btn = document.getElementById("btn-rollback");
     if (btn) btn.disabled = storyHistory.length < 2;
+    updateToolbarRelevance();
 }
 
 // true while a node's lines are still fading in, so a click can fast-forward
@@ -2368,7 +2369,7 @@ function spriteGlow() {
 function applyAccent() {
     document.documentElement.style.setProperty(
         "--accent",
-        accent ? accentColour() : config.accentColour || "#0a84ff"
+        accent ? accentColour() : config.accentColour || "#c4b5fd"
     );
     const glow = spriteGlow();
     document.querySelectorAll("#sprite-layer .sprite").forEach(s => {
@@ -3111,7 +3112,6 @@ async function renderInlineButtons(block, visible, ctx, mode, onPick, locked = [
             button.disabled = true;
             container.appendChild(button);
             keepView();
-            if (!settings.instantChoices) await wait(parseFloat(config.choiceSpeed)); // 4.22
             continue;
         }
         button.className = "story-choice";
@@ -3127,7 +3127,6 @@ async function renderInlineButtons(block, visible, ctx, mode, onPick, locked = [
         container.appendChild(button);
         buttons.push({ button, c });
         keepView();
-        if (!settings.instantChoices) await wait(parseFloat(config.choiceSpeed)); // 4.22
     }
 
     if (mode.live) {
@@ -3358,7 +3357,7 @@ function redoButton() {
     button.type = "button";
     button.className = "story-choice redo";
     button.textContent = "Restart story";
-    button.style.backgroundColor = config.accentColour || "#0a84ff";
+    button.style.backgroundColor = config.accentColour || "#c4b5fd";
     button.style.opacity = 1;
 
     // handle the reset action
@@ -3465,12 +3464,11 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
         buttons.push(redoButton());
     }
 
-    const speed = parseFloat(config.choiceSpeed);
+    // group fade (4.25): every button appends in one pass and the CSS
+    // opacity transition draws them in together
     for (const button of buttons) {
         choicesContainer.appendChild(button);
         keepView();
-        // instant choices append in one pass and enable as a group (4.22)
-        if (!settings.instantChoices) await wait(speed);
     }
 
     // enable the active choices once they are all on screen; disabled buttons
@@ -3786,6 +3784,14 @@ function writeStore(key, value) {
     }
 }
 
+function removeStore(key) {
+    try {
+        window.localStorage.removeItem(key);
+    } catch {
+        // same as writeStore: private mode never blocks the story
+    }
+}
+
 const SAVES_KEY = "vn-template.saves";
 const SETTINGS_KEY = "vn-template.settings.v2";
 const META_KEY = "vn-template.meta";
@@ -4091,13 +4097,13 @@ function loadSettings() {
     settings.textSpeed = Number.isFinite(stored.textSpeed) ? stored.textSpeed : null;
     settings.reduceMotion = stored.reduceMotion === true;
     settings.highContrast = stored.highContrast === true;
-    settings.volume = Number.isFinite(stored.volume) ? Math.min(1, Math.max(0, stored.volume)) : 0.7;
+    settings.volume = Number.isFinite(stored.volume) ? Math.min(1, Math.max(0, stored.volume)) : 0.5;
     settings.muted = stored.muted === true;
-    settings.autoRead = stored.autoRead === true;
+    settings.autoRead = stored.autoRead !== false; // on by default (4.25)
     settings.timedChoices = stored.timedChoices !== false;
-    // design 4.22: the choice layout trio, all off unless asked for
+    // design 4.22: the choice layout pair, off unless asked for (instant
+    // choices left with the group fade in 4.25)
     settings.compactChoices = stored.compactChoices === true;
-    settings.instantChoices = stored.instantChoices === true;
     settings.wideChoices = stored.wideChoices === true;
     // design 4.9: only a code the story actually ships can come back
     settings.lang = typeof stored.lang === "string" ? stored.lang : null;
@@ -4502,6 +4508,70 @@ function renderStats() {
 
 function updateBackButton() {
     document.getElementById("btn-back").disabled = !currentState || currentState.path.length <= 1;
+    updateToolbarRelevance();
+}
+
+// context-aware toolbar (4.25): every control except Save and Settings
+// parks in the ⋯ menu, disabled, while its rule is false and moves into
+// the bar, enabled, the moment the rule turns true; re-evaluated on every
+// state move and title transition
+const toolbarRules = [
+    ["btn-back", () => inRun() && currentState && currentState.path.length > 1],
+    ["btn-rollback", () => inRun() && storyHistory.length >= 2],
+    ["btn-history", () => inRun() && storyHistory.length > 0],
+    ["btn-skip", () => inRun() && storyHistory.length > 0],
+    // the title bar keeps Stats whenever the story tracks any (4.22)
+    ["btn-stats", () => storyTracksStats()],
+    ["btn-threads", () => inRun() && currentState && currentState.path.length > 0 && storyHasThreads()],
+    ["btn-share", () => inRun() && currentState && currentState.path.length > 0],
+    ["btn-title", () => inRun() && currentState && currentState.path.length > 0 &&
+        (!config || config.titleButton !== false)],
+];
+
+function inRun() {
+    return !document.body.classList.contains("on-title");
+}
+
+function storyTracksStats() {
+    if (!config) return false;
+    return Boolean(
+        (config.hud && config.hud.length) ||
+        (config.achievements && Object.keys(config.achievements).length) ||
+        (config.unlocks && Object.keys(config.unlocks).length)
+    );
+}
+
+// static once story.json loads, so scan once and keep the answer; an
+// early call before the fetch simply does not cache
+let storyThreads = null;
+function storyHasThreads() {
+    if (storyThreads === null && storyData) {
+        const hit = o => {
+            if (!o || typeof o !== "object") return false;
+            if (Array.isArray(o)) return o.some(hit);
+            if (typeof o.op === "string" && o.op.startsWith("thread_")) return true;
+            if (typeof o.type === "string" && o.type.startsWith("thread")) return true;
+            return Object.values(o).some(hit);
+        };
+        storyThreads = hit(storyData.nodes);
+    }
+    return storyThreads === true;
+}
+
+function updateToolbarRelevance() {
+    const nav = document.getElementById("toolbar");
+    const menu = document.getElementById("more-menu");
+    const anchor = document.getElementById("btn-save");
+    for (const [id, rule] of toolbarRules) {
+        const btn = document.getElementById(id);
+        if (!btn) continue;
+        const relevant = rule();
+        btn.disabled = !relevant;
+        const want = relevant ? nav : menu;
+        if (btn.parentElement === want) continue;
+        if (relevant) nav.insertBefore(btn, anchor); // the bar reads ... Save, Settings, ⋯
+        else menu.appendChild(btn);
+    }
 }
 
 function closeAllPanels() {
@@ -4517,11 +4587,12 @@ function showTitle(parked = false) {
     titleScreen.hidden = false;
     // the bar only keeps what can act without a run (4.22)
     document.body.classList.add("on-title");
+    updateToolbarRelevance();
     refreshJumpLive();
-    // a run parked behind the menu (4.5), or - on a fresh visit with no
-    // ?state= in the URL - the stored autosave, comes back through Continue
-    const bootAutosave = !parked && !new URLSearchParams(location.search).get("state");
-    document.getElementById("title-continue").hidden = !parked && !(bootAutosave && readAutosave());
+    // a run parked behind the menu (4.5), a link's run held behind the
+    // title (4.25) or a stored autosave all come back through Continue
+    document.getElementById("title-continue").hidden =
+        !(parked || (currentState && currentState.path.length) || readAutosave());
     pauseCountdown();
     updateRecap();
     renderExtras(); // the hidden Extras panel is ready before it opens
@@ -4533,6 +4604,7 @@ function showTitle(parked = false) {
 function hideTitle() {
     titleScreen.hidden = true;
     document.body.classList.remove("on-title");
+    updateToolbarRelevance();
     refreshJumpLive();
     resumeCountdown(); // a parked clock picks up where the title paused it
 }
@@ -4584,7 +4656,7 @@ function initControls() {
     }
 
     document.addEventListener("keydown", e => {
-        if (e.key === "Escape") { closeAllPanels(); return; }
+        if (e.key === "Escape") { closeAllPanels(); closeModal(); return; }
 
         // never hijack keys while a form control has focus
         if (e.target.closest("input, textarea, select")) return;
@@ -4647,8 +4719,9 @@ function initControls() {
         cancelAutoAdvance(); // reader input wins over the auto-follow
         showTitle(true); // no state moves: the run parks behind the menu
     });
-    document.getElementById("title-continue").addEventListener("click", () => {
-        // a parked run just closes the menu; a fresh visit restores the
+    document.getElementById("title-continue").addEventListener("click", async () => {
+        // a parked run just closes the menu; a link's run that has not
+        // drawn yet replays now (4.25); a fresh visit restores the
         // autosave through the same path a save slot uses (design 4.4)
         if (!currentState.path.length) {
             const saved = readAutosave();
@@ -4656,13 +4729,103 @@ function initControls() {
                 restoreState(sanitizeState(saved)).then(refreshHistoryList).then(refreshThreadsList);
                 return;
             }
+            hideTitle();
+            return;
+        }
+        if (!storyContainer.childElementCount) {
+            // a shared link onto one node is a fresh read: it paces like a
+            // live draw; a longer path is history and draws instantly (4.21)
+            await renderForward(0, true);
         }
         hideTitle(); // back onto the parked line; its clock resumes
     });
-    document.getElementById("set-restart").addEventListener("click", () => {
-        closeAllPanels();
-        hideTitle();
-        resetStory();
+    // reset progression (4.25): restart and reset settings apply straight
+    // away, the four irreversible ones ask in the modal first
+    const RESETS = {
+        restart: { direct: () => { closeAllPanels(); hideTitle(); resetStory(); } },
+        settings: {
+            direct: () => {
+                removeStore(SETTINGS_KEY);
+                window.location.reload(); // every reader setting back to default
+            },
+        },
+        achievements: {
+            label: "Remove achievements",
+            text: "Clears every achievement and unlock you have earned. Endings, playtime, saves and settings stay.",
+            run: () => {
+                const meta = loadMeta();
+                meta.achievements = [];
+                meta.unlocks = {};
+                writeStore(META_KEY, meta);
+                metaCache = meta;
+                renderExtras();
+            },
+        },
+        saves: {
+            label: "Clear saves",
+            text: "Deletes every manual save slot and the autosave. Meta and settings stay.",
+            run: () => {
+                removeStore(SAVES_KEY);
+                removeStore(AUTOSAVE_KEY);
+            },
+        },
+        stats: {
+            label: "Clear personal stats",
+            text: "Deletes your endings, playtime, read nodes and recap. Saves and settings stay.",
+            run: () => {
+                removeStore(META_KEY);
+                metaCache = null;
+                pendingUnlocks = [];
+                renderExtras();
+                renderStats();
+            },
+        },
+        cache: {
+            label: "Clear cache",
+            text: "Deletes everything this site stored in your browser and returns to the title screen.",
+            run: () => {
+                const keys = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                    const key = localStorage.key(i);
+                    if (key && key.startsWith("vn-template.")) keys.push(key);
+                }
+                for (const key of keys) removeStore(key);
+                window.location.reload();
+            },
+        },
+    };
+
+    const resetSelect = document.getElementById("set-reset");
+    const modal = document.getElementById("confirm-modal");
+    let pendingReset = null;
+
+    function closeModal() {
+        modal.hidden = true;
+        pendingReset = null;
+    }
+
+    document.getElementById("set-reset-apply").addEventListener("click", () => {
+        const entry = RESETS[resetSelect.value] || RESETS.restart;
+        resetSelect.value = "restart";
+        if (entry.direct) {
+            entry.direct();
+            return;
+        }
+        pendingReset = entry;
+        document.getElementById("confirm-title").textContent = entry.label;
+        document.getElementById("confirm-text").textContent = entry.text;
+        document.getElementById("confirm-ok").textContent = entry.label;
+        modal.hidden = false;
+        document.getElementById("confirm-cancel").focus();
+    });
+    document.getElementById("confirm-cancel").addEventListener("click", closeModal);
+    modal.addEventListener("click", e => {
+        if (e.target === modal) closeModal(); // the backdrop counts as Cancel
+    });
+    document.getElementById("confirm-ok").addEventListener("click", () => {
+        const entry = pendingReset;
+        closeModal();
+        if (entry) entry.run();
     });
 
     // title screen
@@ -4761,13 +4924,6 @@ function initControls() {
         writeStore(SETTINGS_KEY, settings);
     });
 
-    const instantInput = document.getElementById("set-instant-choices");
-    instantInput.checked = settings.instantChoices;
-    instantInput.addEventListener("change", () => {
-        settings.instantChoices = instantInput.checked;
-        writeStore(SETTINGS_KEY, settings);
-    });
-
     const wideInput = document.getElementById("set-wide-choices");
     wideInput.checked = settings.wideChoices;
     wideInput.addEventListener("change", () => {
@@ -4804,14 +4960,13 @@ const settings = {
     textSpeed: null,
     reduceMotion: false,
     highContrast: false,
-    volume: 0.7,
+    volume: 0.5, // 50% (design 4.25)
     muted: false,
-    autoRead: false, // Auto reading mode (design 4.5)
+    autoRead: true, // Auto reading mode on by default (design 4.25)
     timedChoices: true, // countdown kill-switch, on unless turned off (4.5)
     fontSize: 100, // story text as a percent of its base size (design 4.6)
     lang: null, // the reader's language choice, source language when null (4.9)
     compactChoices: false, // tighter choice blocks (design 4.22)
-    instantChoices: false, // choices append in one pass, no stagger (4.22)
     wideChoices: false, // choices break out of the text column (4.22)
 };
 
@@ -4959,18 +5114,15 @@ async function initStory() {
 
         hideStatus();
         if (state.path.length) {
-            // a shared link or a reload: replay it so every step's state is
-            // rebuilt exactly, then draw the whole path
+            // a shared link or a reload: rebuild every step's state exactly,
+            // but hold the draw behind Continue - every visit lands on the
+            // title screen and the link waits there (4.25)
             stepStates = computeStepStates(state);
             currentState = stepStates[stepStates.length - 1] || state;
-            // a shared link onto one node is a fresh read: it paces like a
-            // live draw; a longer path is history and draws instantly (4.21)
-            await renderForward(0, true);
         } else {
             currentState = emptyState();
-            // nothing in the url yet: the reader picks when to begin
-            showTitle();
         }
+        showTitle();
         updateBackButton();
         refreshDebug();
         // testing hook (design 4.2): park the open Extras panel for a

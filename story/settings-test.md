@@ -10,7 +10,11 @@ Every choice you make is autosaved too, so a fresh visit with no link in the add
 
 /pause 1s
 
-The panel gives you story speed, font size, reduced motion, high contrast text, volume, mute, and Restart story
+The panel gives you story speed, font size, reduced motion, high contrast text, volume, mute, and a Reset row
+
+Reset reaches in stages: restarting the story or resetting the settings applies at once, while removing achievements, clearing saves, clearing personal stats or clearing the whole cache each ask in a confirmation first, because those four cannot be undone
+
+New stories also start kinder than they used to - Auto reading on, story speed at 15ms a character, music at half volume, and every choice fading in as one group rather than one at a time
 
 The story speed slider changes how fast the story text appears, and you can move it at any time, even mid-page
 
@@ -26,7 +30,7 @@ The look of the story itself, fonts and colours, is the author's side of setting
 
 # Reader settings
 
-Story speed, font size, reduced motion, high contrast, volume, mute and restart, all persisted per reader
+Story speed, font size, reduced motion, high contrast, volume, mute and the reset row, all persisted per reader
 
 ## Author settings
 

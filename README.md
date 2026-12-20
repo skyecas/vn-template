@@ -989,10 +989,11 @@ The toolbar at the top of the page gives you:
 - **Continue** (title screen) - resumes the parked run, or on a fresh visit the last run
   autosaved; `autosave: false` in config.yaml turns the autosave off
 - **Settings** - text speed (ms per character), font size, reduced motion, high contrast, auto
-  reading, timed choices, choice layout (compact, at once, wide), volume, mute, language (when
-  the story ships translations), restart
-- **⋯** - Threads and Share, kept off the main bar; on the title screen the bar keeps only
-  Settings and Stats, since nothing else can act without a run
+  reading, timed choices, choice layout (compact, wide), volume, mute, language (when the
+  story ships translations), and a Reset row
+- **⋯** - whichever controls cannot act yet (Back, Rollback, History, Skip, Stats, Threads,
+  Share, Title), parked disabled until their moment comes; Save and Settings never park, and
+  on the title screen the bar keeps only Settings and Stats
 
 `Esc` closes any open panel.
 
@@ -1010,6 +1011,21 @@ While reading you can also:
 - **`1`-`9`** - pick that numbered choice directly
 - **`Ctrl+S` / `Ctrl+Shift+S`** - quicksave, and load it back again (`Cmd` on macOS); both are
   ignored while a form control has focus
+
+## Defaults and resets
+
+Fresh readers land on sensible defaults: text at 15ms a character, `autoAdvance` at 800ms,
+Auto reading on, music at half volume, a pale lilac accent and the bundled Literata face for
+the story text (SIL OFL, `src/fonts/`, so the page never waits on a font CDN).
+
+The title screen greets every visit, even with a `?state=` link in the address bar: Continue
+opens that run (the URL always wins over the autosave) and New story starts over. The card is
+set like a book, and a node's choices fade in as one group instead of filing in one by one.
+
+Settings ends with a **Reset** row whose reach grows with every option: restart the story or
+reset the settings apply at once, while removing achievements, clearing saves, clearing
+personal stats or clearing the whole cache each ask in a confirmation first, because those
+four cannot be undone; clear cache wipes every `vn-template.*` key and returns to the title.
 
 # Media
 

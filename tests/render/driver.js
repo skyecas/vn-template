@@ -9,7 +9,32 @@
 
         // static state tests load the same page; only run when asked
         const mode = (location.search.match(/driver=(\w+)/) || [])[1];
-        if (!mode) return;
+        if (!mode) {
+            // static dumps carry ?state= links that now wait behind the
+            // title (4.25); walk through Continue with the pre-4.25 pacing
+            // (no auto reading, no auto-follow) so a parked line stays
+            // parked for --dump-dom to see
+            window.addEventListener("load", () => {
+                if (!new URLSearchParams(location.search).get("state")) return;
+                let ticks = 0;
+                const go = () => {
+                    const heading = document.getElementById("title-heading");
+                    if (!heading || !heading.textContent) {
+                        if (++ticks < 300) setTimeout(go, 100);
+                        return;
+                    }
+                    // a malformed state leaves Continue hidden and the
+                    // title standing, which the fallback checks want
+                    const cont = document.getElementById("title-continue");
+                    if (!cont || cont.hidden) return;
+                    settings.autoRead = false;
+                    config.autoAdvance = 0;
+                    cont.click();
+                };
+                go();
+            });
+            return;
+        }
 
         function emit() {
             const old = document.getElementById("test-out");
@@ -850,10 +875,10 @@ ck("extras: gallery page landed",
                storyText().includes("Achievements are persistent badges"));
 
             let btn = null;
-            // the gallery's whole menu fades in as one batch at choiceSpeed
-            // before any button enables, so this window scales with the hub's
-            // size (42 entries ~= 23s of virtual time)
-            for (let i = 0; i < 160 && !btn; i++) {
+            // the gallery's whole menu fades in as one batch (4.25), so the
+            // window only has to cover the node's own typing (42 entries,
+            // no inter-choice stagger left to wait out)
+            for (let i = 0; i < 80 && !btn; i++) {
                 btn = [...document.querySelectorAll(".story-choice")]
                     .find(b => b.textContent === "Claim the demo badge" && !b.disabled);
                 if (!btn) await wait(250);
@@ -1339,12 +1364,11 @@ await clickChoice("What about when I end the story");
             const settingsBlob = () =>
                 JSON.parse(localStorage.getItem("vn-template.settings.v2") || "{}");
 
-            // with no story on screen Share has nothing to hand over
-            $("btn-share").click();
-            await wait(200);
-            ck("p3c: share with no story reports nothing",
-               /Nothing to share/.test($("achievement-toast").textContent),
-               $("achievement-toast").textContent);
+            // with no story on screen Share cannot act: it parks in the ⋯
+            // menu, disabled, until a run exists (4.25)
+            ck("p3c: share parks while there is no story",
+               $("btn-share").disabled && $("btn-share").offsetParent === null,
+               `disabled=${$("btn-share").disabled} shown=${$("btn-share").offsetParent !== null}`);
 
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
@@ -1424,10 +1448,15 @@ await clickChoice("What about when I end the story");
                currentState.path.length === 6 && !bar(),
                JSON.stringify(currentState.path));
 
-            // auto reading: stored, holds at the branch, flows the chain
+            // auto reading: on by default (4.25), stored when flipped, holds
+            // at the branch, flows the chain
+            ck("p3c: auto reading defaults on", $("set-auto-read").checked,
+               String($("set-auto-read").checked));
             $("btn-settings").click();
             await wait(150);
-            $("set-auto-read").click();
+            $("set-auto-read").click(); // off...
+            await wait(150);
+            $("set-auto-read").click(); // ...and back on, so the round-trip proves the wiring
             await wait(150);
             ck("p3c: auto reading is stored", settingsBlob().autoRead === true,
                JSON.stringify(settingsBlob()));
@@ -1499,6 +1528,11 @@ await clickChoice("What about when I end the story");
             ck("p3d: font size slider present",
                !!font && font.min === "80" && font.max === "160" && font.step === "5",
                font ? `${font.min}..${font.max} step ${font.step}` : "missing");
+            // the text-speed slider takes 1ms steps now (4.25)
+            const speed = $("set-text-speed");
+            ck("p3d: text speed slider steps by 1",
+               !!speed && speed.step === "1",
+               speed ? `step ${speed.step}` : "missing");
             const before = parseFloat(getComputedStyle($("story-container")).fontSize);
             font.value = "140";
             font.dispatchEvent(new Event("input", { bubbles: true }));
@@ -2444,8 +2478,8 @@ await clickChoice("What about when I end the story");
 
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
-            ck("textbox: start menu choices stagger in",
-               document.querySelectorAll(".story-choice").length < 5,
+            ck("textbox: start menu choices fade in as one group",
+               document.querySelectorAll(".story-choice").length >= 10,
                String(document.querySelectorAll(".story-choice").length));
             await wait(1500);
             ck("textbox: the start menu draws in book mode", !boxed());
@@ -2504,15 +2538,13 @@ await clickChoice("What about when I end the story");
             await clickChoice("How can I change the text speed");
             ck("textbox: leaving the node drops the box", !boxed());
 
-            // instant choices (4.22): Back re-renders the shared menu in one
-            // pass - staggered, the first poll would still be arriving
-            settings.instantChoices = true;
+            // group fade (4.25): Back re-renders the shared menu in one
+            // pass, so the first poll already sees every choice on screen
             $("btn-back").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
-            ck("textbox: instant choices land together",
+            ck("textbox: the redrawn menu lands as one group",
                document.querySelectorAll(".story-choice").length >= 10,
                String(document.querySelectorAll(".story-choice").length));
-            settings.instantChoices = false;
         }
 
         window.addEventListener("load", async () => {
@@ -2549,6 +2581,16 @@ await clickChoice("What about when I end the story");
                 // rate when they start
                 if (["next", "tunnel", "inline", "math", "unlocks", "weave"].includes(mode)) {
                     config.textSpeed = 0;
+                }
+
+                // every visit lands on the title now (4.25): a link's run
+                // waits behind Continue, which is where the state-carrying
+                // flows pick it up - the same paced render the boot used to
+                // do on its own
+                if (new URLSearchParams(location.search).get("state")) {
+                    $("title-continue").click();
+                    for (let i = 0; i < 100 && !document.querySelector(".story-node"); i++) await wait(100);
+                    await wait(500);
                 }
 
                 if (mode === "flags") {
@@ -2719,6 +2761,12 @@ await clickChoice("What about when I end the story");
                     return;
                 }
 
+                // the chrome flow walks history deliberately; the pacing
+                // defaults (auto reading on, an 800ms lone-choice beat) would
+                // advance the run mid-assertion - p3c covers those
+                config.autoAdvance = 0;
+                settings.autoRead = false;
+
                 ck("title screen shows", visible($("title-screen")));
                 ck("title heading filled", $("title-heading").textContent.length > 0, $("title-heading").textContent);
                 ck("no story yet", !document.querySelector(".story-choice"));
@@ -2756,21 +2804,28 @@ await clickChoice("What about when I end the story");
                    $("btn-skip").offsetParent !== null && $("btn-more").offsetParent !== null,
                    `skip=${$("btn-skip").offsetParent !== null} more=${$("btn-more").offsetParent !== null}`);
 
-                // the ⋯ overflow holds the two controls that rarely need the
-                // bar (4.22); picking a menu entry opens its panel and
-                // closes the menu
+                // context-aware bar (4.25): the ⋯ menu holds whatever cannot
+                // act right now - parked and disabled - while every relevant
+                // control lives in the bar; picking a bar entry that opens a
+                // panel closes the menu on the way
                 $("btn-more").click();
                 await wait(100);
                 const menuOpened = !$("more-menu").hidden;
+                const parked = [...$("more-menu").querySelectorAll("button")];
+                ck("more menu opens", menuOpened, String(menuOpened));
+                ck("the menu parks the controls that cannot act yet",
+                   parked.length > 0 && parked.every(b => b.disabled),
+                   parked.map(b => `${b.id}${b.disabled ? "" : " enabled"}`).join(","));
                 $("btn-more").click();
                 await wait(100);
                 ck("more menu opens and closes", menuOpened && $("more-menu").hidden,
                    `opened=${menuOpened}`);
-                $("btn-more").click();
-                await wait(100);
+
+                // Threads is relevant here (the story defines threads), so it
+                // sits in the bar rather than the menu and opens from there
                 $("btn-threads").click();
                 await wait(100);
-                ck("threads opens from the more menu",
+                ck("threads opens from the bar",
                    !$("threads-panel").hidden && $("more-menu").hidden,
                    `threads=${!$("threads-panel").hidden} menu=${!$("more-menu").hidden}`);
                 $("btn-threads").click();
@@ -2879,6 +2934,11 @@ await clickChoice("What about when I end the story");
                     stretchBox.style.transition = "none";
                     stretchBox.style.setProperty("min-height", "4000px", "important");
                     await wait(100);
+                    // walk the view to the bottom and back so a scroll event
+                    // really fires: a page already sitting at y=0 would make
+                    // scrollTo(0, 0) a no-op and the button would never recheck
+                    window.scrollTo(0, document.body.scrollHeight);
+                    await wait(100);
                     window.scrollTo(0, 0);
                     // a follow still in flight from the draw would drag the view
                     // back to the bottom; the browser fires scrollend after a
@@ -2886,7 +2946,8 @@ await clickChoice("What about when I end the story");
                     window.dispatchEvent(new Event("scrollend"));
                     await wait(300);
                     ck("jump-to-live appears when scrolled away",
-                       !$("jump-live").hidden, String($("jump-live").hidden));
+                       !$("jump-live").hidden,
+                       `hidden=${$("jump-live").hidden} h=${document.body.scrollHeight} y=${window.scrollY} vh=${window.innerHeight} body=${document.body.className}`);
                     $("jump-live").click();
                     await wait(500);
                     const liveGap =
@@ -2978,7 +3039,6 @@ await clickChoice("What about when I end the story");
                 // choice layout rows (4.22): two body classes, one setting
                 $("set-compact-choices").click();
                 $("set-wide-choices").click();
-                $("set-instant-choices").click();
                 await wait(100);
                 ck("compact choices applies",
                    document.body.classList.contains("compact-choices"),
@@ -2986,11 +3046,8 @@ await clickChoice("What about when I end the story");
                 ck("wide choices applies",
                    document.body.classList.contains("wide-choices"),
                    String(document.body.classList.contains("wide-choices")));
-                ck("instant choices reads back", settings.instantChoices === true,
-                   String(settings.instantChoices));
                 $("set-compact-choices").click();
                 $("set-wide-choices").click();
-                $("set-instant-choices").click();
 
                 // escape closes
                 document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));

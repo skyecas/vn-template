@@ -25,22 +25,22 @@
         <button id="status-retry" type="button" hidden>Try again</button>
     </div>
 
+    <!-- context-aware bar (4.25): the parked controls start in the ⋯
+         menu, disabled, and move into the bar when their rule turns true -->
     <nav id="toolbar" aria-label="Story controls">
         <button id="btn-back" type="button" disabled>Back</button>
         <button id="btn-rollback" type="button" disabled>Rollback</button>
         <button id="btn-history" type="button" aria-expanded="false" aria-controls="history-panel">History</button>
-        <button id="btn-threads" type="button" aria-expanded="false" aria-controls="threads-panel">Threads</button>
         <button id="btn-skip" type="button">Skip</button>
         <button id="btn-save" type="button" aria-expanded="false" aria-controls="save-panel">Save</button>
-        <button id="btn-stats" type="button" aria-expanded="false" aria-controls="stats-panel">Stats</button>
-        <button id="btn-share" type="button">Share</button>
-        <button id="btn-title" type="button">Title</button>
         <button id="btn-settings" type="button" aria-expanded="false" aria-controls="settings-panel">Settings</button>
         <div id="more-wrap">
             <button id="btn-more" type="button" aria-expanded="false" aria-controls="more-menu" aria-haspopup="true">&#8943;</button>
             <div id="more-menu" class="panel" hidden>
-                <button id="btn-threads" type="button" aria-expanded="false" aria-controls="threads-panel">Threads</button>
-                <button id="btn-share" type="button">Share</button>
+                <button id="btn-threads" type="button" aria-expanded="false" aria-controls="threads-panel" disabled>Threads</button>
+                <button id="btn-stats" type="button" aria-expanded="false" aria-controls="stats-panel" disabled>Stats</button>
+                <button id="btn-share" type="button" disabled>Share</button>
+                <button id="btn-title" type="button" disabled>Title</button>
             </div>
         </div>
     </nav>
@@ -87,7 +87,7 @@
         </div>
         <label class="setting">
             Text speed
-            <input id="set-text-speed" type="range" min="0" max="100" step="5">
+            <input id="set-text-speed" type="range" min="0" max="100" step="1">
             <output id="set-text-speed-out"></output>
         </label>
         <label class="setting">
@@ -116,10 +116,6 @@
             Compact choices (smaller blocks)
         </label>
         <label class="setting">
-            <input id="set-instant-choices" type="checkbox">
-            Choices appear at once (no stagger)
-        </label>
-        <label class="setting">
             <input id="set-wide-choices" type="checkbox">
             Wide choices (use the whole screen width)
         </label>
@@ -136,8 +132,32 @@
             <input id="set-mute" type="checkbox">
             Mute
         </label>
-        <button type="button" id="set-restart">Restart story</button>
+        <!-- reset progression (4.25): the first two apply directly, the
+             four irreversible ones ask in the modal first -->
+        <div class="setting">
+            <label for="set-reset">Reset</label>
+            <select id="set-reset">
+                <option value="restart">Restart story</option>
+                <option value="settings">Reset settings</option>
+                <option value="achievements">Remove achievements</option>
+                <option value="saves">Clear saves</option>
+                <option value="stats">Clear personal stats</option>
+                <option value="cache">Clear cache</option>
+            </select>
+            <button type="button" id="set-reset-apply">Apply</button>
+        </div>
     </section>
+
+    <div id="confirm-modal" class="modal" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+            <h2 id="confirm-title"></h2>
+            <p id="confirm-text"></p>
+            <div class="modal-actions">
+                <button type="button" id="confirm-cancel">Cancel</button>
+                <button type="button" id="confirm-ok" class="danger"></button>
+            </div>
+        </div>
+    </div>
 
     <section id="extras-panel" class="panel" aria-label="Extras" hidden>
         <div class="panel-head">
