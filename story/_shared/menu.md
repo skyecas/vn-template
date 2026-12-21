@@ -66,6 +66,8 @@ choices:
       to: achievements-test
     - label: How do saves and the back button work
       to: back-save-test
+    - label: How do I jump back to an exact line
+      to: jump-test
     - label: How do I change how the story looks and feels
       to: settings-test
     - label: How do unlocks persist

@@ -1276,6 +1276,13 @@ await clickChoice("What about when I end the story");
                storyText().includes("pick a scenario"), storyText().slice(0, 60));
             ck("p3b: the jump drops everything after it",
                !storyText().includes("noticeboard"), storyText().slice(0, 60));
+            // design 4.31: the replay parks on the clicked line - the step's
+            // choices have not drawn and the gate stays armed to step on
+            await wait(1200);
+            ck("p3b: the jump parks on the clicked line",
+               rollbackGate !== null && !document.querySelector(".story-choice"),
+               `gate=${rollbackGate !== null}` +
+                  ` choices=${document.querySelectorAll(".story-choice").length}`);
             await waitFor(() => !$("history-list").textContent.includes("closes behind you"));
             ck("p3b: the history panel repaints after the jump",
                !$("history-panel").hidden && !$("history-list").textContent.includes("closes behind you"),
@@ -1341,7 +1348,10 @@ await clickChoice("What about when I end the story");
             await wait(200);
             ck("p3b: escape closes the stats panel", $("stats-panel").hidden, "");
 
-            // move on, then put the story back where the quicksave had it
+            // move on, then put the story back where the quicksave had it;
+            // one press walks out of the jump's park to the choices (4.31)
+            document.body.click();
+            await waitFor(() => !!document.querySelector(".story-choice"));
             await clickChoice("Message without pov metadata");
             ck("p3b: the story moved on", currentState.path.length === 2, JSON.stringify(currentState.path));
             document.body.dispatchEvent(

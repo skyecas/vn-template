@@ -1088,17 +1088,19 @@ format or its own restore path.
 #### History jump-to-step
 
 - Every line pushed onto `storyHistory` also records `step`, the path index it
-  was drawn in; the entry's snapshot is `stepStates[step]`, the very object
-  Back restores, so a jump is one `restoreState()` call - same blob, same
-  replay, same URL
+  was drawn in; activating it restores the snapshot at or before that line -
+  the step's entry state, or a later line's own state where one exists (P12) -
+  through one `restoreState()` call: same blob, same replay, same URL
 - Activating an entry (click, or Enter/Space: it is a `role="button"` list
-  item) restores that snapshot: the URL is pushed, the path truncates to that
-  step, the page replays from the top of that node and every later history
-  entry is rebuilt from the replay. Entries of the step the reader is already
-  on are inert (`history-current`): that is where they are
-- The panel stays open across a jump and repaints once the replay finishes,
-  so jumps can be chained; because the jump pushes state, browser Back walks
-  back through it like any choice
+  item) arms the same gate a same-step rollback uses (P12): the URL is pushed,
+  the path truncates to that step, the replay redraws the prefix and parks on
+  the line you clicked - that line is the last one drawn and each press draws
+  one more, so a cross-step jump is line-precise like every other history
+  entry (4.31). The newest entry (`history-current`) is the one inert row:
+  that is where the reader already is
+- The panel stays open across a jump and repaints at the park, so jumps can
+  be chained; because the jump pushes state, browser Back walks back through
+  it like any choice
 - A jump is a replay (4.3): it recomputes effects but grants no meta, and it
   never removes anything from `read` - rewinding does not un-read a node
 
@@ -3292,6 +3294,52 @@ no frontmatter key, no settings row, no build check - the registry stays at
   dump is the headless render of the bar)
 
 **Numbering:** this wave takes 4.30.
+
+### 4.31 Line-precise history jump
+
+A history entry from an earlier step lands on the exact line you clicked,
+the way a same-step rollback already does (4.4, P12): cross-step jumps and
+same-step rollbacks are one activation path now - the snapshot at or before
+the line, one `restoreState()` call with the rollback gate armed, the replay
+redrawing the prefix and parking with that line as the last one drawn. Each
+press then draws one more line, so the walk picks up from the landing.
+
+#### What changed
+
+- `jumpToStep` disappears: every jumpable row calls `rollbackTo(index)`,
+  which already finds the right snapshot, carries the history prefix and
+  parks the walk; only the row's tooltip differs - "Jump back to this line"
+  across a step, "Rollback to this line" within one
+- The panel repaints at the park - the refresh a rollback already triggers -
+  instead of when a walk that no longer completes used to finish
+- Everything a jump already promised stays: the URL push, browser Back
+  through it, no meta grants, `read` untouched, and the newest row inert
+
+#### Demo
+
+- `story/jump-test.md` reads as a handful of lines and hands on to
+  `story/jump-2.md`, whose prose sends the reader into the History panel to
+  click any line of the last page - the landing stops on it, one press per
+  line from there; both pages close with the shared menu
+- Hub: "How do I jump back to an exact line" under Story state, after the
+  saves and back button entry
+- README: the History control's line rewritten to the exact-line promise,
+  and a `## Line-precise jumps` section under 20 non-empty lines
+
+#### Ship shape
+
+- Checks unchanged: registry 75, baseline warnings four; pytest stays at
+  227 and static at 179 - the feature is a click and no dump URL can
+  perform one, so the driver carries the runtime assertion
+- p3b 35 -> 36 (main stays at 68): the jump gains one check - the replay
+  parks on the clicked line with the step's choices not yet drawn - and one
+  press walks the park out before the flow picks a choice; the fixture
+  steps are all single-line, so the park before the choices is the
+  precision the fixture can show
+- ruff, deno and the generator stay as they are; no screenshot pass (the
+  landing is a click, not a block)
+
+**Numbering:** this wave takes 4.31.
 
 ## 5. Feature phases
 

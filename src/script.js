@@ -4236,13 +4236,6 @@ function applySettings() {
 
 // jump-to-step (design 4.4): an entry names the step it was drawn in, and
 // that step's snapshot is the same blob Back and a save select
-function jumpToStep(step) {
-    const snapshot = stepStates[step];
-    // already on that step: nothing to drop, nothing to redraw
-    if (!snapshot || step >= stepStates.length - 1) return;
-    restoreState(snapshot).then(refreshHistoryList).then(refreshThreadsList).then(refreshJournalList);
-}
-
 // repaint the history panel once a jump or a Back has rewritten the story
 function refreshHistoryList() {
     const panel = document.getElementById("history-panel");
@@ -4285,24 +4278,17 @@ function renderHistoryList(follow = false) {
         }
         if (i === newest) {
             li.classList.add("history-current"); // where the reader already is
-        } else if (typeof entry.step === "number" && entry.step < current) {
-            li.classList.add("jumpable");
-            li.tabIndex = 0;
-            li.setAttribute("role", "button");
-            li.title = "Jump back to this point";
-            li.addEventListener("click", () => jumpToStep(entry.step));
-            li.addEventListener("keydown", e => {
-                if (e.key !== "Enter" && e.key !== " ") return;
-                e.preventDefault();
-                e.stopPropagation();
-                jumpToStep(entry.step);
-            });
         } else {
-            // same step, older line: rollback lands on that exact line (4.4)
+            // line-precise landing (4.31): a cross-step jump and a same-step
+            // rollback are one path - rollbackTo parks the replay on this
+            // exact line either way; only the label differs
             li.classList.add("jumpable");
             li.tabIndex = 0;
             li.setAttribute("role", "button");
-            li.title = "Rollback to this line";
+            li.title =
+                typeof entry.step === "number" && entry.step < current
+                    ? "Jump back to this line"
+                    : "Rollback to this line";
             li.addEventListener("click", () => rollbackTo(i));
             li.addEventListener("keydown", e => {
                 if (e.key !== "Enter" && e.key !== " ") return;

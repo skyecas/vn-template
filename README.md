@@ -615,6 +615,20 @@ clickable rollback targets. Line effects ran when the node was entered, so stepp
 inside a node undoes picks and typed answers rather than those effects. See
 `story/rollback-test.md`.
 
+## Line-precise jumps
+
+Every earlier row in the History panel is a landing spot: click one (or focus it and press
+`Enter`) and the story truncates to the page it was read on, replays the route up to that
+line and parks there - the clicked line is the last one drawn, with the rest of that page
+and its choices held back until you press on, one line at a time. A row from another page
+is a jump and a row from the current page a rollback; after 4.31 they are one path and land
+the same way.
+
+The landing keeps every promise a jump already made: it recomputes the route without
+granting meta, never un-reads a node, pushes state so browser Back walks back through it,
+and repaints the panel at the park so jumps chain. See `story/jump-test.md` - the hub's
+"How do I jump back to an exact line" entry.
+
 ## Choice browsing
 
 The arrow keys walk a ring down the choices on screen: `Down` (or `Right`) moves to the next one,
@@ -1064,8 +1078,8 @@ The toolbar at the top of the page gives you:
 
 - **Back** - undo the last choice (also wired to the browser Back button)
 - **History** - every line read so far, grouped under chapter headers with the line you are
-  on marked; click an earlier line to jump back to the start of that step, dropping
-  everything after it
+  on marked; click an earlier line to land on that exact line and drop everything after it,
+  then press on to draw one line at a time
 - **Skip** - fast-forward the current node's remaining text, then keep going through nodes
   you have already read; it stops at the first node you have not
 - **Save** - a Quicksave row plus three save slots in `localStorage`, with load and delete;
