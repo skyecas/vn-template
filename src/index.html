@@ -38,6 +38,7 @@
             <button id="btn-more" type="button" aria-expanded="false" aria-controls="more-menu" aria-haspopup="true">&#8943;</button>
             <div id="more-menu" class="panel" hidden>
                 <button id="btn-threads" type="button" aria-expanded="false" aria-controls="threads-panel" disabled>Threads</button>
+                <button id="btn-journal" type="button" aria-expanded="false" aria-controls="journal-panel" disabled>Journal</button>
                 <button id="btn-stats" type="button" aria-expanded="false" aria-controls="stats-panel" disabled>Stats</button>
                 <button id="btn-share" type="button" disabled>Share</button>
                 <button id="btn-title" type="button" disabled>Title</button>
@@ -62,6 +63,14 @@
             <button type="button" class="panel-close" data-close="threads-panel" aria-label="Close threads">&times;</button>
         </div>
         <ul id="threads-list"></ul>
+    </section>
+
+    <section id="journal-panel" class="panel" aria-label="Journal" hidden>
+        <div class="panel-head">
+            <h2>Journal</h2>
+            <button type="button" class="panel-close" data-close="journal-panel" aria-label="Close journal">&times;</button>
+        </div>
+        <ol id="journal-list"></ol>
     </section>
 
     <section id="save-panel" class="panel" aria-label="Save slots" hidden>

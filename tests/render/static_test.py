@@ -118,6 +118,7 @@ def main() -> int:
         "metabad": "?meta=not-base64!!",
         "extrasopen": "?extras=1",
         "stats": "?stats=1",
+        "annotations": f"?state={state(['annotations-test'])}&journal=1",
     }
     with served(BUILD) as base:
         BASE = f"{base}/src/index.html"
@@ -239,6 +240,38 @@ def main() -> int:
         "handwriting lines share one .handwriting sheet",
         "remember the milk" in hand_body and "blue coat" in hand_body,
         hand_body[:150],
+    )
+
+    # annotations (design 4.26): note and aside group by the sheet rule,
+    # the journal files its lines into the open panel and draws nothing
+    note_body = body_text(sheet(docs["annotations"], "note"))
+    ck(
+        "note lines share one .note card, the plain line closes it",
+        "ledger copy goes in the blue box" in note_body
+        and "sign it before the archive closes" in note_body
+        and "closes the note" not in note_body
+        and "closes the note" in body_text(docs["annotations"]),
+        note_body[:150],
+    )
+    aside_body = body_text(sheet(docs["annotations"], "aside"))
+    ck(
+        "aside lines share one .aside block, the plain line closes it",
+        "rain was always meant to fall here" in aside_body
+        and "lamp has been broken" in aside_body
+        and "closes the aside" not in aside_body
+        and "closes the aside" in body_text(docs["annotations"]),
+        aside_body[:150],
+    )
+    journal_doc = re.search(
+        r'<ol id="journal-list">(.*?)</ol>', docs["annotations"], re.DOTALL
+    )
+    journal_html = journal_doc.group(1) if journal_doc else ""
+    ck(
+        "journal panel holds both filed entries and no empty state",
+        "counted the shelf twice" in journal_html
+        and "blue box was empty after all" in journal_html
+        and "No journal entries yet." not in journal_html,
+        journal_html[:200],
     )
     ck(
         "stale variant index still renders",

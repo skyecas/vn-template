@@ -130,7 +130,7 @@
       },
       "allOf": [
         {
-          "if": {"properties": {"k": {"enum": ["letter", "handwriting"]}}},
+          "if": {"properties": {"k": {"enum": ["letter", "handwriting", "note", "aside", "journal"]}}},
           "then": {"not": {"required": ["v"]}},
           "else": {"required": ["v"]}
         }

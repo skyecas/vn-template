@@ -196,6 +196,12 @@ META_MESSAGE_TITLE_PATTERN = re.compile(r"^.+$")
 LETTER_PATTERN = re.compile(r"^/letter (.+)$", re.IGNORECASE)
 HANDWRITING_PATTERN = re.compile(r"^/handwriting (.+)$", re.IGNORECASE)
 
+# annotations (design 4.26): same shape, same rule - a bare marker is not
+# the marker, and the prose rides a literal token beside the mk
+NOTE_PATTERN = re.compile(r"^/note (.+)$", re.IGNORECASE)
+ASIDE_PATTERN = re.compile(r"^/aside (.+)$", re.IGNORECASE)
+JOURNAL_PATTERN = re.compile(r"^/journal (.+)$", re.IGNORECASE)
+
 PAUSE_PATTERN = re.compile(r"^/pause \d+\s?(?:ms|s)$", re.IGNORECASE)
 
 BACKGROUND_EFFECTS_PATTERN = re.compile(

@@ -380,6 +380,9 @@ number is needed later fails `expression`.
 | `/voice <file>` / `/voice none` | P4: set the typewriter blip for the lines that follow (4.8) |
 | `/letter <text>` | a line of a letter; consecutive lines share one paper sheet (4.23) |
 | `/handwriting <text>` | a line of a handwritten note; consecutive lines share one sheet (4.23) |
+| `/note <text>` | a sticky note in the flow; consecutive lines share one card (4.26) |
+| `/aside <text>` | an out-of-character aside; consecutive lines share one block (4.26) |
+| `/journal <text>` | files the line into the reader's journal panel; draws nothing (4.26) |
 | `/ambience <file>` / `/ambience none` | loop `src/audio/<file>` as a sound bed under the music until changed or cleared (4.24) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
@@ -2833,6 +2836,128 @@ to save - matching the 4.22 title scope.
   removed
 - ruff, deno and the generator are untouched; the `§7` screenshot pass
   picks up the new accent, Literata and toast position
+
+### 4.26 Annotations - notes, asides and the journal
+
+Three line markers that step beside the story instead of inside it: a
+sticky note pinned to the page, an out-of-character aside, and a journal
+entry filed into a panel the reader can open. Presentation only - no IR
+fields, no config keys, no frontmatter, and no new checks (the registry
+stays at 75). All three ride their line the way `/letter` does: the
+marker starts the line, one per line, the text after it is ordinary
+translatable prose, and a bare marker with nothing after it is not the
+marker (it fails `unknown_markers` like any misspelling).
+
+**Numbering:** this wave takes 4.26; chapter cards stay at 4.27.
+
+#### Syntax and grouping
+
+- `/note <text>` - one line of a sticky note; `/aside <text>` - one line
+  of an out-of-character aside; `/journal <text>` - one journal entry.
+  Inline markup, `{subs}` and sequences work in all three exactly as they
+  do in a letter line
+- Note and aside group by the 4.23 sheet rule verbatim: consecutive note
+  lines share one `.note` card, consecutive aside lines one `.aside`
+  block, the next drawn line without the marker closes it, a marker-only
+  line draws nothing and leaves it open, and the other annotation marker
+  closes it (letter and handwriting close them too, and vice versa - all
+  four kinds ride the same grouping state)
+- A note or aside block resets pov and message grouping behind it, the
+  same courtesy a paper sheet takes (4.23), and its lines keep `/voice`,
+  pacing, the typewriter reveal and a history entry like any drawn line -
+  the grouping and the flourish are draw-time decoration
+- `/journal <text>` draws nothing at all: no line, no history entry, no
+  textbox pacing step. The line's text (after inline resolution and the
+  translation lookup) is appended to the journal list instead, so a
+  journal line leaves an open sheet or message thread alone - it behaves
+  like every other non-drawing marker line
+- One annotation marker per line is the intent; if an author combines
+  them the first one on the line wins, the way every other mark does
+
+#### Presentation
+
+- Note: a sticky card - `--panel` background tinted toward `--accent`
+  (`color-mix`, so a themed story stays themed), hairline border, soft
+  shadow, a small rotation (-1.2deg) so it reads as a note stuck on the
+  page; the story's own font carries the text; the bubble width rule
+  (`max-width: 70%`) keeps it from spanning the column
+- Aside: deliberately not a card - centred, italic, set in `--ui-font`,
+  dimmed toward the background, slightly smaller than story text, with
+  generous margins; it reads as the director's voice interrupting the
+  scene rather than another document on it
+- Both flourish once as they appear at `--node-enter-dur` (the note
+  drops and settles into its rotation, the aside fades up); the global
+  reduced-motion rule flattens them to instant with no JS branch, as in
+  4.23; book and textbox presentations both carry them (4.21)
+- History, rollback and the transcript show note and aside text exactly
+  as they show any line's HTML (4.4); a journal entry never appears
+  there - it was never on the page
+
+#### The journal panel
+
+- The `⋯` menu gains a **Journal** button beside Threads, and
+  `index.html` a `journal-panel` section (panel head, close button, an
+  `<ol>` list) in the same frosted language as the rest; the empty state
+  is "No journal entries yet."
+- The button's toolbar rule mirrors threads: `inRun()` and the story
+  contains a journal line (the `storyHasThreads` scan shape over
+  `storyData`, so a story that never files an entry never shows the
+  button)
+- `renderJournalList()` paints the entries in the order they were filed;
+  it runs when the panel opens and from the same repaint sites as
+  `refreshHistoryList`/`refreshThreadsList`, so an open panel stays live
+  without ever painting a hidden one
+- The list rebuilds exactly where history rebuilds: `clearView` empties
+  it, and a replay, jump, rollback or shared-link restore re-files every
+  entry whose line draws again - journal state lives and dies with the
+  view, never in the state blob
+- Testing hook: `?journal=1` parks the open panel for a headless dump,
+  the `?stats=1` shape (4.3)
+
+#### Compiler and tooling
+
+- `patterns.py` gains `NOTE_PATTERN` / `ASIDE_PATTERN` / `JOURNAL_PATTERN`
+  (anchored, text required) and all three join `STRIPPABLE_MARKERS`, so
+  `unknown_markers` stays quiet; the lexer's whole-line branch for
+  `/letter` grows to five markers, each emitting `{"t":"mk","k":...}` plus
+  the remainder as a literal token - the text therefore flows through
+  prose lint, `--translations` and every walker untouched, and
+  `translate.py` needs no edit (the decision of 4.23 holds: the prose
+  rides a literal token, not the marker's `v`)
+- The `tokMk` arm of `schema/story.schema.json` adds the three kinds to
+  the no-`v` list beside letter and handwriting
+- `EXCLUSIVE_MARKERS` in `script.js` and `simulator.py` does not grow:
+  all three carry text, so none is a whole-line command; the simulator
+  needs no edit either - the text rides `lit` tokens like a letter
+  line's, so a headless walk still prints it, and the filing itself is
+  draw-time decoration the walkers never see
+- No check rows: the start-line and one-per-line rules are inherent to
+  the whole-line branch, so 4.1's registry sentence, the README Checks
+  line and design 7's baseline are all unchanged
+
+#### Demo and docs
+
+- `story/annotations-test.md` opens from the hub under Visuals and audio
+  ("How do I annotate the story"): a two-line sticky note closed by plain
+  prose, a two-line aside closed the same way, then two journal entries
+  with a closing line pointing the reader at `⋯` -> Journal; no colours,
+  no links and no choice loops, so the baseline stays at four warnings
+- README: the line-wide marker list and the marker table gain the three
+  markers, and a `## Notes, asides and the journal` section lands under
+  20 non-empty lines; 1.6's marker table in this file already carries
+  the three rows
+
+#### Ship shape
+
+- Checks unchanged: registry 75, baseline warnings four, pytest 223
+- static +5 over one new case (the case earns the no-captured-errors and
+  status-hidden guards plus note grouping, aside grouping and journal
+  entries, so the run moves 159 -> 164), over the demo node via `state()`
+  and the `?journal=1` dump - no fixture node needed
+- Drivers unchanged (main 62, textbox 20, the rest as they stand) unless
+  a driver pins the `⋯` menu's button list, in which case only that
+  assertion re-baselines; ruff, deno and the generator stay as they are;
+  the §7 screenshot pass covers the two new blocks and the open panel
 
 ## 5. Feature phases
 

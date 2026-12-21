@@ -26,6 +26,8 @@ choices:
       to: messages-test
     - label: How do I show a letter or handwriting
       to: letters-test
+    - label: How do I annotate the story
+      to: annotations-test
     - label: How can I visually show the weather at that time
       to: weather-test
     - label: How can I add extra background effects

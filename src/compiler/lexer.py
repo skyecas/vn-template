@@ -18,6 +18,7 @@ from .patterns import (
     AFTER_PATTERN,
     AMBIENCE_PATTERN,
     ANCHOR_PATTERN,
+    ASIDE_PATTERN,
     ATMOSPHERE_MOOD_PATTERN,
     ATMOSPHERE_PATTERN,
     BACKGROUND_COLOUR_PATTERN,
@@ -37,11 +38,13 @@ from .patterns import (
     HIDE_PATTERN,
     IF_PATTERN,
     INPUT_PATTERN,
+    JOURNAL_PATTERN,
     LETTER_PATTERN,
     MESSAGE_LINE_PATTERN,
     MESSAGE_TITLE_PATTERN,
     MESSAGE_UNSENT_PATTERN,
     MOVE_PATTERN,
+    NOTE_PATTERN,
     PACE_PATTERN,
     PAUSE_PATTERN,
     POV_PATTERN,
@@ -194,12 +197,18 @@ def lex_line(text: str) -> list[dict] | None:
         return [_mk("ambience", match.group(1))]
     if match := MESSAGE_TITLE_PATTERN.match(stripped):
         return [_mk("messageTitle", match.group(1))]
-    # letters and handwriting (design 4.23): the marker opens a paper sheet
-    # and the rest of the line lexes as the prose that fills it
+    # letters, handwriting and the annotations (design 4.23 / 4.26): the
+    # marker opens the block and the rest of the line lexes as the prose
     if match := LETTER_PATTERN.match(stripped):
         return [{"t": "mk", "k": "letter"}, *lex_content(match.group(1))]
     if match := HANDWRITING_PATTERN.match(stripped):
         return [{"t": "mk", "k": "handwriting"}, *lex_content(match.group(1))]
+    if match := NOTE_PATTERN.match(stripped):
+        return [{"t": "mk", "k": "note"}, *lex_content(match.group(1))]
+    if match := ASIDE_PATTERN.match(stripped):
+        return [{"t": "mk", "k": "aside"}, *lex_content(match.group(1))]
+    if match := JOURNAL_PATTERN.match(stripped):
+        return [{"t": "mk", "k": "journal"}, *lex_content(match.group(1))]
     if match := ANCHOR_PATTERN.match(stripped):
         # invisible landing point for a choice's `at` (design 1.3/1.6)
         return [_mk("anchor", match.group(1))]

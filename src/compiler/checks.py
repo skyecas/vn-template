@@ -20,6 +20,7 @@ from .patterns import (
     AFTER_PATTERN,
     AMBIENCE_PATTERN,
     ANCHOR_PATTERN,
+    ASIDE_PATTERN,
     ATMOSPHERE_MOOD_PATTERN,
     ATMOSPHERE_PATTERN,
     BACKGROUND_COLOUR_PATTERN,
@@ -39,6 +40,7 @@ from .patterns import (
     HEX_COLOURS,
     HIDE_PATTERN,
     INPUT_PATTERN,
+    JOURNAL_PATTERN,
     LETTER_PATTERN,
     MESSAGE_PATTERN,
     MESSAGE_TITLE_PATTERN,
@@ -51,6 +53,7 @@ from .patterns import (
     META_WEATHER_PATTERN,
     MOVE_PATTERN,
     NAMED_COLOURS,
+    NOTE_PATTERN,
     PACE_PATTERN,
     PAUSE_PATTERN,
     POV_PATTERN,
@@ -355,6 +358,9 @@ STRIPPABLE_MARKERS = [
     MESSAGE_TITLE_PATTERN,
     LETTER_PATTERN,
     HANDWRITING_PATTERN,
+    NOTE_PATTERN,
+    ASIDE_PATTERN,
+    JOURNAL_PATTERN,
     PAUSE_PATTERN,
     WEATHER_PATTERN,
     SFX_PATTERN,
@@ -447,8 +453,15 @@ def prose_lint(parts: dict[str, NodeIR]) -> list[str]:
         for part in path.variants:
             for index, (line_no, raw) in enumerate(part.src):
                 stripped = raw.strip()
-                # a sheet marker hands its text to the lint (design 4.23)
-                for pattern in (LETTER_PATTERN, HANDWRITING_PATTERN):
+                # a sheet or annotation marker hands its text to the lint
+                # (design 4.23 / 4.26)
+                for pattern in (
+                    LETTER_PATTERN,
+                    HANDWRITING_PATTERN,
+                    NOTE_PATTERN,
+                    ASIDE_PATTERN,
+                    JOURNAL_PATTERN,
+                ):
                     if marked := pattern.match(stripped):
                         stripped = marked.group(1)
                         break

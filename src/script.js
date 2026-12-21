@@ -137,6 +137,7 @@ function redrawForLanguage() {
         showTitle();
         refreshHistoryList();
         refreshThreadsList();
+        refreshJournalList();
         renderExtras();
         return;
     }
@@ -148,6 +149,7 @@ function redrawForLanguage() {
         .then(() => {
             refreshHistoryList();
             refreshThreadsList();
+            refreshJournalList();
             renderExtras();
         })
         .catch(e => error(e.message));
@@ -1500,6 +1502,10 @@ function stopSkipAtUnread(pathBefore, state) {
 // recorded as lines render, replayed when the history panel opens
 let storyHistory = [];
 
+// the journal (design 4.26): resolved /journal text in read order, never in
+// the state blob - a replay re-derives it from the lines that wrote it
+let journalEntries = [];
+
 // rollback (design 4.4): the serialized blob at the last entry, so a push
 // only clones state when something actually moved, and a park gate that
 // holds the last node's walk until the reader steps it forward again.
@@ -1532,6 +1538,7 @@ async function maybeParkRollback(ctx) {
     while (rollbackGate && storyHistory.length >= rollbackGate.target) {
         refreshHistoryList(); // the panel repaints at the park, not at release
         refreshThreadsList();
+        refreshJournalList();
         await new Promise(resolve => parkWaiters.push(resolve));
         if (ctx.generation !== renderGeneration) return;
     }
@@ -1619,7 +1626,7 @@ function rollbackTo(index) {
     }
     if (!snap) return;
     const carry = storyHistory.slice(0, index + 1).map(e => e.state || null);
-    restoreState(snap, index + 1, carry).then(refreshHistoryList).then(refreshThreadsList);
+    restoreState(snap, index + 1, carry).then(refreshHistoryList).then(refreshThreadsList).then(refreshJournalList);
 }
 
 // the toolbar button and Ctrl+Z both step back one line; inert while a
@@ -2633,7 +2640,8 @@ function newMarks() {
         pov: null,
         message: null,
         unsent: null,
-        sheet: null, // design 4.23: "letter" or "handwriting", the sheet it joins
+        sheet: null, // design 4.23/4.26: the sheet kind the line joins
+        journal: false, // design 4.26: the line is a journal entry, not prose
     };
 }
 
@@ -2665,8 +2673,10 @@ function collectToken(token, ctx, lineIndex, marks) {
             else if (token.k === "pov" && marks.pov === null) marks.pov = token.v;
             else if (token.k === "message" && marks.message === null) marks.message = token.v;
             else if (token.k === "messageUnsent" && marks.unsent === null) marks.unsent = token.v;
-            else if ((token.k === "letter" || token.k === "handwriting") && marks.sheet === null) {
-                marks.sheet = token.k; // design 4.23: first marker of the line wins
+            else if (["letter", "handwriting", "note", "aside"].includes(token.k) && marks.sheet === null) {
+                marks.sheet = token.k; // design 4.23/4.26: first marker wins
+            } else if (token.k === "journal" && !marks.journal && marks.sheet === null) {
+                marks.journal = true; // design 4.26: first annotation wins the line
             }
             break;
     }
@@ -2830,6 +2840,19 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // what the author wrote rather than by what the state substituted in (4.9)
     const hit = lookup(keyTokens([entry], ctx, lineIndex).trim());
     if (hit !== null) marks.text = substVars(hit, ctx.state.vars);
+
+    // a journal entry (design 4.26): the resolved text appends to the list
+    // and the line draws nothing - no sheet, no history, no textbox pacing
+    if (marks.journal) {
+        const text = marks.text.trim();
+        if (text) {
+            // parsed and sanitized like any drawn line, so inline markup
+            // reads in the panel exactly as it would on the page (4.26)
+            journalEntries.push(DOMPurify.sanitize(marked.parse(text)));
+            refreshJournalList();
+        }
+        return false;
+    }
 
     const storyLine = document.createElement("div");
     storyLine.className = "story-line";
@@ -3669,6 +3692,8 @@ function clearView() {
     renderGeneration++;
     liveRender = false; // whatever was drawing is dead: it grants nothing now
     storyHistory = [];
+    journalEntries = []; // the wiped run's journal dies with its lines (4.26)
+    refreshJournalList();
     lastHistorySer = null;
     rollbackCarry = null;
     disarmRollbackGate(); // a parked rollback walk dies with the wiped page
@@ -3749,6 +3774,7 @@ window.addEventListener("popstate", () => {
         showTitle();
         refreshHistoryList();
         refreshThreadsList();
+        refreshJournalList();
         return;
     }
     hideTitle();
@@ -3758,7 +3784,7 @@ window.addEventListener("popstate", () => {
     currentState = stepStates[stepStates.length - 1] || state;
     writeAutosave(currentState);
     updateBackButton();
-    renderForward(0).then(refreshHistoryList).then(refreshThreadsList).catch(e => error(e.message));
+    renderForward(0).then(refreshHistoryList).then(refreshThreadsList).then(refreshJournalList).catch(e => error(e.message));
 });
 
 // a hidden tab holds the countdown like an open panel does (design 4.5)
@@ -4134,7 +4160,7 @@ function jumpToStep(step) {
     const snapshot = stepStates[step];
     // already on that step: nothing to drop, nothing to redraw
     if (!snapshot || step >= stepStates.length - 1) return;
-    restoreState(snapshot).then(refreshHistoryList).then(refreshThreadsList);
+    restoreState(snapshot).then(refreshHistoryList).then(refreshThreadsList).then(refreshJournalList);
 }
 
 // repaint the history panel once a jump or a Back has rewritten the story
@@ -4215,6 +4241,29 @@ function renderHistoryList(follow = false) {
 function refreshThreadsList() {
     const panel = document.getElementById("threads-panel");
     if (panel && !panel.hidden) renderThreadsList();
+}
+
+function refreshJournalList() {
+    const panel = document.getElementById("journal-panel");
+    if (panel && !panel.hidden) renderJournalList();
+}
+
+function renderJournalList() {
+    const list = document.getElementById("journal-list");
+    list.textContent = "";
+    if (!journalEntries.length) {
+        const li = document.createElement("li");
+        li.className = "journal-empty";
+        li.textContent = "No journal entries yet.";
+        list.appendChild(li);
+        return;
+    }
+    // read order, oldest first - the list is the run's own record (4.26)
+    for (const text of journalEntries) {
+        const li = document.createElement("li");
+        li.innerHTML = text;
+        list.appendChild(li);
+    }
 }
 
 function renderThreadsList() {
@@ -4370,7 +4419,7 @@ function loadQuicksave() {
         return false;
     }
     closeAllPanels();
-    restoreState(sanitizeState(slot)).then(refreshHistoryList).then(refreshThreadsList);
+    restoreState(sanitizeState(slot)).then(refreshHistoryList).then(refreshThreadsList).then(refreshJournalList);
     showToast("Quicksave loaded");
     return true;
 }
@@ -4444,7 +4493,7 @@ function renderSaveSlots() {
             const latest = readStore(SAVES_KEY, {})[i];
             if (!latest) return;
             closeAllPanels();
-            restoreState(sanitizeState(latest)).then(refreshHistoryList).then(refreshThreadsList);
+            restoreState(sanitizeState(latest)).then(refreshHistoryList).then(refreshThreadsList).then(refreshJournalList);
         });
         slot.appendChild(loadBtn);
 
@@ -4526,6 +4575,7 @@ const toolbarRules = [
     // the title bar keeps Stats whenever the story tracks any (4.22)
     ["btn-stats", () => storyTracksStats()],
     ["btn-threads", () => inRun() && currentState && currentState.path.length > 0 && storyHasThreads()],
+    ["btn-journal", () => inRun() && currentState && currentState.path.length > 0 && storyHasJournal()],
     ["btn-share", () => inRun() && currentState && currentState.path.length > 0],
     ["btn-title", () => inRun() && currentState && currentState.path.length > 0 &&
         (!config || config.titleButton !== false)],
@@ -4559,6 +4609,21 @@ function storyHasThreads() {
         storyThreads = hit(storyData.nodes);
     }
     return storyThreads === true;
+}
+
+// the same scan shape over the lines a journal marker rides (4.26)
+let storyJournal = null;
+function storyHasJournal() {
+    if (storyJournal === null && storyData) {
+        storyJournal = Object.values(storyData.nodes).some(node =>
+            (node.variants || []).some(variant =>
+                (variant.lines || []).some(entry =>
+                    Array.isArray(entry) && entry.some(token => token.t === "mk" && token.k === "journal")
+                )
+            )
+        );
+    }
+    return storyJournal === true;
 }
 
 function updateToolbarRelevance() {
@@ -4620,6 +4685,7 @@ function openPanel(btnId) {
     btn.setAttribute("aria-expanded", "true");
     if (panel.id === "history-panel") renderHistoryList(true); // opens at the current line
     if (panel.id === "threads-panel") renderThreadsList();
+    if (panel.id === "journal-panel") renderJournalList();
     if (panel.id === "save-panel") renderSaveSlots();
     if (panel.id === "stats-panel") renderStats();
     if (panel.id === "extras-panel") renderExtras();
@@ -4638,6 +4704,7 @@ function initControls() {
     const toggles = [
         ["btn-history", "history-panel"],
         ["btn-threads", "threads-panel"],
+        ["btn-journal", "journal-panel"],
         ["btn-save", "save-panel"],
         ["btn-stats", "stats-panel"],
         ["btn-settings", "settings-panel"],
@@ -4729,7 +4796,7 @@ function initControls() {
         if (!currentState.path.length) {
             const saved = readAutosave();
             if (saved) {
-                restoreState(sanitizeState(saved)).then(refreshHistoryList).then(refreshThreadsList);
+                restoreState(sanitizeState(saved)).then(refreshHistoryList).then(refreshThreadsList).then(refreshJournalList);
                 return;
             }
             hideTitle();
@@ -5141,6 +5208,10 @@ async function initStory() {
         // dump of the personal counts
         if (new URLSearchParams(window.location.search).get("stats") === "1") {
             openPanel("btn-stats");
+        }
+        // the journal's own dump hook (design 4.26), the ?stats=1 shape
+        if (new URLSearchParams(window.location.search).get("journal") === "1") {
+            openPanel("btn-journal");
         }
     } catch (e) {
         console.error(e);

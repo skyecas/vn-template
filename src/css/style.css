@@ -575,7 +575,8 @@ body.wide-choices {
    grouped from the run of marker lines that wrote it */
 
 .letter,
-.handwriting {
+.handwriting,
+.note {
     box-sizing: border-box;
     /* the bubble's width rule, so a sheet never spans wider than a message */
     max-width: 70%;
@@ -589,7 +590,9 @@ body.wide-choices {
 /* a sheet carries its own lines: the story's spacing rhythm belongs to the
    page, and the handwriting's rules need the line height to stay exact */
 .letter .story-line,
-.handwriting .story-line {
+.handwriting .story-line,
+.note .story-line,
+.aside .story-line {
     margin-bottom: 0;
 }
 
@@ -642,6 +645,50 @@ body.wide-choices {
     to {
         opacity: 1;
         transform: translateY(0) rotate(0.3deg);
+    }
+}
+
+/* a sticky note (design 4.26): the panel tinted toward the accent, so a
+   themed story stays themed, stuck on at a slight angle */
+.note {
+    background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+    border-radius: 3px;
+    box-shadow: 0 10px 22px color-mix(in srgb, #000 26%, transparent);
+    transform: rotate(-1.2deg);
+    animation: note-in var(--node-enter-dur, 400ms) ease both;
+}
+@keyframes note-in {
+    from {
+        opacity: 0;
+        transform: translateY(-0.85rem) rotate(-4deg);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) rotate(-1.2deg);
+    }
+}
+
+/* an aside (design 4.26): deliberately not a card - the director's voice
+   interrupting the scene rather than another document on it */
+.aside {
+    box-sizing: border-box;
+    max-width: 70%;
+    margin: 1.6em auto;
+    padding: 0;
+    text-align: center;
+    font-family: var(--ui-font);
+    font-style: italic;
+    font-size: 0.9em;
+    color: color-mix(in srgb, var(--text) 62%, var(--bg));
+    animation: aside-in var(--node-enter-dur, 400ms) ease both;
+}
+@keyframes aside-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
     }
 }
 

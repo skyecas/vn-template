@@ -741,6 +741,27 @@ arrive at `nodeTransitionTime`, and reduced motion makes them instant. They are 
 no state, no config key, and history records their lines exactly as it does any other. See
 `story/letters-test.md` - the hub's "How do I show a letter or handwriting" entry.
 
+## Notes, asides and the journal
+
+`/note <text>`, `/aside <text>` and `/journal <text>` step beside the story instead of inside it,
+riding their line exactly like `/letter`: the marker starts it, one per line, text required, and
+every inline rule stays intact. Note and aside group by the sheet rule - consecutive note lines
+share one sticky card, consecutive aside lines one block, and the next drawn line without the
+marker closes them. History, rollback and the transcript carry their text like any other line.
+
+The note is a `--panel` card tinted toward `--accent`, with a hairline border, a soft shadow and
+a -1.2deg stuck-on rotation in the story's own font. The aside is deliberately not a card:
+centred, italic, set in `--ui-font`, dimmed and slightly smaller, the director's voice
+interrupting the scene. Both flourish once at `nodeTransitionTime`; reduced motion makes them
+instant.
+
+`/journal <text>` draws nothing at all - no line, no history entry, no pacing step. The resolved
+text files into the reader's journal instead: a **Journal** button in the `⋯` menu (shown only
+when the story files an entry) opens a panel listing entries in read order, rebuilt from the
+lines on every replay. Journal state never touches saves or the URL, and `?journal=1` parks the
+panel open for a headless dump. See `story/annotations-test.md` - the hub's "How do I annotate
+the story" entry.
+
 ## Presentation modes
 
 `presentation: textbox` in a node's front matter swaps the scrolling book for a classic
@@ -870,7 +891,7 @@ Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
 
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
 `/effect reset`, `/weather`, `/sfx`, `/ambience`, `/voice`, `/message-title`, `/letter`,
-`/handwriting`, `/input`, `/show`, `/expr`,
+`/handwriting`, `/note`, `/aside`, `/journal`, `/input`, `/show`, `/expr`,
 `/hide`, `/move`, `/flip`, `/shake`, `/flash`, `/atmosphere`, `/atmosphere-mood`, `/accent`,
 `/accent-mood`, `/bars` and `/after`. Everything else is inline and can sit anywhere
 in the text, with the marker itself stripped out.
@@ -908,6 +929,9 @@ in the text, with the marker itself stripped out.
 | `/voice file` / `/voice none` | sets the blip later lines tap while they type; `none` stops it |
 | `/letter <text>` | a line of a letter; consecutive lines share one paper sheet (4.23) |
 | `/handwriting <text>` | a line of a handwritten note; consecutive lines share one sheet (4.23) |
+| `/note <text>` | a sticky note card; consecutive lines share one card (4.26) |
+| `/aside <text>` | an out-of-character aside, centred and italic; consecutive lines share one block (4.26) |
+| `/journal <text>` | files the line into the reader's journal panel; draws nothing (4.26) |
 
 `fastest`, `faster`, `fast`, `slow`, `slower`, `slowest` are the named paces; their multipliers
 come from `paceMultipliers` in `config.yaml`.
