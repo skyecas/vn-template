@@ -2894,12 +2894,37 @@ await clickChoice("What about when I end the story");
                 ck("load disabled on empty slot", $("save-slots").children[1].querySelectorAll("button")[1].disabled);
                 $("btn-save").click();
 
-                // make a choice: should push a history entry
+                // make a choice: should push a history entry - and through
+                // the keyboard this time (4.28): the ring walks the list,
+                // then Enter takes the very button the click used to
                 const before = location.search;
                 const choice = document.querySelector(".story-choice:not([disabled])");
                 ck("an enabled choice exists", !!choice);
                 if (choice) {
-                    choice.click();
+                    const ringKey = k => document.body.dispatchEvent(
+                        new KeyboardEvent("keydown", { key: k, bubbles: true }));
+                    const liveChoices = () =>
+                        [...document.querySelectorAll(".story-choice.active:not(:disabled)")];
+                    const ringState = () => liveChoices().map(b => b.className).join(" | ");
+                    ringKey("ArrowDown");
+                    ck("arrow down rings the first live choice",
+                       liveChoices()[0] === choice && choice.classList.contains("browsing")
+                           && document.activeElement === choice,
+                       ringState());
+                    ringKey("ArrowDown");
+                    ck("arrow down walks the ring on",
+                       liveChoices().length > 1 && liveChoices()[1].classList.contains("browsing")
+                           && !choice.classList.contains("browsing"),
+                       ringState());
+                    ringKey("ArrowUp");
+                    ck("arrow up walks the ring back",
+                       choice.classList.contains("browsing") && document.activeElement === choice,
+                       ringState());
+                    ringKey("Enter");
+                    ck("Enter takes the ringed choice",
+                       choice.classList.contains("selected")
+                           && !document.querySelector(".story-choice.browsing"),
+                       `selected=${choice.classList.contains("selected")}`);
                     await wait(2500);
                     ck("choice pushed state", location.search !== before && location.search.includes("state="));
                     ck("back button enabled after choice", !$("btn-back").disabled);

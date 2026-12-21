@@ -711,7 +711,7 @@ Render receives the finished blob and draws it; it never writes to it.
 
 ### 2.4 Runtime responsibilities
 
-**Does:** load `story.json` + `config.yaml`; own the state blob (URL sync incl. `pushState`/`replaceState`, 3 save slots, popstate, history snapshots, jump-to-step, line-level rollback); run the transition function; render token streams through the existing visual machinery under the active presentation mode (4.21); input (advance/reveal, click-to-advance, 1-9 hotkeys, auto-advance, timed choices, panels, toolbar).
+**Does:** load `story.json` + `config.yaml`; own the state blob (URL sync incl. `pushState`/`replaceState`, 3 save slots, popstate, history snapshots, jump-to-step, line-level rollback); run the transition function; render token streams through the existing visual machinery under the active presentation mode (4.21); input (advance/reveal, click-to-advance, 1-9 hotkeys, arrow-key choice browsing (4.28), auto-advance, timed choices, panels, toolbar).
 
 **Stops doing:** parsing any syntax - no marker regexes, no condition regexes, no `{}` logic, no frontmatter awareness.
 
@@ -3072,6 +3072,79 @@ and nothing else) and no new checks: the registry stays at 75.
   inside the existing budgets
 - ruff, deno and the generator stay as they are; the §7 screenshot pass
   covers the card on the demo walk
+
+### 4.28 Choice browsing
+
+The reader can walk a choice list from the keyboard: the arrow keys move a
+ring down the live choices, wrapping at either end, and `Enter` or `Space`
+takes the one it sits on. The ring is focus itself - `button.focus()` plus
+a `.browsing` class drawing the accent outline the Tab key already draws -
+so a screen reader announces every move and the page learns no new visual
+language. Presentation only: no IR fields, no config keys, no settings row,
+no new UI strings and no new checks; the registry stays at 75.
+
+#### The ring
+
+- One branch in the `keydown` handler, ahead of the Space/Enter advance:
+  `ArrowDown` and `ArrowRight` step forward, `ArrowUp` and `ArrowLeft` step
+  back, both wrap, and the first press from no ring lands on the first live
+  choice (on the last one when stepping back)
+- Only `activeChoiceButtons()` ever rings - the live, enabled
+  `.story-choice` set - so records, locked buttons, the redo button and
+  buttons still in their fade-in window are all out: a replay can never
+  ring a receipt
+- The move stands down when the reader is not looking at the list: with the
+  title screen up, or a panel or a modal open, the arrows keep their native
+  scroll and ring nothing
+- Focus rides with the ring, so Tab and the arrows agree on one element,
+  and `focus()` scrolls a long list into view rather than ringing somewhere
+  off the bottom
+
+#### Taking the choice
+
+- `Enter` or `Space` with a ring on a live choice (or a live choice already
+  focused by Tab) activates that button and `preventDefault`s, so the
+  browser's own activation cannot fire it a second time; with no ring the
+  keys keep their current meaning - finish the reveal, follow the lone
+  choice
+- `1`-`9` still jumps straight to a numbered choice and the mouse is
+  untouched; a pick freezes its block as a receipt on either pick path and
+  drops the ring with it, and `clearView` clears any ring a wipe outlives
+- The gate covers the frosted layers too, so the ring never moves behind an
+  open panel, and `Esc` keeps closing that panel first
+
+#### What it is not
+
+- No config key, no Settings row, no marker: browsing is reading, not a
+  feature of the story. No compiler, walker, simulator or pytest change -
+  the runtime's input list (2.4) simply gains the arrows
+
+#### Demo
+
+- `story/keys-test.md` rings two authored choices of its own (the keyboard
+  takes one, the mouse the other - an authored choice to a page the path
+  has already read hides, so both land on siblings) plus the shared menu,
+  and `story/keys-test-2.md` / `story/keys-test-3.md` name which input took
+  the pick and close with the menu; no colours, no links and no choice
+  loops, so the baseline stays at four warnings
+- Hub: "How do I drive the choices from the keyboard" under Basics, after
+  the text-input entry
+- README: the reading list's `1`-`9` bullet gains the arrows, and a
+  `## Choice browsing` section lands under 20 non-empty lines
+
+#### Ship shape
+
+- Checks unchanged: registry 75, baseline warnings four, pytest 223
+- static +3 over one new dump case (the case earns the two generic guards
+  plus one that reads the demo's own labels, so the run moves 168 -> 171)
+- main re-baselines 64 -> 68 at the run's existing pick moment: the ring
+  lands on the first live choice, walks on, walks back, and `Enter` takes
+  the very button the click used to - the pick itself is identical, so
+  every later step of the run is unchanged
+- ruff, deno and the generator stay as they are; no screenshot pass (the
+  ring is a focus outline)
+
+**Numbering:** this wave takes 4.28.
 
 ## 5. Feature phases
 

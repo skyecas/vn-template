@@ -15,6 +15,8 @@ choices:
       to: timed-demo
     - label: How do I ask the reader for text
       to: input-test
+    - label: How do I drive the choices from the keyboard
+      to: keys-test
     - label: What happens to a choice with no implementation
       to: not-done
     - label: What about when I end the story

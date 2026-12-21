@@ -599,6 +599,23 @@ clickable rollback targets. Line effects ran when the node was entered, so stepp
 inside a node undoes picks and typed answers rather than those effects. See
 `story/rollback-test.md`.
 
+## Choice browsing
+
+The arrow keys walk a ring down the choices on screen: `Down` (or `Right`) moves to the next one,
+`Up` (or `Left`) back to the previous, and the list wraps, so the last choice steps round to the
+first. The ring is focus itself, wearing the same accent outline the Tab key already uses, so it
+announces to a screen reader and the page learns no new look.
+
+`Enter` or `Space` takes the choice the ring sits on - the same pick a click makes - while the
+keys keep their usual job everywhere else: finishing a line's reveal, following a lone choice.
+`1`-`9` still jumps straight to a numbered choice, and the mouse is untouched.
+
+The ring only ever walks choices you can see: it stands down behind the title screen and while a
+panel or modal is open, where the arrows just scroll as usual, and only a live list rings at all,
+so a replayed link or a picked page stays still. There is no config key, because browsing is
+reading rather than a feature of the story. See `story/keys-test.md` - the hub's "How do I drive
+the choices from the keyboard" entry.
+
 ## Text input
 
 `/input <var>` on a line of its own stops the reveal and drops a single-line field into the
@@ -1050,6 +1067,8 @@ While reading you can also:
   back to the bottom, where tracking picks up again; a **Jump to latest** button sits
   bottom-right while you are away and returns you to the live line
 - **`1`-`9`** - pick that numbered choice directly
+- **Arrow keys** - walk the ring between the choices on screen; `Enter` / `Space` takes the one it
+  sits on, and `1`-`9` still jumps straight to a numbered choice
 - **`Ctrl+S` / `Ctrl+Shift+S`** - quicksave, and load it back again (`Cmd` on macOS); both are
   ignored while a form control has focus
 

@@ -120,6 +120,7 @@ def main() -> int:
         "stats": "?stats=1",
         "annotations": f"?state={state(['annotations-test'])}&journal=1",
         "chaptercards": f"?state={state(['chapter-cards-test'])}",
+        "keys": f"?state={state(['keys-test'])}",
     }
     with served(BUILD) as base:
         BASE = f"{base}/src/index.html"
@@ -286,6 +287,15 @@ def main() -> int:
     ck(
         "chapter card demo draws its prose",
         "announced this one" in body_text(docs["chaptercards"]),
+    )
+
+    # the choice browsing demo (4.28): both authored choices draw as records
+    # over the merged menu, so a reader arrives at a list worth walking
+    ck(
+        "keyboard demo draws both authored choices",
+        "Ring this choice and press Enter" in docs["keys"]
+        and "Or ring this one and click it" in docs["keys"],
+        "",
     )
     ck(
         "stale variant index still renders",

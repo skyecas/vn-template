@@ -3167,6 +3167,7 @@ async function renderInlineButtons(block, visible, ctx, mode, onPick, locked = [
                     other.button.removeEventListener("click", other.button._clickButton);
                     other.button.disabled = true;
                     other.button.classList.remove("active");
+                    other.button.classList.remove("browsing"); // taken, so unringed (4.28)
                     other.button.classList.add(other.c === c ? "selected" : "unselected");
                 }
                 onPick(c);
@@ -3375,6 +3376,7 @@ function unselectChoices() {
         button.removeEventListener("click", button._clickButton);
         button.disabled = true;
         button.classList.remove("active");
+        button.classList.remove("browsing"); // a taken choice stops ringing (4.28)
         button.classList.add("unselected");
         if (button.classList.contains("selected")) {
             button.classList.remove("unselected");
@@ -4791,9 +4793,52 @@ function initControls() {
             return;
         }
 
-        // Space / Enter: finish the reveal, or follow the lone choice; when a
-        // control itself has focus, let its native activation handle the key
+        // arrow-key choice browsing (4.28): the ring walks the live choices
+        // and wraps; with nothing to ring - no list, or one the reader is
+        // not looking at - the arrows keep their native scroll
+        if (/^Arrow(?:Up|Down|Left|Right)$/.test(e.key)) {
+            const live = activeChoiceButtons();
+            const watching =
+                live.length &&
+                document.getElementById("title-screen").hidden &&
+                !document.querySelector(".panel:not([hidden]), .modal:not([hidden])");
+            if (watching) {
+                e.preventDefault();
+                const forward = e.key === "ArrowDown" || e.key === "ArrowRight";
+                const ringed = document.querySelector(".story-choice.browsing");
+                const at = live.indexOf(ringed);
+                const next =
+                    at === -1
+                        ? live[forward ? 0 : live.length - 1]
+                        : live[(at + (forward ? 1 : live.length - 1)) % live.length];
+                if (ringed) ringed.classList.remove("browsing");
+                next.classList.add("browsing");
+                // the ring is focus, so the outline and the announcement
+                // come from the browser itself (4.28)
+                next.focus();
+            }
+            return;
+        }
+
+        // Space / Enter: a ringed or tab-focused choice takes the key itself,
+        // preventDefault'd so the browser's own activation cannot fire it
+        // twice; otherwise finish the reveal or follow the lone choice. When
+        // another control has focus, let its native activation handle the key
         if (e.key === " " || e.key === "Enter") {
+            const live = activeChoiceButtons();
+            const ringed = document.querySelector(".story-choice.browsing");
+            const focus = document.activeElement;
+            const loose = !focus || focus === document.body;
+            const meant = live.includes(focus)
+                ? focus
+                : loose && live.includes(ringed)
+                  ? ringed
+                  : null;
+            if (meant) {
+                e.preventDefault();
+                meant.click();
+                return;
+            }
             if (e.target.closest("button, a")) return;
             e.preventDefault();
             advanceOrReveal();
