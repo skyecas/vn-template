@@ -20,7 +20,12 @@ autoAdvance: 800
 
 # the bottom bar's contents: listed vars show as "name: value" once the
 # story has set them; a node's chapter: label rides along on its own
-hud: [score, coins]
+hud: [score]
+
+# vars drawn as progress bars in the bottom bar: name -> the number that
+# fills the bar, after the hud: text entries (design 4.30)
+hud_bars:
+    coins: 50
 
 # the toolbar's Title button: its label, or false to leave it off the bar;
 # it parks the run behind the title screen (design 4.5)

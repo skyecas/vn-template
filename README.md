@@ -492,6 +492,21 @@ Strings live in the same `vars` map: quote them in the front matter (`home: "Ald
 write them with an effect (`player = "Skye"`), compare with `==` / `!=` only, and substitute
 them anywhere with `{player}`. See `story/string-test.md`.
 
+## HUD stat bars
+
+`hud_bars: {<var>: <max>}` in `config.yaml` draws the listed vars as progress bars in the
+bottom bar, after the `hud:` text entries and in config order. Each bar shows its label, a
+track filled to `clamp(value, 0, max) / max`, and the value as `v/max` - the same x/y shape
+the stats panel counts use - clamped the same way, so a value past the max reads `max/max`
+and stops.
+
+A var nobody has set leaves its slot out exactly like a `hud:` entry; a var set to zero draws
+an empty track, since the slot is there and only the magnitude is nothing. Numbers only: a
+boolean or string value leaves the slot out, and an entry whose max is not a positive number
+draws nothing at all - the engine guards its config rather than failing the build over it. A
+var named in both lists draws as its bar, and the bar hides with the rest of the HUD whenever
+it would be empty. See `story/hud-test.md` - the hub's "How do I show a stat as a bar" entry.
+
 ## Fairmath
 
 A stat that must never leave `0..100` uses the fairmath ops instead of a plain delta: `trust %+ 10`
@@ -1008,6 +1023,10 @@ renders as `name: value` once the story has set it (unset vars leave their slot 
 node's `chapter:` front matter is the sticky label the bar keeps until another node changes
 it. The bar hides on the title screen and whenever it would be empty. A live walk into a new
 chapter announces itself with a chapter card first (see Chapter cards).
+
+`hud_bars: {<var>: <max>}` draws the listed vars as progress bars in the same bar, after the
+text entries: the fill covers the value over the max and the value reads `v/max`, both clamped
+(see HUD stat bars below).
 
 `titleButton` configures the toolbar's **Title** button: a string is the label it shows (the
 default is `Title`) and `false` leaves it off the bar. It parks the run behind the title

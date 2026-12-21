@@ -1585,6 +1585,32 @@ body.high-contrast .story-choice.locked {
     opacity: 0.85;
 }
 
+/* stat bars (4.30): label, track, fill and the clamped value beside them */
+.hud-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.hud-bar-label {
+    opacity: 0.85;
+}
+
+.hud-bar-track {
+    width: 5.5rem;
+    height: 0.4rem;
+    overflow: hidden;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--fg) 18%, transparent);
+}
+
+.hud-bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+}
+
 /* keep the last lines clear of the bar while it shows */
 body:has(#hud:not([hidden])) #story-container {
     padding-bottom: 3rem;

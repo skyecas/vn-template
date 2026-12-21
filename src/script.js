@@ -4139,6 +4139,36 @@ function renderHud() {
                 (typeof value === "boolean" ? (value ? "yes" : "no") : formatVar(value));
             hud.appendChild(entry);
         }
+        // design 4.30: hud_bars draws the listed vars as bars after the text
+        // entries - numbers only, both ends of the fill clamped to the max,
+        // and a bad max or an unset var simply leaves the slot out
+        const bars =
+            config.hud_bars && typeof config.hud_bars === "object" && !Array.isArray(config.hud_bars)
+                ? Object.entries(config.hud_bars)
+                : [];
+        for (const [name, max] of bars) {
+            if (!currentState.vars || !(name in currentState.vars)) continue;
+            const value = currentState.vars[name];
+            if (typeof value !== "number" || !Number.isFinite(value)) continue;
+            if (typeof max !== "number" || !Number.isFinite(max) || max <= 0) continue;
+            const shown = Math.min(Math.max(value, 0), max);
+            const entry = document.createElement("span");
+            entry.className = "hud-bar";
+            const label = document.createElement("span");
+            label.className = "hud-bar-label";
+            label.textContent = name;
+            const track = document.createElement("span");
+            track.className = "hud-bar-track";
+            const fill = document.createElement("span");
+            fill.className = "hud-bar-fill";
+            fill.style.width = `${Math.round((shown / max) * 100)}%`;
+            track.appendChild(fill);
+            const amount = document.createElement("span");
+            amount.className = "hud-bar-value";
+            amount.textContent = `${formatVar(shown)}/${formatVar(max)}`;
+            entry.append(label, track, amount);
+            hud.appendChild(entry);
+        }
     }
     hud.hidden = hud.childNodes.length === 0;
 }

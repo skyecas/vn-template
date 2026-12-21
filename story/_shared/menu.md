@@ -60,6 +60,8 @@ choices:
       if: flags-demo-seen
     - label: How do I track a score or number
       to: vars-test
+    - label: How do I show a stat as a bar
+      to: hud-test
     - label: How do achievements and the endings gallery work
       to: achievements-test
     - label: How do saves and the back button work

@@ -1405,6 +1405,29 @@ the exact run to someone else, and what the screen always tells you.
 - The bar (`#hud`) is fixed at the bottom of the viewport and hides whenever
   it would be empty: title screen, no chapter and no listed var set
 
+#### Stat bars
+
+- `hud_bars: {<var>: <max>}` in config.yaml maps a var name to the positive
+  number that fills its bar; `renderHud` draws them after the `hud:` text
+  entries, in config order, as label, track, fill and a `v/max` value in the
+  x/y shape the stats panel counts use (4.3)
+- The fill covers `clamp(value, 0, max) / max` and the value clamps with it,
+  so a value past the max reads `max/max` and stops; a var nobody has set
+  leaves its slot out exactly like a `hud:` entry, while a var set to zero
+  draws an empty track - the slot is there, only the magnitude is nothing
+- Numbers only: booleans and strings leave the slot out (a bar measures
+  magnitude; the `hud:` text entry still reads booleans yes/no). An entry
+  whose max is not a positive number draws nothing at runtime - the engine
+  guards its own config the way `hud:` is unguarded, no build check, so the
+  registry stays at 75
+- A var named in both lists draws as its bar, one slot rather than two; the
+  label and value text carry the number for screen readers and the fill is
+  decoration
+- The bar is rebuilt with the rest of `#hud` on every state move, so the
+  fill redraws instantly: no width animation, nothing for reduced motion to
+  outrank and no number ever mid-tween under an open panel; it hides with
+  the bar whenever it would be empty
+
 ### 4.6 Text input and font size (P3-D)
 
 #### `/input <var>` - inline text entry
@@ -3229,6 +3252,46 @@ no settings row and no new checks - the registry stays at 75.
   entrance is a keyframe, not a block)
 
 **Numbering:** this wave takes 4.29.
+
+### 4.30 HUD stat bars
+
+`hud_bars: {<var>: <max>}` in config.yaml draws the listed vars as progress
+bars in the bottom bar, beside the chapter label and the `hud:` text entries
+(4.5 has the full rules). Display only and config-level like `hud:` itself:
+no frontmatter key, no settings row, no build check - the registry stays at
+75.
+
+#### Demo
+
+- `story/hud-test.md` opens at `coins: 12` with the bar reading `12/50`, and
+  offers "Fill the bar to the stop" into `story/hud-2.md`, whose front matter
+  sets `coins: 52` so the bar reads `50/50` - fill and value clamped
+  together; both pages close with the shared menu, and the prose names the
+  key, the clamp, the unset rule and the numbers-only rule
+- config.yaml ships `hud: [score]` beside `hud_bars: {coins: 50}`, so one
+  bar carries both forms: `score` reads as text once vars-test sets it,
+  `coins` fills once effects-test or the demo hands some over
+- Hub: "How do I show a stat as a bar" under Story state, after the
+  score/number entry
+- README: a `hud_bars` paragraph in Configuration under the `hud:` one, and
+  a `## HUD stat bars` section under 20 non-empty lines
+
+#### Ship shape
+
+- Checks unchanged: registry 75, baseline warnings four, no config
+  validation
+- pytest stays at 227: config.yaml never enters the compiler pipeline
+- static 175 -> 179 over one dump case on `hud-test`: the case earns the
+  two generic guards, plus one for the bar drawing `12/50` at a 24% fill,
+  plus one on an existing varless dump for the bar staying out while
+  `coins` is unset
+- main stays at 68: the drivers never set `coins`, so no bar enters their
+  flow; `renderHud`'s plumbing is already theirs to assert and the dump
+  carries this feature's markup
+- ruff, deno and the generator stay as they are; no screenshot pass (the
+  dump is the headless render of the bar)
+
+**Numbering:** this wave takes 4.30.
 
 ## 5. Feature phases
 

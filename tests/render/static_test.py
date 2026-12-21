@@ -124,6 +124,7 @@ def main() -> int:
         "transitions": (
             f"?state={state(['transitions-test', 'transitions-2', 'transitions-3'])}"
         ),
+        "hudbar": f"?state={state(['hud-test'])}",
     }
     with served(BUILD) as base:
         BASE = f"{base}/src/index.html"
@@ -316,6 +317,21 @@ def main() -> int:
         "none demo node draws with no entrance class",
         re.search(r'<div class="story-node live" data-step="2"', docs["transitions"])
         is not None,
+        "",
+    )
+
+    # the HUD stat bars demo (4.30): a set var draws its bar at the clamped
+    # fill, and a varless dump keeps the slot out entirely
+    ck(
+        "hud demo draws its stat bar",
+        '<span class="hud-bar"' in docs["hudbar"]
+        and "width: 24%" in docs["hudbar"]
+        and "12/50" in docs["hudbar"],
+        "",
+    )
+    ck(
+        "stat bar stays out while the var is unset",
+        "hud-bar" not in docs["transitions"],
         "",
     )
     ck(
