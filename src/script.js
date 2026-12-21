@@ -5,6 +5,7 @@
 const storyContainer = document.getElementById("story-container");
 const weatherCanvas = document.getElementById("weather-canvas");
 const effectOverlay = document.getElementById("effect-overlay");
+const chapterCardEl = document.getElementById("chapter-card");
 
 let config;
 let colours;
@@ -145,7 +146,9 @@ function redrawForLanguage() {
     stepStates = computeStepStates(state);
     currentState = stepStates[stepStates.length - 1] || state;
     updateBackButton();
-    renderForward(0)
+    // a repaint is not a walk: the language redraw re-draws the chapter
+    // the reader is already sitting in, so it never announces it (4.27)
+    renderForward(0, false, false)
         .then(() => {
             refreshHistoryList();
             refreshThreadsList();
@@ -3315,6 +3318,7 @@ function activeChoiceButtons() {
 // follow the one choice when the story is linear at this point, else follow
 // an unconditional `next`
 function advanceOrReveal() {
+    if (chapterCardHolding) return; // the card owns input for its beat (4.27)
     cancelAutoAdvance();
     if (pendingInput) {
         // design 4.6: an unprompted input holds the story until it is
@@ -3611,8 +3615,10 @@ async function renderNode(state, storyIndex, node) {
 }
 
 // draw every step from fromIndex on, each from its own snapshot; paced
-// marks a forward draw that may pace its lines (design 4.21)
-async function renderForward(fromIndex, paced = false) {
+// marks a forward draw that may pace its lines (design 4.21), announce
+// marks a walk that may open a chapter card (4.27 - the language redraw
+// passes false: it repaints a chapter, it does not enter one)
+async function renderForward(fromIndex, paced = false, announce = true) {
     const generation = renderGeneration;
     updateBackButton();
     updateRollbackButton();
@@ -3661,11 +3667,44 @@ async function renderForward(fromIndex, paced = false) {
             continue;
         }
 
+        // the chapter card (4.27): a live walk into a new chapter
+        // announces itself before the step's first line types
+        if (announce && liveRender && !skipMode) {
+            const chapter = chapterForState(state);
+            const before = i > 0 ? chapterForState(stepStates[i - 1]) : null;
+            if (chapter && chapter !== before) {
+                await showChapterCard(chapter, generation);
+                if (generation !== renderGeneration) return; // wiped mid-hold
+            }
+        }
+
         await renderNode(state, i, node);
     }
     linePacing = false; // the draw (and its parks) is over
     refreshDebug();
     renderHud(); // the bar follows whatever the draw just published (4.5)
+}
+
+// the chapter card (4.27): the sticky label announced over a dimmed page,
+// owning the draw until it fades; the waits are generation-scoped, so a
+// wipe mid-hold leaves the element to the view that replaced it
+let chapterCardHolding = false; // advanceOrReveal stands down for the beat
+async function showChapterCard(chapter, generation) {
+    chapterCardEl.querySelector(".chapter-card-title").textContent = t(chapter);
+    chapterCardEl.classList.remove("leaving");
+    chapterCardEl.hidden = false;
+    chapterCardHolding = true;
+    renderHud(); // the bar agrees with the card from the first frame
+    const configured = Number(config.nodeTransitionTime);
+    const dur = Number.isFinite(configured) ? configured : 400;
+    await wait(dur + 1000); // the beat is the announcement, not the motion
+    if (generation !== renderGeneration) return;
+    chapterCardEl.classList.add("leaving");
+    await wait(dur);
+    if (generation !== renderGeneration) return;
+    chapterCardEl.hidden = true;
+    chapterCardEl.classList.remove("leaving");
+    chapterCardHolding = false;
 }
 
 // run a transition, publish the new state, draw whatever it entered
@@ -3691,6 +3730,10 @@ async function applyAndRender(action) {
 function clearView() {
     renderGeneration++;
     liveRender = false; // whatever was drawing is dead: it grants nothing now
+    // a chapter card dies with the view it was announcing (4.27)
+    chapterCardHolding = false;
+    chapterCardEl.hidden = true;
+    chapterCardEl.classList.remove("leaving");
     storyHistory = [];
     journalEntries = []; // the wiped run's journal dies with its lines (4.26)
     refreshJournalList();

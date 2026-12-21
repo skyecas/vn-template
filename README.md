@@ -130,7 +130,7 @@ among every node that marks it.
 | `if` (with `next`) | condition for the continuation; when false the page falls through to its choices |
 | `revisit: true` | the node may be re-entered through a loop; default is `false` |
 | `presentation:` | `book` (default) or `textbox`: the reading surface this node uses; see Presentation modes below |
-| `chapter:` | sticky label for the bottom bar until another node sets one; see Configuration below |
+| `chapter:` | sticky label for the bottom bar until another node sets one; a live change also shows a chapter card (4.27); see Configuration below |
 | `pace:` | default pace for the whole node, see `/pace` below |
 | `colour:` | default colour for the whole node, see `/colour` below |
 | `effect:` | default effect for the whole node, see the effects below |
@@ -762,6 +762,22 @@ lines on every replay. Journal state never touches saves or the URL, and `?journ
 panel open for a headless dump. See `story/annotations-test.md` - the hub's "How do I annotate
 the story" entry.
 
+## Chapter cards
+
+A node's `chapter:` front matter is the sticky label the bar keeps until another node changes
+it; while a live run walks into a new chapter the page also announces it with a chapter card.
+The card is the title card's cover language at a smaller size - the chapter label in Literata
+over a dimmed page - and it holds for a beat before the new chapter's first line types, so the
+announcement lands while the previous page still stands. It draws nothing else: no history
+row, no state, no URL, and the label rides `t()` like every other string.
+
+Cards only ever announce a walk you make live: a fresh start, choices, `next:` chains and
+inline picks. Replays, Back, loads, shared links and skip never flash one, and a language
+switch redraws the run in place without re-announcing the chapter you are sitting in. Under
+reduced motion the fades are instant and the beat stays; there is no config key, because a
+chapter card is what a `chapter:` change does. See `story/chapter-cards-test.md` - the hub's
+"How does a new chapter announce itself" entry.
+
 ## Presentation modes
 
 `presentation: textbox` in a node's front matter swaps the scrolling book for a classic
@@ -958,7 +974,8 @@ disables the entrance.
 `hud: [name, ...]` lists the vars the bottom bar shows beside the current chapter label; each
 renders as `name: value` once the story has set it (unset vars leave their slot out), and a
 node's `chapter:` front matter is the sticky label the bar keeps until another node changes
-it. The bar hides on the title screen and whenever it would be empty.
+it. The bar hides on the title screen and whenever it would be empty. A live walk into a new
+chapter announces itself with a chapter card first (see Chapter cards).
 
 `titleButton` configures the toolbar's **Title** button: a string is the label it shows (the
 default is `Title`) and `false` leaves it off the bar. It parks the run behind the title

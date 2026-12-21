@@ -2959,6 +2959,120 @@ marker (it fails `unknown_markers` like any misspelling).
   assertion re-baselines; ruff, deno and the generator stay as they are;
   the §7 screenshot pass covers the two new blocks and the open panel
 
+### 4.27 Chapter cards
+
+When a live run walks into a new chapter, the page announces it: the
+chapter's sticky label on a cover-frame card over a dimmed page, the
+title card's visual language (4.25), holding for a beat while the
+previous page still stands, then fading before the new chapter's first
+line types. Presentation only - no IR fields, no config keys, no
+frontmatter, no new translatable strings (the card carries `t(chapter)`
+and nothing else) and no new checks: the registry stays at 75.
+
+#### Trigger
+
+- One guard in `renderForward`'s step loop, before `renderNode`: the
+  draw announces (`announce`, a new third parameter, on by default), the
+  run is live (`liveRender`) and not skipping (`!skipMode`), and the
+  step's sticky chapter (`chapterForState`) differs from the chapter of
+  the step behind it (`stepStates[i - 1]`; a first step compares against
+  nothing, so a fresh start announces its opening chapter)
+- Replays never announce: `restoreState`, popstate, jump-to-step, shared
+  links and `?state=` dumps draw with `liveRender` false; the walks that
+  run live - `start`, choices, inline picks, `resetStory` - are exactly
+  the ones that enter a chapter
+- `redrawForLanguage` is a repaint, not a walk: it passes `announce`
+  false, so a language switch redraws the run without flashing the
+  chapter the reader is sitting in; every other caller takes the default
+- skip stays silent for the whole walk, and `stopSkipAtUnread` lands
+  with the flag clear, so the node the skip stopped before announces its
+  chapter if it changed
+- an inline `exit` pick rides the loop it parked: the guard sees its new
+  step against the one it followed, so a mid-page jump into another
+  chapter announces like any other live step
+
+#### Choreography
+
+- The card owns the draw: `await showChapterCard(...)` sits before
+  `renderNode`, so the announcement lands over the previous page and the
+  new chapter's first line types only once it has faded; the await
+  re-checks `renderGeneration` (the loop's own guard) before anything
+  draws, so a wipe mid-hold never draws into the new view
+- Timing mirrors the node entrance: fade in over `nodeTransitionTime`
+  (`cardIn` from the title card), hold 1000 ms, fade out over
+  `nodeTransitionTime`; the hold is a `wait()`, so skip's instant-wait
+  and the drivers' virtual time price it like any other beat
+- `showChapterCard` repaints the HUD as it appears, so the bar's chapter
+  label and the card agree from the first frame; the card draws nothing
+  else: no history row, no transcript line, no state, no URL
+- `clearView` hides a card mid-hold and drops the input gate with it; a
+  stale hold's pending waits resume into their generation check and
+  touch nothing
+- Reduced motion: the global rule (4.23) flattens both fades to instant
+  with no JS branch - the beat stays, because the hold is the
+  announcement rather than the motion; the drivers run under
+  `--force-prefers-reduced-motion` and assert show and hide on that path
+
+#### Input during the hold
+
+- The veil covers the page, so the bar and the frozen choice records
+  under it cannot be clicked while the card holds, and
+  `advanceOrReveal` returns early on the holding flag: a click or
+  Space/Enter during the beat can neither re-fire the pick that started
+  the draw nor advance a node that has not drawn yet (the keys reach
+  the same handler the veil cannot block). Panels and the modal sit
+  above the veil and stay reachable
+
+#### Presentation
+
+- `index.html` gains `<div id="chapter-card" hidden aria-hidden="true">`
+  beside the title screen: a full-bleed scrim (`color-mix` of `--bg`
+  over the page) with the card centred in it
+- The card is the title card's cover language at a smaller size:
+  `--panel` ground, the accent hairline and inset second rule, the
+  radius, a Literata `--font` heading around 1.5rem holding `t(chapter)`,
+  no buttons and no other text; its layer sits over the story, sprites,
+  bar and HUD but under the toast, the modal and panels, so an open
+  panel still reads
+- `cardIn` runs on show; a `.leaving` class swaps to a new `cardOut`
+  (fade and a hair of drop) for the exit; book and textbox
+  presentations both carry it (4.21)
+
+#### What it is not
+
+- No config key, no Settings row, no marker: a chapter card is what a
+  `chapter:` change does, the way a sheet is what `/letter` does; a wave
+  that needs the off switch can add `chapterCards: false` later
+- No compiler, walker, simulator or pytest change: the label already
+  flows through `t()` and the one-string lookup (4.9)
+
+#### Demo
+
+- `story/chapter-cards-test.md` (`chapter: First chapter`) points at the
+  card the reader just saw and offers one choice into
+  `story/chapter-cards-2.md` (`chapter: Second chapter`), whose prose
+  names the label change and closes with the shared menu; no colours, no
+  links and no choice loops, so the baseline stays at four warnings
+- Hub: "How does a new chapter announce itself" under Visuals and audio,
+  after the annotations entry
+- README: the `chapter:` frontmatter row and the Configuration paragraph
+  each gain a pointer, and a `## Chapter cards` section lands under 20
+  non-empty lines
+
+#### Ship shape
+
+- Checks unchanged: registry 75, baseline warnings four, pytest 223
+- static +4 over one new case (the case earns the no-captured-errors and
+  status-hidden guards plus the card hidden in a dump and the demo prose
+  drawn, so the run moves 164 -> 168), over the demo node via `state()`
+- main re-baselines 62 -> 64 for two assertions after `title-start`
+  (intro's `chapter: Welcome` announces itself, then the card is gone
+  before the first choice); every other driver keeps its count - forced
+  reduced motion flattens the fades and each hold prices as virtual time
+  inside the existing budgets
+- ruff, deno and the generator stay as they are; the §7 screenshot pass
+  covers the card on the demo walk
+
 ## 5. Feature phases
 
 ### P0 - compiler spine (breaking; no new story-visible features except level grammar)

@@ -2808,10 +2808,18 @@ await clickChoice("What about when I end the story");
 
                 // begin
                 $("title-start").click();
+                // chapter card (4.27): intro's chapter announces itself
+                // over the page before the first line types
+                const chapterCard = $("chapter-card");
+                ck("chapter card announces the first chapter",
+                   await waitFor(() => !chapterCard.hidden, 10),
+                   `hidden=${chapterCard.hidden}`);
                 for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
                 await waitFor(() => !!document.querySelector(".story-choice:not([disabled])"));
                 await wait(500);
 
+                ck("chapter card is gone before the first choice", chapterCard.hidden,
+                   `hidden=${chapterCard.hidden}`);
                 ck("title hidden after start", $("title-screen").hidden);
                 ck("story rendered", !!document.querySelector(".story-choice"));
                 ck("back starts disabled", $("btn-back").disabled);

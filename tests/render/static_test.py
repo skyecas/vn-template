@@ -119,6 +119,7 @@ def main() -> int:
         "extrasopen": "?extras=1",
         "stats": "?stats=1",
         "annotations": f"?state={state(['annotations-test'])}&journal=1",
+        "chaptercards": f"?state={state(['chapter-cards-test'])}",
     }
     with served(BUILD) as base:
         BASE = f"{base}/src/index.html"
@@ -272,6 +273,19 @@ def main() -> int:
         and "blue box was empty after all" in journal_html
         and "No journal entries yet." not in journal_html,
         journal_html[:200],
+    )
+
+    # the chapter card (4.27): a replay dump never announces one, so the
+    # element sits hidden while the demo node's prose draws
+    ck(
+        "chapter card exists and stays hidden in a dump",
+        re.search(r'<div id="chapter-card"[^>]*hidden', docs["chaptercards"])
+        is not None,
+        "",
+    )
+    ck(
+        "chapter card demo draws its prose",
+        "announced this one" in body_text(docs["chaptercards"]),
     )
     ck(
         "stale variant index still renders",

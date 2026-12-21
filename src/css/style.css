@@ -1434,6 +1434,55 @@ body.high-contrast .story-choice.locked {
     outline-offset: 2px;
 }
 
+/* ---- chapter card (4.27) ---------------------------------------------- */
+#chapter-card {
+    position: fixed;
+    inset: 0;
+    /* over the story, sprites, bar and HUD; under panels, status, the
+       flash and the toast, so an open panel still reads */
+    z-index: 17;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--bg) 62%, transparent);
+}
+#chapter-card[hidden] {
+    display: none;
+}
+.chapter-card {
+    width: min(20rem, calc(100% - 4rem));
+    padding: 1.75rem 1.5rem;
+    box-sizing: border-box;
+    background: color-mix(in srgb, var(--panel) 94%, transparent);
+    color: var(--text);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: calc(var(--radius) * 1.5);
+    /* the title card's cover frame (4.25), at an interstitial's size */
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent),
+        0 24px 60px rgba(0, 0, 0, 0.55);
+    text-align: center;
+    animation: cardIn var(--node-enter-dur, 400ms) ease both;
+}
+.chapter-card-title {
+    font-family: var(--font);
+    font-size: 1.5rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    line-height: 1.3;
+}
+#chapter-card.leaving .chapter-card {
+    animation: cardOut var(--node-enter-dur, 400ms) ease both;
+}
+@keyframes cardOut {
+    from {
+        opacity: 1;
+        transform: translateY(0);
+    }
+    to {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+}
+
 /* the bottom bar: sticky chapter plus the config's hud vars (design 4.5) */
 #hud {
     position: fixed;
