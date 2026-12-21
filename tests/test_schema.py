@@ -123,3 +123,19 @@ def test_the_schema_rejects_an_unknown_presentation_mode(
     next(iter(broken["nodes"].values()))["presentation"] = "bok"
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(broken, SCHEMA)
+
+
+def test_the_schema_accepts_a_transition_style(artifact: dict[str, Any]) -> None:
+    # design 4.29: the optional enum carries the five closed values
+    with_style = copy.deepcopy(artifact)
+    next(iter(with_style["nodes"].values()))["transition"] = "drop"
+    jsonschema.validate(with_style, SCHEMA)
+
+
+def test_the_schema_rejects_an_unknown_transition_style(
+    artifact: dict[str, Any],
+) -> None:
+    broken = copy.deepcopy(artifact)
+    next(iter(broken["nodes"].values()))["transition"] = "dropp"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(broken, SCHEMA)

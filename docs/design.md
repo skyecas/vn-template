@@ -47,6 +47,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `bars` | bool | **new** | cinematic letterbox bars while the node draws (P16, 4.14) |
 | `after` | list | **new** | effects queued for `in:` turns later: `- in: 2 / effects: [...]` (P17, 4.15) |
 | `presentation` | str | **new** | `book` (default) or `textbox`: overrides `config.yaml`'s `presentation:` while this node is the live draw (4.21) |
+| `transition` | str | **new** | entrance style for this node's draw: `rise` (default), `fade`, `drop`, `zoom` or `none` (4.29) |
 
 Unknown node or choice keys are a **build error** (`unknown_keys`), not silently ignored.
 
@@ -1607,6 +1608,9 @@ the exact run to someone else, and what the screen always tells you.
 - Every node drawn animates, so a replay or a Back re-runs the entrance as
   the page redraws - the page is being drawn fresh, exactly as its text
   re-types
+- A node's `transition:` front matter (4.29) picks which keyframes the
+  class runs; the guards above outrank it, so reduced motion, skip and a
+  zero duration still draw instantly whatever the style says
 
 #### Checks and tooling
 
@@ -3145,6 +3149,86 @@ no new UI strings and no new checks; the registry stays at 75.
   ring is a focus outline)
 
 **Numbering:** this wave takes 4.28.
+
+### 4.29 Node transitions
+
+A node's front matter names how it enters the page: `transition: fade`,
+`drop`, `zoom` or `none`, over the `rise` the engine already draws by
+default. The key is display only, the way `presentation` is (4.21): a
+closed set read at load time, one value on the node entry, no config key,
+no settings row and no new checks - the registry stays at 75.
+
+#### Styles
+
+- `rise` (default) - the fade and small rise every node has drawn since
+  4.8; a node that names no style keeps it and keeps its exact markup
+- `fade` - opacity alone, nothing moves
+- `drop` - the node falls into place from just above, a page laid down
+- `zoom` - the node scales up from 0.94 with the fade, a punchier beat
+- `none` - no entrance at all: the node draws the way skip and reduced
+  motion already draw, instantly
+- every animated style runs over `--node-enter-dur` (the config's
+  `nodeTransitionTime`) on the same `ease` curve and ends on
+  `transform: none`, so no transform is left behind once it finishes (4.8)
+
+#### Wiring
+
+- `transition` joins `NODE_KEYS` beside `presentation` with the same
+  closed-set check: a typo is a load-time build error naming the file and
+  the value - not a registry check, and not a silent fall back to the
+  default
+- `NodeIR.transition` rides the node entry through emit, and the schema's
+  enum carries the five values, so `story.json` validates what the loader
+  accepted
+- `renderNode`'s one guard (`!motionReduced()`, `!skipMode`, duration
+  above zero) does not move; behind it the class list gains `enter-fade`,
+  `enter-drop` or `enter-zoom` beside `node-enter`, while `none` and the
+  default `rise` add nothing - a default node's markup does not change a
+  byte, and `none` shares the reduced-motion path instead of needing its
+  own
+- the guard's meaning is unchanged: reduced motion, skip and a zero
+  duration outrank whatever the front matter asks for, because the class
+  is never added; replays and Back re-run the entrance as they always
+  have (4.8)
+
+#### What it is not
+
+- No line-level spelling and no marker: the entrance belongs to the node
+  the way `presentation` does; sheets, letters, notes and the toast keep
+  their own entrances (4.26, 4.18)
+- No config key: the duration already has one, and the style is per node
+  by design - a story that wants one entrance everywhere stamps its nodes
+
+#### Demo
+
+- `story/transitions-test.md` (`transition: drop`) names the entrance the
+  reader just saw and offers one choice into `story/transitions-2.md`
+  (`transition: zoom`), which hands on to `story/transitions-3.md`
+  (`transition: none`); each page closes with the shared menu, and the
+  prose names the full set, since the walk shows three of the five; no
+  colours, no links and no choice loops, so the baseline stays at four
+  warnings
+- Hub: "How does a page enter the screen" under Visuals and audio, after
+  the textbox entry
+- README: a `transition:` row in the frontmatter table and a
+  `## Node transitions` section under 20 non-empty lines
+
+#### Ship shape
+
+- Checks unchanged: registry 75, baseline warnings four, no config
+- pytest 223 -> 227: the invalid-value and lands-on-the-node pair beside
+  `presentation`'s in diagnostics, plus the schema's accept/reject pair
+- static 171 -> 175 over one dump case walking all three demo nodes: the
+  case earns the two generic guards, plus one for the styled node's
+  `node-enter enter-drop` and one for the `none` node drawing with no
+  entrance class at all
+- main stays at 68: every driver runs under forced reduced motion, so the
+  guard keeps the class off every draw and the drivers cannot see a
+  style - the dump is the runtime assertion
+- ruff, deno and the generator stay as they are; no screenshot pass (the
+  entrance is a keyframe, not a block)
+
+**Numbering:** this wave takes 4.29.
 
 ## 5. Feature phases
 

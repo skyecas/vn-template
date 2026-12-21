@@ -121,6 +121,9 @@ def main() -> int:
         "annotations": f"?state={state(['annotations-test'])}&journal=1",
         "chaptercards": f"?state={state(['chapter-cards-test'])}",
         "keys": f"?state={state(['keys-test'])}",
+        "transitions": (
+            f"?state={state(['transitions-test', 'transitions-2', 'transitions-3'])}"
+        ),
     }
     with served(BUILD) as base:
         BASE = f"{base}/src/index.html"
@@ -295,6 +298,24 @@ def main() -> int:
         "keyboard demo draws both authored choices",
         "Ring this choice and press Enter" in docs["keys"]
         and "Or ring this one and click it" in docs["keys"],
+        "",
+    )
+
+    # the node transitions demo (4.29): the styled node wears its class and
+    # the `none` node draws as a bare container - live, but unentered
+    ck(
+        "styled demo node carries its entrance class",
+        re.search(
+            r'<div class="story-node node-enter enter-drop" data-step="0"',
+            docs["transitions"],
+        )
+        is not None,
+        "",
+    )
+    ck(
+        "none demo node draws with no entrance class",
+        re.search(r'<div class="story-node live" data-step="2"', docs["transitions"])
+        is not None,
         "",
     )
     ck(

@@ -43,6 +43,10 @@
           "description": "book (default) or textbox: display only (4.21)",
           "enum": ["book", "textbox"]
         },
+        "transition": {
+          "description": "entrance style for this node's draw: rise (default), fade, drop, zoom or none (4.29)",
+          "enum": ["rise", "fade", "drop", "zoom", "none"]
+        },
         "next": {"type": "string"},
         "nextIf": {"$ref": "#/$defs/condition"},
         "variants": {

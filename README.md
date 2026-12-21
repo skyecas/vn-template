@@ -130,6 +130,7 @@ among every node that marks it.
 | `if` (with `next`) | condition for the continuation; when false the page falls through to its choices |
 | `revisit: true` | the node may be re-entered through a loop; default is `false` |
 | `presentation:` | `book` (default) or `textbox`: the reading surface this node uses; see Presentation modes below |
+| `transition:` | entrance style for the node's draw: `rise` (default), `fade`, `drop`, `zoom` or `none`; see Node transitions below |
 | `chapter:` | sticky label for the bottom bar until another node sets one; a live change also shows a chapter card (4.27); see Configuration below |
 | `pace:` | default pace for the whole node, see `/pace` below |
 | `colour:` | default colour for the whole node, see `/colour` below |
@@ -794,6 +795,20 @@ switch redraws the run in place without re-announcing the chapter you are sittin
 reduced motion the fades are instant and the beat stays; there is no config key, because a
 chapter card is what a `chapter:` change does. See `story/chapter-cards-test.md` - the hub's
 "How does a new chapter announce itself" entry.
+
+## Node transitions
+
+A node's `transition:` front matter names how it enters the page: `rise` (the default fade and
+small rise), `fade` (opacity alone), `drop` (falls into place from just above), `zoom` (scales up
+with the fade) or `none` (draws instantly). Every animated style runs over the same
+`nodeTransitionTime` duration on the same curve, so a style changes the shape of an entrance,
+never its length.
+
+The key is display only, exactly like `presentation:`: it is read at load time, carries no state,
+and a value outside the five fails the build naming the file rather than quietly drawing the
+default. Reduced motion and Skip outrank it - they draw instantly whatever a node asks for,
+because the entrance class never lands - and a replay or Back re-runs the entrance as the page
+redraws. See `story/transitions-test.md` - the hub's "How does a page enter the screen" entry.
 
 ## Presentation modes
 

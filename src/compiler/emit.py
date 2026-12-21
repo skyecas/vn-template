@@ -75,6 +75,8 @@ def generate_json(
         }
         if node.presentation:
             entry["presentation"] = node.presentation
+        if node.transition:
+            entry["transition"] = node.transition
         if node.next:
             entry["next"] = node.next
         if node.next_if:

@@ -136,3 +136,25 @@ def test_a_valid_presentation_value_lands_on_the_node(build_parts) -> None:
     assert parts["alpha"].presentation == "textbox"
     # absent means the config default, never an explicit "book"
     assert parts["beta"].presentation is None
+
+
+def test_an_invalid_transition_value_fails_the_build(build_parts) -> None:
+    # design 4.29: the value is closed, so a typo cannot silently draw rise
+    with pytest.raises(ValueError) as err:
+        build_parts({"alpha.md": "---\nstart: true\ntransition: ris\n---\n\nText.\n"})
+    assert "transition must be 'rise', 'fade', 'drop', 'zoom' or 'none'" in str(
+        err.value
+    )
+    assert str(err.value).startswith("story/alpha.md:")
+
+
+def test_a_valid_transition_value_lands_on_the_node(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": "---\nstart: true\ntransition: drop\n---\n\nText.\n",
+            "beta.md": "---\nend: true\n---\n\nDone.\n",
+        }
+    )
+    assert parts["alpha"].transition == "drop"
+    # absent means the default entrance, never an explicit "rise"
+    assert parts["beta"].transition is None

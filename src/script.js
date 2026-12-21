@@ -3590,10 +3590,15 @@ async function renderNode(state, storyIndex, node) {
             }
         }
     }
-    // design 4.8: a fresh node fades and rises in, unless the reader asked
-    // for reduced motion or the draw is a skip - both draw instantly
+    // design 4.8: a fresh node enters in the style its front matter names
+    // (4.29), unless the reader asked for reduced motion or the draw is a
+    // skip - both draw instantly, class and all; `none` shares that path
     if (!motionReduced() && !skipMode && Number(config.nodeTransitionTime) > 0) {
-        nodeContainer.classList.add("node-enter");
+        const style = node.transition || "rise";
+        if (style !== "none") {
+            nodeContainer.classList.add("node-enter");
+            if (style !== "rise") nodeContainer.classList.add(`enter-${style}`);
+        }
     }
     storyContainer.appendChild(nodeContainer);
 

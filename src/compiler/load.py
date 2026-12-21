@@ -73,6 +73,7 @@ NODE_KEYS = {
     "bars",
     "after",
     "presentation",
+    "transition",
     "choices",
     "choices_from",
     "storylets",
@@ -567,6 +568,17 @@ def find_parts() -> dict[str, NodeIR]:
                 )
             if node.presentation is None:
                 node.presentation = presentation
+        # design 4.29: transition is display only, but the value is closed -
+        # a typo must fail the build, not silently draw the default entrance
+        if metadata.get("transition") is not None:
+            transition = metadata["transition"]
+            if transition not in ("rise", "fade", "drop", "zoom", "none"):
+                raise ValueError(
+                    f"{f}: transition must be 'rise', 'fade', 'drop', 'zoom' "
+                    f"or 'none', got {transition!r}"
+                )
+            if node.transition is None:
+                node.transition = transition
         if storylet is not None and node.storylet is None:
             node.storylet = storylet  # first declaration wins across variants (1.10)
         debug(f"added {f.name} to {pathname}", "parse")
