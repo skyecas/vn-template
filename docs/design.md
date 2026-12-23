@@ -534,9 +534,10 @@ storylets: [storylet-vendor, storylet-guard, storylet-sky]
   `storylet:` block; `storylet_orphan` (warning) flags a `storylet:` node no
   pool lists. A generated label colliding with an existing choice label fails
   the build like any label clash (1.3)
-- Demo: `story/storylet-hub.md` pools `storylet-vendor.md` (gated on a stat),
-  `storylet-guard.md` (weight 30, flips the flag and the stat) and
-  `storylet-sky.md` (weight 50, gated on the flag)
+- Demo: the render fixtures (`tests/render/fixtures.py`) pool
+  `storylet-vendor.md` (gated on a stat), `storylet-guard.md` (weight 30,
+  flips the flag and the stat) and `storylet-sky.md` (weight 50, gated on
+  the flag); the hub and its menu entry went in 4.38's further cuts
 
 ### 1.11 Plot threads
 
@@ -1719,7 +1720,8 @@ the exact run to someone else, and what the screen always tells you.
   walk changes
 - 60 checks total (59 + `missing_voice`); no new graph check - voice and the
   reveal are presentation
-- Demo: `story/voice-test.md`
+- Demo: the voice driver's fixture page (`tests/render/fixtures.py`; cut
+  from the shipped story in 4.38's further cuts)
 
 ### 4.9 Translations (P5)
 
@@ -1748,7 +1750,7 @@ the exact run to someone else, and what the screen always tells you.
 
 - gettext `.pot`/`.po`, the format every translation tool already speaks. The
   file's stem is the language's code everywhere (`?lang=fr`), and every
-  message carries a `#:` reference (`story/voice-test.md:12`) back to its
+  message carries a `#:` reference (`story/translations-test.md:16`) back to its
   source line
 - `--translations` only ever writes the template: it never touches a `.po`, so
   re-extracting cannot lose a translation
@@ -2738,9 +2740,9 @@ new check takes the registry from 74 to 75.
 
 #### Demo and docs
 
-- `story/ambience-test.md` opens from the hub under Visuals and audio ("How
-  do I add a sound bed"): starts `demo-loop.wav`, explains the
-  cross-node persistence and the stop words, stops it again
+- Demo: the media fixture (`tests/render/fixtures.py`) starts `demo-loop.wav`
+  under the node and stops it again; the hub's demo page and its menu entry
+  went in 4.38's further cuts, README's `## Ambience` keeps the explanation
 - README: a `## Ambience` section near the voice docs (under 20 non-empty
   lines), a marker-table row, and `/ambience` in the line-wide markers
   list; the Checks line moves to 75
@@ -3045,8 +3047,8 @@ marker (it fails `unknown_markers` like any misspelling).
 
 #### Demo and docs
 
-- `story/annotations-test.md` opens from the hub under Visuals and audio
-  ("How do I annotate the story"): a two-line sticky note closed by plain
+- The annotations demo (a render fixture since 4.38's further cuts): a
+  two-line sticky note closed by plain
   prose, a two-line aside closed the same way, then two journal entries
   with a closing line pointing the reader at `⋯` -> Journal; no colours,
   no links and no choice loops, so the baseline stays at four warnings
@@ -3767,11 +3769,12 @@ record. Registry 75, pytest 227.
 
 The demo hub had grown to 50 entries and some pages read as walls. This
 wave cuts what nothing points at and tightens what stays; every anchor
-the battery and the README lean on survives. 4.20's rules hold
+the battery and the README lean on survives, or is re-pointed in the
+further-cuts record below. 4.20's rules hold
 throughout - pinned strings verbatim, the prose around them is the free
 variable.
 
-#### Cuts (50 -> 46 entries, four files deleted)
+#### Cuts (50 -> 48 entries, four files deleted; the push and marker demos added two)
 
 - `story/effect-test.md` ("How can I apply text effects") - the marker
   gallery duplicates the README's `## Markers` documentation, and effects
@@ -3781,8 +3784,8 @@ variable.
   `povColours` and `povStyle` stay documented in README and config; no
   driver, static pin or README link touches the page
 - `story/background-effects.md` ("How can I add extra background
-  effects") - absorbed by `story/scene-atmosphere.md` and
-  `story/weather-test.md`
+  effects") - absorbed by `story/scene-atmosphere.md`; the weather cycle
+  it leaned on moved to the media fixture with the further cuts below
 - `story/flags-unlocked.md` ("Open the page only a flag can reach") - the
   conditional menu-entry demo; `if:` on choices and `choices_from` are
   both documented, the live example goes. This is the veto-able one: say
@@ -3793,7 +3796,7 @@ variable.
   `invalid_links` warning, stays (README documents it at the Checks
   section)
 
-#### Optional further cuts (your call; churn named)
+#### Optional further cuts (your call; churn named - taken in full)
 
 | entry | churn if cut |
 |---|---|
@@ -3802,6 +3805,32 @@ variable.
 | `stats-test` | static pins move; the Stats panel itself keeps working from the bar |
 | `timed-demo`, `annotations-test`, `ambience-test`, `sprites-test`, `storylet-hub`, `voice-test` | one README pointer line each; the feature sections keep documenting the feature |
 | `jump-test`, `settings-test`, `back-save-test` | keep: 4.34, 4.32 and 4.37 lean on these pages |
+
+#### Further cuts (48 -> 39 entries, eighteen files gone)
+
+All nine optional entries went, plus what the inbound graph forced:
+
+- Deleted: `weather-test`, `messages-test`, `stats-test`, `ambience-test`,
+  and the whole `timed-demo` chain (`timed-safe`, `timed-loot`,
+  `timed-loss` - unreachable once the hub went, so their three ending
+  gallery images go too). Coverage moved with the churn the table named:
+  the media fixture gained a `/rain` line and the media driver asserts
+  the canvas (14 -> 15), `/message` rides the msg fixtures, `timeout`
+  rides p3c, the Stats panel rides p3b, `/ambience` rides the media
+  fixture
+- Relocated into `tests/render/fixtures.py` so the battery keeps every
+  count: `sprites-test`, `voice-test`, `annotations-test` (the static
+  journal pin reads it there) and the storylets quartet
+  (`storylet-hub`, `storylet-vendor`, `storylet-guard`,
+  `storylet-sky` - the pool only ever fired from the hub)
+- The translations driver's menu-label assertions swap off the cut
+  "How do I make the text type itself" onto "How do I hold items in a
+  list" - that target stays unvisited in the run, so the copied choice
+  stays visible - and `fr.po` trades the msgid for the new label's
+  msgstr
+- README: six pointer lines go (timed, storylets, sprites, voice,
+  ambience, annotations); every feature section keeps its prose. The
+  baseline stays four warnings and reachability ships 87/87
 
 #### Shorter pages (the wall-of-text pass)
 

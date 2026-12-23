@@ -658,6 +658,11 @@
                typeof updateMusic === "function", typeof updateMusic);
             ck("media: music name recorded", musicName === "theme.wav", String(musicName));
 
+            // the media fixture carries a /rain line, so /weather keeps a
+            // render assertion now that weather-test is cut (4.38)
+            ck("media: weather layer applied",
+               $("weather-canvas").className === "weather-rain", $("weather-canvas").className);
+
             // sfx marker must not break rendering; headless has no audio
             // device, so only assert the line was consumed as a marker
             ck("media: sfx line consumed",
@@ -2254,12 +2259,12 @@ await clickChoice("What about when I end the story");
             // another unread entry (1.2)
             await waitFor(
                 () => storyText().includes("écrit src/translations/messages.pot")
-                    && activeLabels().includes("Comment le texte se tape tout seul"),
+                    && activeLabels().includes("Comment garder des objets dans une liste"),
                 400
             );
             ck("i18n: the story opens in the linked language",
                storyText().includes("écrit src/translations/messages.pot")
-                  && activeLabels().includes("Comment le texte se tape tout seul"),
+                  && activeLabels().includes("Comment garder des objets dans une liste"),
                activeLabels().slice(0, 3).join(" | "));
         }
 
@@ -2292,10 +2297,10 @@ await clickChoice("What about when I end the story");
             $("title-start").click();
             for (let i = 0; i < 100 && !document.querySelector(".story-choice"); i++) await wait(100);
             await clickChoice("Translations demo");
-            await waitFor(() => activeLabels().includes("How do I make the text type itself"), 400);
+            await waitFor(() => activeLabels().includes("How do I hold items in a list"), 400);
 
             ck("i18n: the menu starts in the source language",
-               activeLabels().includes("How do I make the text type itself"),
+               activeLabels().includes("How do I hold items in a list"),
                activeLabels().slice(0, 3).join(" | "));
 
             // the Settings switch redraws the run in place
@@ -2304,12 +2309,12 @@ await clickChoice("What about when I end the story");
             $("set-lang").value = "fr";
             $("set-lang").dispatchEvent(new Event("change"));
             await waitFor(
-                () => lang === "fr" && activeLabels().includes("Comment le texte se tape tout seul"),
+                () => lang === "fr" && activeLabels().includes("Comment garder des objets dans une liste"),
                 400
             );
             await wait(300);
             ck("i18n: switching redraws the menu in french",
-               lang === "fr" && activeLabels().includes("Comment le texte se tape tout seul"),
+               lang === "fr" && activeLabels().includes("Comment garder des objets dans une liste"),
                activeLabels().slice(0, 3).join(" | "));
             ck("i18n: the code goes into the link",
                new URLSearchParams(window.location.search).get("lang") === "fr",
@@ -2366,11 +2371,11 @@ await clickChoice("What about when I end the story");
                window.location.search);
             // the repaint fades the buttons back in; wait for the live copy
             await waitFor(
-                () => activeLabels().includes("How do I make the text type itself"),
+                () => activeLabels().includes("How do I hold items in a list"),
                 400
             );
             ck("i18n: the menu labels return to english",
-               activeLabels().includes("How do I make the text type itself"),
+               activeLabels().includes("How do I hold items in a list"),
                activeLabels().slice(0, 3).join(" | "));
             $("btn-settings").click();
             await wait(200);

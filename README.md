@@ -217,8 +217,8 @@ Eight optional keys on a choice shape how it behaves:
   (the choice's `effects` still run); it cannot combine with `call`, `return`, `at` or a
   `chance` below 100
 
-See `story/effects-test.md` for `effects` + `once`, `story/chance-test.md` for `chance` +
-`fallback` and `story/timed-demo.md` for `timeout` + `timeoutTo`.
+See `story/effects-test.md` for `effects` + `once` and `story/chance-test.md` for `chance` +
+`fallback`.
 
 A `choices` entry may also be only a section header instead of a choice:
 
@@ -593,8 +593,8 @@ exactly like a choice `if`.
 
 The `storylet_pool` check rejects a pool entry pointing at a node with no `storylet:` block,
 `storylet_orphan` warns about storylet content no pool ever surfaces, and a generated label
-duplicating an existing choice label fails the build like any label clash. See
-`story/storylet-hub.md`.
+duplicating an existing choice label fails the build like any label clash. The render fixtures
+(`tests/render/fixtures.py`) keep the live demo.
 
 ## Plot threads
 
@@ -725,7 +725,8 @@ link and jump-to-step all replay them from step zero and land on the same pictur
 the prose in their own click-through layer (`#sprite-layer`), fade in and out the way a background
 image does, and give way to reduced motion. The build refuses a name with no file behind it
 (`missing_sprites`), and a misspelt slot never matches a pattern, so it fails as an unknown
-marker instead of printing markup at the reader. See `story/sprites-test.md`.
+marker instead of printing markup at the reader; the render fixtures (`tests/render/fixtures.py`)
+keep the live demo.
 
 ## Sprite juice
 
@@ -806,8 +807,8 @@ carries it across nodes. Skip and reduced motion reveal instantly, so neither bl
 that is not there fails the build (`missing_voice`).
 
 Every node that draws also enters with a short fade and rise (`nodeTransitionTime`, 400 ms by
-default, `0` disables), unless the reader asked for reduced motion or the draw is a skip. See
-`story/voice-test.md`.
+default, `0` disables), unless the reader asked for reduced motion or the draw is a skip; the
+render fixtures (`tests/render/fixtures.py`) keep the live demo.
 
 ## Ambience
 
@@ -819,7 +820,7 @@ a swap the way the two music tracks do, and dies with the view: `clearView` sile
 reload, the browser Back button or a shared link starts silent and the replayed markers rebuild
 the bed exactly as they rebuild the weather. A file that is not there fails the build
 (`missing_ambience`). Headless CI never hears any of it - the media driver asserts the layer
-starts, persists onto the next node and stops on `none`. See `story/ambience-test.md`.
+starts, persists onto the next node and stops on `none`.
 
 ## Letters and handwriting
 
@@ -857,8 +858,8 @@ instant.
 text files into the reader's journal instead: a **Journal** button in the `⋯` menu (shown only
 when the story files an entry) opens a panel listing entries in read order, rebuilt from the
 lines on every replay. Journal state never touches saves or the URL, and `?journal=1` parks the
-panel open for a headless dump. See `story/annotations-test.md` - the hub's "How do I annotate
-the story" entry.
+panel open for a headless dump; the render fixtures (`tests/render/fixtures.py`) keep the live
+demo.
 
 ## Chapter cards
 

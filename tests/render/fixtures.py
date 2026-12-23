@@ -21,6 +21,8 @@ choices:
       to: sheet-letter
     - label: Handwriting sheet
       to: sheet-hand
+    - label: Annotations demo
+      to: annotations-test
     - label: Colours
       to: colour-test
     - label: Flags demo
@@ -116,6 +118,160 @@ choices:
 
 /handwriting and the blue coat
 """,
+    # relocated demo pages (4.38's further cuts): the battery still walks
+    # each one, but the shipped story no longer offers it from the menu
+    "story/sprites-test.md": """---
+revisit: true
+choices_from: _shared/menu
+choices:
+    - label: Run the sprites demo again
+      to: sprites-test
+---
+
+# Who is on stage
+
+A sprite is a named picture in `src/sprites/`; `/show` drops one into a slot and the stage holds it while the prose talks
+
+/show guide@left
+
+`/expr` changes the face without needing a second page: the picture on stage is whatever the last picture-bearing marker named
+
+/expr guide@happy
+
+Another `/show` fills another slot, so two characters can share the scene
+
+/show rival@right
+
+`/hide` takes one sprite off the stage, leaving the rest where they stand
+
+/hide rival
+
+With no value, `/expr` puts the sprite back to its default face
+
+/expr guide
+
+And `/hide` empties the stage again before the page ends
+
+/hide guide
+
+All six are display commands, not state: Back, a reload and a shared link replay them from step zero and land on the same picture. The build stops on a name with no file behind it (`missing_sprites`), and a slot that is not `left`, `center` or `right` never matches a pattern, so a typo fails as an unknown marker instead of blanking the stage
+
+## Back to the menu
+""",
+    "story/voice-test.md": """---
+choices_from: _shared/menu
+---
+
+# Typewriter and voice
+
+With `typewriter: true` in `config.yaml` this line arrives one character at a time, inside the window the old line fade used
+
+/voice blip.wav
+
+`/voice` names the blip later lines tap while they type, at most once per `blipInterval`, and the build fails on a file that is not there
+
+/pov rival My lines tap it too - the voice stays set until a marker clears it
+
+/voice none
+
+`/voice none` turns the blip off again, and every node that draws enters with a short fade and rise
+
+## Back to the menu
+""",
+    "story/annotations-test.md": """---
+choices_from: _shared/menu
+---
+
+# Notes, asides and the journal
+
+`/note` pins a sticky card to the page: the marker starts the line, and the text after it is ordinary prose
+
+/note the ledger copy goes in the blue box
+
+/note sign it before the archive closes
+
+Plain prose between them closes the note, exactly the rule that ends a sheet
+
+`/aside` steps out of the scene instead of onto it: centred, italic and set in the UI font, it reads as the director's voice
+
+/aside the rain was always meant to fall here
+
+/aside the lamp has been broken since the first chapter
+
+Another plain line closes the aside the same way
+
+`/journal` files the line away without drawing anything on the page
+
+/journal counted the shelf twice and the ledger once
+
+/journal the blue box was empty after all
+
+Nothing above draws those two lines, so open the `⋯` menu and pick Journal to read them back
+
+## Back to the menu
+""",
+    "story/storylet-hub.md": """---
+title: Market square
+revisit: true
+choices_from: _shared/menu
+storylets:
+    - storylet-vendor
+    - storylet-guard
+    - storylet-sky
+---
+
+Stalls crowd the square: apples stacked in a pyramid, a gate in the west
+wall, a watchtower above the roofs. The guard by the gate watches your
+purse more closely than the road.
+
+You have time for one thing before you move on.
+""",
+    "story/storylet-sky.md": """---
+title: The watchtower
+storylet:
+    when: saw_guard
+    weight: 50
+    label: Climb the watchtower
+next: storylet-hub
+---
+
+The watchtower stair is a dare. From the top the whole square fits into
+one glance: the gate you slipped through, the stall you skipped, the road
+out of town.
+
+The guard waves you down from below. You have now been seen twice today.
+""",
+    "story/storylet-guard.md": """---
+title: The side gate
+storylet:
+    when: gold >= 5
+    weight: 30
+    label: Bribe the guard
+next: storylet-hub
+sets: saw_guard
+vars:
+    gold: "-15"
+---
+
+The guard at the side gate inspects your purse with professional boredom.
+A coin changes hands; the gate swings open just wide enough.
+
+You slip through, and the guard remembers your face.
+""",
+    "story/storylet-vendor.md": """---
+title: The apple stall
+storylet:
+    when: gold >= 10
+    weight: 10
+    label: Buy an apple
+next: storylet-hub
+---
+
+The vendor weighs an apple like a judge. "Ten," she says, which is more
+than the apple is worth and less than the gate costs.
+
+You buy it anyway; it is a good apple.
+""",
 }
 
 # a1x1 png and two tiny silent wavs, so image/music/sfx references resolve
@@ -158,6 +314,7 @@ choices:
 You step into the room.
 /sfx door.wav
 /ambience demo-loop.wav
+/rain
 """,
     "story/media-zoom.md": """---
 revisit: false

@@ -11,8 +11,6 @@ choices:
       to: next-test
     - label: How do I offer choices in the middle of a page
       to: inline-test
-    - label: How do timed choices work
-      to: timed-demo
     - label: How do I ask the reader for text
       to: input-test
     - label: How do I drive the choices from the keyboard
@@ -22,24 +20,14 @@ choices:
     - label: What about when I end the story
       to: end
     - heading: Visuals and audio
-    - label: How can I show messages between people
-      to: messages-test
     - label: How do I show a letter or handwriting
       to: letters-test
-    - label: How do I annotate the story
-      to: annotations-test
     - label: How does a new chapter announce itself
       to: chapter-cards-test
-    - label: How can I visually show the weather at that time
-      to: weather-test
     - label: How can I show a background image
       to: images-test
     - label: How can I play music and sound effects
       to: audio-test
-    - label: How do I add a sound bed
-      to: ambience-test
-    - label: How do I put characters on the screen
-      to: sprites-test
     - label: How do I juice up sprites
       to: sprite-juice
     - label: How do I light a scene
@@ -67,8 +55,6 @@ choices:
       to: settings-test
     - label: How do unlocks persist
       to: unlock-test
-    - label: How do I see my personal stats
-      to: stats-test
     - heading: Structure and data
     - label: How do I keep a stat between 0 and 100
       to: fairmath-test
@@ -80,10 +66,6 @@ choices:
       to: push-test
     - label: How do I step into a scene and come back
       to: tunnel-test
-    - label: How do storylets pick content
-      to: storylet-hub
-      effects:
-          - gold = 20
     - label: How do I track a plot thread
       to: thread-test
     - label: How do I roll the story back
@@ -97,8 +79,6 @@ choices:
     - heading: Advanced
     - label: How do I do arithmetic in conditions
       to: expressions-start
-    - label: How do I make the text type itself
-      to: voice-test
     - label: How do I translate the story
       to: translations-test
     - label: How do delayed effects work

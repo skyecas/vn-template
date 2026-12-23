@@ -35,9 +35,9 @@ def fake_story(src: Path, endings: list[dict] | None) -> None:
 def test_the_seeded_blob_is_the_simulator_state_for_that_ending() -> None:
     # same schema as a fresh run, pointed at the ending: a key added to
     # empty_state() has to reach the capture too (design 4.2)
-    assert decode(shots.state_blob("timed-safe")) == {
+    assert decode(shots.state_blob("end")) == {
         **empty_state(),
-        "path": ["timed-safe"],
+        "path": ["end"],
         "variants": [0],
         "rng": {"seed": 1, "n": 0},
     }
