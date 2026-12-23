@@ -7,6 +7,8 @@ choices:
       to: effect-test
     - label: How do I show text only sometimes
       to: conditions-test
+    - label: How do I show different text on each visit
+      to: alt-test
     - label: How does a page continue on its own
       to: next-test
     - label: How do I offer choices in the middle of a page
@@ -79,6 +81,10 @@ choices:
       to: fairmath-test
     - label: How do I hold items in a list
       to: list-test
+    - label: How do I reuse a passage in several pages
+      to: include-test
+    - label: How do I step into a scene and come back
+      to: tunnel-test
     - label: How do storylets pick content
       to: storylet-hub
       effects:

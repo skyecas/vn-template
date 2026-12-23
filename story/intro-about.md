@@ -11,5 +11,6 @@ Nothing here is a mock-up: each page runs the real compiled story, and
 every choice you make travels with you - the URL carries the whole story
 state, so Back, refresh and shared links all land where you left off.
 
-The flags page makes a good first stop: it raises a flag the moment it
-opens and offers a choice that exists only because of it.
+The hub is the best first stop: it groups every demo into sections to
+skim. If you would rather dive straight in, the flags page raises a flag
+the moment it opens and offers a choice that exists only because of it.

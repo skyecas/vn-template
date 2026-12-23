@@ -5,8 +5,6 @@ choices:
       to: clear-test
     - label: How do choices carry their own effects
       to: effects-test
-    - label: How do I write a passage once and reuse it
-      to: include-test
     - label: Go back to the continuation page
       to: next-test-2
 choices_from: _shared/menu

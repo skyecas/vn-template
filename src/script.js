@@ -1333,17 +1333,31 @@ let followTimer = 0;
 function endFollow() {
     followActive = false;
 }
-function keepView() {
-    refreshJumpLive(); // the button tracks every draw and scroll (4.22)
-    // in the textbox the box scrolls itself; in book mode the window does (4.21)
+// design 4.8: the flag answers "where was the reader before this content
+// existed" - tracked from the scroll events themselves, so an append taller
+// than the 120px window still follows, while a reader who scrolled up keeps
+// their place; scrolling back down re-arms the follow by distance alone
+let atBottom = true;
+function noteAtBottom() {
     const box = document.body.classList.contains("presentation-textbox");
-    const near = box
+    atBottom = box
         ? storyContainer.scrollHeight - (storyContainer.scrollTop + storyContainer.clientHeight) <= 120
         : document.body.scrollHeight - (window.scrollY + window.innerHeight) <= 120;
-    if (!near && !followActive) return;
+}
+window.addEventListener("scroll", noteAtBottom, { passive: true });
+storyContainer.addEventListener("scroll", noteAtBottom, { passive: true });
+window.addEventListener("resize", noteAtBottom, { passive: true });
+
+function keepView() {
+    refreshJumpLive(); // the button tracks every draw and scroll (4.22)
+    // a keep fires while the reader never left the bottom, whatever pause
+    // came before the append; followActive stays the in-flight guard so a
+    // follow mid-glide absorbs content appended mid-animation (4.8)
+    if (!atBottom && !followActive) return;
     followActive = true;
     clearTimeout(followTimer);
     followTimer = setTimeout(endFollow, 1200);
+    const box = document.body.classList.contains("presentation-textbox");
     if (box) {
         storyContainer.scrollTo({
             top: storyContainer.scrollHeight,
@@ -1408,6 +1422,36 @@ async function loadConfig() {
 
 // theme.* in config.yaml is the author's styling block; fold it into the
 // legacy top-level keys so the rest of the engine keeps one source of truth
+// design 4.33: text on a full-accent surface picks by the accent's
+// luminance - whichever of the story's two text colours contrasts best -
+// so the story's accent and a reader's override (4.32) both stay readable
+function syncAccentText(accent) {
+    const lumOf = value => {
+        const hit = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(value || "").trim());
+        if (!hit) return null;
+        let h = hit[1];
+        if (h.length === 3) h = h.split("").map(c => c + c).join("");
+        const channel = i => parseInt(h.slice(i, i + 2), 16) / 255;
+        const lin = c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * lin(channel(0)) + 0.7152 * lin(channel(1)) + 0.0722 * lin(channel(2));
+    };
+    const lum = lumOf(accent);
+    if (lum === null) return;
+    const contrast = candidate => {
+        const other = lumOf(candidate);
+        if (other === null) return 0;
+        const hi = Math.max(lum, other);
+        const lo = Math.min(lum, other);
+        return (hi + 0.05) / (lo + 0.05);
+    };
+    const light = config.textColour || "#e8e6e3";
+    const dark = config.darkTextColour || "#1b1b1f";
+    document.documentElement.style.setProperty(
+        "--accent-text",
+        contrast(light) >= contrast(dark) ? light : dark
+    );
+}
+
 function applyTheme() {
     const theme = config.theme || {};
     config.textColour = theme.textColour ?? config.textColour ?? "#e8e6e3";
@@ -1421,6 +1465,7 @@ function applyTheme() {
     root.setProperty("--dark-text", config.darkTextColour);
     root.setProperty("--bg", config.backgroundColour);
     root.setProperty("--accent", config.accentColour);
+    syncAccentText(config.accentColour);
     if (theme.font) root.setProperty("--font", theme.font);
     if (theme.uiFont) root.setProperty("--ui-font", theme.uiFont);
     if (theme.cornerRadius) root.setProperty("--radius", theme.cornerRadius);
@@ -1721,6 +1766,14 @@ function fireCountdown() {
     const { index } = countdown;
     cancelCountdown();
     cancelAutoAdvance();
+    // a timeout pick freezes its block as a receipt the way every other
+    // pick path does: the taken button keeps .selected, the rest grey out
+    // from the index the countdown already holds (4.33)
+    const button = activeChoiceButtons()[index];
+    if (button) {
+        button.classList.add("selected");
+        unselectChoices();
+    }
     applyAndRender({ type: "choice", index, timeout: true });
 }
 
@@ -2380,10 +2433,9 @@ function spriteGlow() {
 }
 
 function applyAccent() {
-    document.documentElement.style.setProperty(
-        "--accent",
-        accent ? accentColour() : config.accentColour || "#c4b5fd"
-    );
+    const value = accent ? accentColour() : config.accentColour || "#c4b5fd";
+    document.documentElement.style.setProperty("--accent", value);
+    syncAccentText(value); // the ink follows whichever accent is live (4.33)
     const glow = spriteGlow();
     document.querySelectorAll("#sprite-layer .sprite").forEach(s => {
         s.style.filter = glow;
@@ -2853,6 +2905,7 @@ async function renderLineTokens(entry, ctx, lineIndex) {
             // reads in the panel exactly as it would on the page (4.26)
             journalEntries.push(DOMPurify.sanitize(marked.parse(text)));
             refreshJournalList();
+            updateToolbarRelevance(); // the Journal button arrives with its first entry (4.32)
         }
         return false;
     }
@@ -3116,6 +3169,8 @@ function applyInlineRender(action) {
         currentState = result.state;
     }
     saveStateToURL(result.state);
+    renderHud(); // the HUD repaints as the state lands (4.32)
+    updateToolbarRelevance(); // the inline flow draws no renderForward pass
     return result;
 }
 
@@ -3663,7 +3718,10 @@ async function renderForward(fromIndex, paced = false, announce = true) {
         if (!node) {
             const emptyNode = document.createElement("div");
             emptyNode.className = "story-part";
-            emptyNode.innerHTML = "<em>Pathway not implemented yet.</em>";
+            emptyNode.innerHTML =
+                "<em>Pathway not implemented yet.</em><br>" +
+                "This choice points at a page the story does not ship. " +
+                "Back returns you to where you were.";
             emptyNode.dataset.speed = config.textSpeed;
 
             storyContainer.appendChild(emptyNode);
@@ -3730,6 +3788,7 @@ async function applyAndRender(action) {
     for (const step of result.steps) stepStates.push(step.state);
     currentState = result.state;
     saveStateToURL(result.state);
+    renderHud(); // the HUD repaints as the state lands, not when the draw finishes (4.32)
     await renderForward(from, true);
 }
 
@@ -3809,6 +3868,7 @@ async function resetStory() {
     stepStates = [result.state];
     currentState = result.state;
     saveStateToURL(result.state);
+    renderHud(); // the HUD repaints as the state lands (4.32)
 
     return renderForward(0, true);
 }
@@ -4128,9 +4188,19 @@ function renderHud() {
             label.textContent = t(chapter);
             hud.appendChild(label);
         }
+        // design 4.30: hud_bars draws the listed vars as bars after the text
+        // entries - numbers only, both ends of the fill clamped to the max,
+        // and a bad max or an unset var simply leaves the slot out
+        const bars =
+            config.hud_bars && typeof config.hud_bars === "object" && !Array.isArray(config.hud_bars)
+                ? Object.entries(config.hud_bars)
+                : [];
+        // a var in both lists draws as its bar only: one slot, not two (4.30)
+        const barNames = new Set(bars.map(([name]) => name));
         const names = Array.isArray(config.hud) ? config.hud : [];
         for (const name of names) {
             if (!currentState.vars || !(name in currentState.vars)) continue;
+            if (barNames.has(name)) continue;
             const value = currentState.vars[name];
             const entry = document.createElement("span");
             entry.className = "hud-var";
@@ -4139,13 +4209,6 @@ function renderHud() {
                 (typeof value === "boolean" ? (value ? "yes" : "no") : formatVar(value));
             hud.appendChild(entry);
         }
-        // design 4.30: hud_bars draws the listed vars as bars after the text
-        // entries - numbers only, both ends of the fill clamped to the max,
-        // and a bad max or an unset var simply leaves the slot out
-        const bars =
-            config.hud_bars && typeof config.hud_bars === "object" && !Array.isArray(config.hud_bars)
-                ? Object.entries(config.hud_bars)
-                : [];
         for (const [name, max] of bars) {
             if (!currentState.vars || !(name in currentState.vars)) continue;
             const value = currentState.vars[name];
@@ -4385,6 +4448,7 @@ function restoreState(restored, historyTarget, carry) {
     const gate = rollbackGate;
     stepStates = computeStepStates(restored);
     currentState = stepStates[stepStates.length - 1] || restored;
+    renderHud(); // load, rollback and jump repaint as the state lands (4.32)
     updateBackButton();
     updateRollbackButton();
     return renderForward(0)
@@ -4640,11 +4704,12 @@ const toolbarRules = [
     ["btn-skip", () => inRun() && storyHistory.length > 0],
     // the title bar keeps Stats whenever the story tracks any (4.22)
     ["btn-stats", () => storyTracksStats()],
-    ["btn-threads", () => inRun() && currentState && currentState.path.length > 0 && storyHasThreads()],
-    ["btn-journal", () => inRun() && currentState && currentState.path.length > 0 && storyHasJournal()],
-    ["btn-share", () => inRun() && currentState && currentState.path.length > 0],
+    ["btn-threads", () => inRun() && currentState && currentState.path.length > 0 && storyHasThreads(), true],
+    ["btn-journal", () => inRun() && currentState && currentState.path.length > 0 &&
+        storyHasJournal() && journalEntries.length > 0, true],
+    ["btn-share", () => inRun() && currentState && currentState.path.length > 0, true],
     ["btn-title", () => inRun() && currentState && currentState.path.length > 0 &&
-        (!config || config.titleButton !== false)],
+        (!config || config.titleButton !== false), true],
 ];
 
 function inRun() {
@@ -4692,20 +4757,47 @@ function storyHasJournal() {
     return storyJournal === true;
 }
 
+// the bar reads in one canonical order and shows only what can act (4.32);
+// every pass parks what cannot act in the ⋯ menu hidden, promotes what can
+// into its own slot, and hides the ⋯ toggle when its menu would show nothing
+const CANONICAL_BAR = [
+    "btn-back", "btn-rollback", "btn-history", "btn-skip",
+    "btn-stats", "btn-save", "btn-settings", "more-wrap",
+];
+
 function updateToolbarRelevance() {
     const nav = document.getElementById("toolbar");
     const menu = document.getElementById("more-menu");
-    const anchor = document.getElementById("btn-save");
-    for (const [id, rule] of toolbarRules) {
+    // a third element marks the permanent four: they live in the ⋯ menu
+    // for good, hidden while irrelevant, and never promote (4.32)
+    for (const [id, rule, neverPromote] of toolbarRules) {
         const btn = document.getElementById(id);
         if (!btn) continue;
         const relevant = rule();
         btn.disabled = !relevant;
-        const want = relevant ? nav : menu;
-        if (btn.parentElement === want) continue;
-        if (relevant) nav.insertBefore(btn, anchor); // the bar reads ... Save, Settings, ⋯
-        else menu.appendChild(btn);
+        const want = neverPromote ? menu : relevant ? nav : menu;
+        if (btn.parentElement !== want) want.appendChild(btn);
+        // a parked button hides rather than sits disabled, so an empty menu
+        // cannot sit behind a visible ⋯ (4.32)
+        btn.hidden = btn.parentElement === menu && !relevant;
     }
+    // canonical order re-asserted every pass: a mover returning from the
+    // menu lands in its own slot rather than wherever it dropped (4.32)
+    for (const id of CANONICAL_BAR) {
+        const btn = document.getElementById(id);
+        if (btn && btn.parentElement === nav) nav.appendChild(btn);
+    }
+    // Save never parks; on the title it shows only when a run exists to
+    // save (4.25)
+    const save = document.getElementById("btn-save");
+    if (save) {
+        save.hidden = document.body.classList.contains("on-title") &&
+            !(currentState && currentState.path.length);
+    }
+    // ⋯ hides whenever its menu would show nothing - on the title always,
+    // early in a run the same (4.32)
+    const wrap = document.getElementById("more-wrap");
+    if (wrap) wrap.hidden = [...menu.children].every(child => child.hidden);
 }
 
 function closeAllPanels() {

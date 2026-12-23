@@ -22,6 +22,8 @@
     --text: #e8e6e3;
     --dark-text: #1b1b1f;
     --accent: #c4b5fd;
+    /* text on a full-accent surface: flipped by luminance in script.js (4.33) */
+    --accent-text: var(--dark-text);
     /* chrome bases (design 4.18): absent theme keys follow bg/accent */
     --panel: var(--bg);
     --bar: var(--bg);
@@ -161,7 +163,7 @@ body.presentation-textbox .story-node:not(.live) {
     border: none;
     border-radius: var(--radius);
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-text);
     cursor: pointer;
 }
 
@@ -372,7 +374,7 @@ body.presentation-textbox .story-node:not(.live) {
 .story-choice.redo {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--accent-text);
     pointer-events: auto;
     cursor: pointer;
 }
@@ -1016,14 +1018,14 @@ body.screen-shake .screen-flash {
 }
 
 /* the title screen only keeps what can act without a run (4.22) */
+/* the title keeps only what can act without a run (4.22); the rest is
+   the relevance pass parking or hiding each button (4.32) */
 body.on-title #btn-back,
 body.on-title #btn-rollback,
 body.on-title #btn-history,
 body.on-title #btn-skip,
-body.on-title #btn-save,
 body.on-title #btn-share,
-body.on-title #btn-title,
-body.on-title #more-wrap {
+body.on-title #btn-title {
     display: none;
 }
 
@@ -1276,7 +1278,7 @@ body.on-title #more-wrap {
     background: var(--accent);
     border: 1px solid var(--accent);
     border-radius: var(--radius);
-    color: #fff;
+    color: var(--accent-text);
     padding: 0.4rem 0.9rem;
     cursor: pointer;
 }
@@ -1447,7 +1449,7 @@ body.high-contrast .story-choice.locked {
     border-radius: var(--radius);
     background: transparent;
     color: inherit;
-    text-align: left;
+    text-align: center; /* centred like the story's own choices (4.33) */
     cursor: pointer;
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
@@ -1463,7 +1465,7 @@ body.high-contrast .story-choice.locked {
     background: var(--accent);
     border: 1px solid var(--accent);
     border-radius: var(--radius);
-    color: #fff;
+    color: var(--accent-text);
     text-align: center;
 }
 

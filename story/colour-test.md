@@ -6,7 +6,16 @@ pace: slow
 colour: red
 ---
 
-This is a test of different colours
+This is the hub: the buttons below are the whole tour, grouped into
+sections - skim them once and dive into whatever you came to see
+
+The colour demo runs on this page itself, and the green sentence down
+there fails WCAG contrast on purpose: a deliberate baseline warning the
+README records, not a rendering bug
+
+A demo you have walked into hides its entry from the menu, so sections
+empty out as you tour; Back or Rollback walks you out and the entry
+comes back
 
 The `colour` key in the front matter tints the entire story part
 
