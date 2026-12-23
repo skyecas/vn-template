@@ -31,6 +31,8 @@ Going back is safe at any depth, even after loading a save or rewinding through 
 
 Open Save in the toolbar, write a slot here, then reload the page and load it again
 
+Re-open the Save panel any time and every written row previews where you were: the chapter, the line you were reading, and a thumbnail of the stage as it looked
+
 The save carries your flags, so anything unlocked before saving stays unlocked after loading
 
 ---

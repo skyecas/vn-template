@@ -4633,8 +4633,10 @@ function restoreState(restored, historyTarget, carry) {
 // the stage as a save-row thumbnail (design 4.4): background colour, the
 // scene image cover-fitted, sprites bottom-aligned in their slots; CSS
 // dressing (glow, flip, slide, weather) stays out of the raster - the
-// thumb approximates the stage, it does not mirror it
-function captureStage() {
+// thumb approximates the stage, it does not mirror it. With no scene and
+// no sprites the excerpt draws into the swatch instead (4.37), so a
+// text-only page previews as itself
+function captureStage(excerpt = "") {
     const W = 160;
     const H = 90;
     const canvas = document.createElement("canvas");
@@ -4648,7 +4650,8 @@ function captureStage() {
     }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
-    if (appliedImage && scenePic.complete && scenePic.naturalWidth) {
+    const hasScene = appliedImage && scenePic.complete && scenePic.naturalWidth;
+    if (hasScene) {
         const scale = Math.max(W / scenePic.naturalWidth, H / scenePic.naturalHeight);
         const dw = scenePic.naturalWidth * scale;
         const dh = scenePic.naturalHeight * scale;
@@ -4656,10 +4659,12 @@ function captureStage() {
     }
     // sprites mirror the CSS slots: bottom-aligned, 4% inset, capped at
     // 75% of the thumb's height and 40% of its width (4.7's72vh/40vw)
+    let drewSprite = false;
     for (const entry of stageSprites.values()) {
         const img = entry.img;
         if (!img.complete || !img.naturalWidth) continue;
         if (parseFloat(img.style.opacity || "1") === 0) continue;
+        drewSprite = true;
         let dh = H * 0.75;
         let dw = img.naturalWidth * (dh / img.naturalHeight);
         if (dw > W * 0.4) {
@@ -4672,8 +4677,42 @@ function captureStage() {
         else x = (W - dw) / 2;
         ctx.drawImage(img, x, H - dh, dw, dh);
     }
+    if (!hasScene && !drewSprite && excerpt) {
+        // theme text on the stage colour, wrapped to the swatch (4.37)
+        const ink =
+            getComputedStyle(document.documentElement).getPropertyValue("--text").trim() ||
+            "#e8e6e3";
+        const stack = getComputedStyle(document.documentElement).getPropertyValue("--font").trim();
+        ctx.fillStyle = ink;
+        ctx.font = `10px ${stack || "sans-serif"}`; // an invalid stack keeps the default
+        ctx.textBaseline = "top";
+        const lines = [];
+        let line = "";
+        for (const word of excerpt.split(/\s+/).filter(Boolean)) {
+            const test = line ? `${line} ${word}` : word;
+            if (line && ctx.measureText(test).width > W - 12) {
+                lines.push(line);
+                line = word;
+            } else {
+                line = test;
+            }
+        }
+        if (line) lines.push(line);
+        for (const [i, text] of lines.slice(0, 5).entries()) ctx.fillText(text, 6, 7 + i * 14);
+    }
     const url = canvas.toDataURL("image/webp", 0.7);
     return url.startsWith("data:image/webp") ? url : canvas.toDataURL("image/jpeg", 0.7);
+}
+
+// the newest line read, plain and capped, for the save row's middle line
+// and the text-fallback swatch (4.37)
+function historyExcerpt() {
+    const entry = storyHistory[storyHistory.length - 1];
+    if (!entry || !entry.html) return "";
+    const holder = document.createElement("div");
+    holder.innerHTML = entry.html;
+    const text = (holder.textContent || "").replace(/\s+/g, " ").trim();
+    return text.length > 140 ? `${text.slice(0, 139)}…` : text;
 }
 
 // the blob a slot keeps: the state plus the things its row shows
@@ -4682,12 +4721,15 @@ function captureStage() {
 function slotPayload(state) {
     const id = state.path.length ? state.path[state.path.length - 1] : null;
     const node = id && storyData ? storyData.nodes[id] : null;
+    const excerpt = historyExcerpt();
     return {
         ...state,
         savedAt: Date.now(),
         title: node ? node.title || id : "",
+        chapter: chapterForState(state) || "",
+        excerpt,
         playtime: loadMeta().playtime || 0,
-        thumb: captureStage(),
+        thumb: captureStage(excerpt),
     };
 }
 
@@ -4760,6 +4802,17 @@ function renderSaveSlots() {
         info.appendChild(title);
 
         if (data) {
+            // the middle line (4.37): the chapter and the line you were
+            // reading; a slot from an older build simply skips it
+            const detailBits = [];
+            if (data.chapter) detailBits.push(t(data.chapter));
+            if (data.excerpt) detailBits.push(data.excerpt);
+            if (detailBits.length) {
+                const detail = document.createElement("span");
+                detail.className = "save-detail";
+                detail.textContent = detailBits.join(" - ");
+                info.appendChild(detail);
+            }
             // what the row shows: size, playtime and when it was written (4.4)
             const meta = document.createElement("span");
             meta.className = "save-meta";

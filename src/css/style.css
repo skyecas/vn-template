@@ -1332,6 +1332,13 @@ body.on-title #btn-title {
     font-size: 0.85em;
 }
 
+/* the middle line (4.37): chapter - excerpt, wrapping like the prose */
+.save-detail {
+    font-size: 0.85em;
+    opacity: 0.85;
+    overflow-wrap: anywhere;
+}
+
 /* the Stats panel (4.3): label left, count right, tabular numerals */
 .stats-list {
     list-style: none;
