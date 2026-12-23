@@ -4,11 +4,7 @@ choices_from: _shared/menu
 pace: slower
 ---
 
-Weather effects persist until something removes or overwrites them, so a mood can outlive the part that set it
-
-Apply one with a `/(weather)` marker in the text or `weather: (weather)` in the front matter
-
-The shipped options:
+Weather effects persist until something removes or overwrites them, so a mood can outlive the part that set it - apply one with a `/(weather)` marker in the text or `weather: (weather)` in the front matter; the shipped options cycle below
 
 /rain
 rain
@@ -33,5 +29,3 @@ sunny
 /clear
 
 `/clear` (or `none`) removes the weather
-
-/pause 1s

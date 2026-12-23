@@ -21,9 +21,9 @@ choices:
 choices_from: _shared/menu
 ---
 
-Conditional text shows or hides whole lines based on what the reader has done, so one file can carry several versions of a scene
+Conditional text shows or hides whole lines based on what the reader has done, so one file can carry several versions of a scene: wrap the lines in `/if`, an optional `/else` and `/endif`, the markers themselves are stripped, only the matching lines render
 
-Wrap the lines in `/if`, an optional `/else`, and `/endif`; the markers themselves are stripped, only the matching lines render
+Blocks nest, and `/if` takes one full level 4 expression - comparisons, `and`/`or`/`not`, parentheses and visit counters all combine in a single line; the three level entries below spell `if:` at the other levels, all: and any: and none: grouped under count keys, and mid-sentence braces pick a fragment instead of a whole line: you are reading the {conditions-demo-seen: flag-raised|flag-cleared} branch inline
 
 /if conditions-demo-seen
 This line rendered because this page raised `conditions-demo-seen` in its front matter the moment it appeared
@@ -31,44 +31,16 @@ This line rendered because this page raised `conditions-demo-seen` in its front 
 You will not see this: the flag above is already set
 /endif
 
-The reverse works too, with `not` in front of a flag name
-
 /if not conditions-demo-seen
 Hidden: the flag is set, so this never shows
 /else
 This `/else` branch rendered because the condition was false
 /endif
 
-Blocks nest, so a line can sit inside two conditions at once
-
-/if conditions-demo-seen
-Outer block is open
-/if not conditions-demo-seen
-Never shown: the inner condition fails
-/endif
-Still inside the outer block
-/endif
-
-Conditions read the same flags a choice would, so a line and a gated choice can agree on one name
-
-`/if` also takes one full expression: comparisons, `and`/`or`/`not`, and parentheses all combine in a single line
-
 /if score >= 3 and conditions-demo-seen
 This line needs a score of 3 or more from the numbers page and this page's own flag; both hold right now, so it rendered
 /else
-This line stays hidden until you have visited "How do I track a score or number" - the score condition fails without it
+This line stays hidden until you have visited "How do I track a score or number"
 /endif
-
-A node can count its own visits too, which is how a scene changes on a second look
-
-/if visits(conditions-test) >= 2
-You have opened this page at least twice, so the visit counter condition passed
-/else
-The counter reads 1 on a first visit; open this page again and these two lines swap
-/endif
-
-Conditionals also work mid-sentence, picking a fragment instead of a whole line: you are reading the {conditions-demo-seen: flag-raised|flag-cleared} branch inline, and your score is {score >= 3: at least 3|under 3} as far as this line cares
-
-Three more menu entries spell `if:` at the other levels, and they only appear once you have visited the flags page: level 1 is a plain list of terms (every term must hold), level 2 lets every list entry be a full expression, and level 3 groups terms under `all:`/`any:`/`none:`/count keys like `at_least 2`. Level 4 is a single expression string - the only spelling `/if` and the inline braces above accept, and the spelling the flag-gated menu entry uses
 
 ## Back to the menu

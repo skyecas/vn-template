@@ -363,6 +363,26 @@ finished text, and a bad line inside a macro reports the chain it arrived throug
 wrong argument count, or a macro cycle stops the build (`include_missing`, `macro_params`,
 `macro_recursion`). See `story/include-test.md`.
 
+## Forward pushing choices
+
+A choice can be defined once and ride along: put `push: true` in the frontmatter of any file
+that carries `choices:` - a shared `story/_` file is the natural home - and while its gate
+passes the compiler appends its choices to every node's list, even pages that never mention
+them. Expansion is compile-time like storylets: after the node's authored choices and before
+the `choices_from` menu, skipping `end:` terminators and nodes falling through an
+unconditional `next:`; `story.json`, the renderer, saves and `--sim` only ever see ordinary
+choices.
+
+A pushed copy carries one extra field, `push: "<origin>#<i>"`, and `once` defaults true, so
+picking it anywhere records that marker in `state.used` and spends every copy at once -
+origin included - with Back restoring it like any `once`. The gate is an ordinary `if` at
+any level: false hides the copy on that node exactly like any conditional choice, so "gone
+when some flag flips" is the author writing that flag into the gate. A pushed label
+colliding with any label on any node fails the build (`choices_from_clash`), a `push:` file
+with no `choices:` fails like an empty `choices_from` target, and inline `/choices` blocks
+and `menu:` copies never push. See `story/push-test.md` - the hub's "How do I push a choice
+onto every page" entry.
+
 ## Tunnels
 
 A tunnel is a scene that borrows the reader and gives them back: a choice with `call: true`
@@ -616,6 +636,21 @@ heading filters the rows live (clear it and every line comes back), and a row dr
 your own pick echoes as an accent-tinted chip rather than prose. Line effects ran when the
 node was entered, so stepping back inside a node undoes picks and typed answers rather than
 those effects. See `story/rollback-test.md`.
+
+## Previously picked choices
+
+A choice the run has already taken wears a mark when it is offered again: revisit loops and
+hub returns stop feeling like Groundhog Day. The mark derives from what the state already
+records - for every step where a pick sits, the renderer keys it as the leaving node, its
+variant and the pick index, exactly the triple the choice-response echo reads, and stamps a
+`✓` pill on any live choice whose key matches; the glyph is `aria-hidden`, so the label
+still reads alone.
+
+The mark is not a consumption: `once` still hides, `menu:` copies still hide on visit, and a
+mark can sit on a choice that is perfectly live - it says "you took this before", it does
+not stop you taking it again. A `return` pop records no pick, so a return choice never
+wears the mark, and inline picks can join later without a blob change. See
+`story/marker-test.md` - the hub's "How do I show a choice I already took" entry.
 
 ## Line-precise jumps
 

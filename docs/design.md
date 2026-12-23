@@ -3765,13 +3765,13 @@ record. Registry 75, pytest 227.
 
 ### 4.38 Demo diet - fewer pages, shorter pages
 
-The demo hub had grown to 47 entries and some pages read as walls. This
+The demo hub had grown to 50 entries and some pages read as walls. This
 wave cuts what nothing points at and tightens what stays; every anchor
 the battery and the README lean on survives. 4.20's rules hold
 throughout - pinned strings verbatim, the prose around them is the free
 variable.
 
-#### Cuts (47 -> 43 entries, four files deleted)
+#### Cuts (50 -> 46 entries, four files deleted)
 
 - `story/effect-test.md` ("How can I apply text effects") - the marker
   gallery duplicates the README's `## Markers` documentation, and effects
@@ -3826,7 +3826,7 @@ variable.
   no README text is lost; `fr.po` prunes the deleted pages' msgids if
   `--check-translations` objects to the obsoletes
 - generator, pytest and the registry unchanged; node reachability
-  re-counted at ship (100/104 today); driver counts hold - no label the
+  re-counted at ship (102/102 at ship); driver counts hold - no label the
   battery clicks is cut
 - 4.20 stays true as written: its rules are about pinned labels and
   prose, both preserved

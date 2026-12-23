@@ -3631,7 +3631,8 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
             // a choice this run took before wears the mark when the node
             // offers it again (4.36); the glyph stays out of the label text
             const rawIndex = (variant.choices || []).indexOf(choice);
-            if (isCurrent && pickedKeys.has(usedKey(node.id, variantIndex, rawIndex))) {
+            // the node's id rides the step's path entry, not the node object
+            if (isCurrent && pickedKeys.has(usedKey(state.path[storyIndex], variantIndex, rawIndex))) {
                 choiceButton.classList.add("picked");
                 const badge = document.createElement("span");
                 badge.className = "picked-badge";

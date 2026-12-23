@@ -3159,6 +3159,65 @@ await clickChoice("What about when I end the story");
                 await wait(100);
                 ck("escape closes panels", $("settings-panel").hidden);
 
+                // previously picked choices wear a mark when re-offered (4.36):
+                // reach the demo through the shared menu, take the loop, return
+                // through the tunnel pop, and the taken pick comes back badged
+                // while its sibling stays perfectly live
+                config.textSpeed = 0;
+                for (let i = 0;
+                     i < 80 && !activeLabels().includes("How do I show a choice I already took");
+                     i++) {
+                    if (activeLabels().includes("Back")) await clickChoice("Back");
+                    else await wait(250);
+                }
+                ck("marker: the shared menu offers the demo",
+                   activeLabels().includes("How do I show a choice I already took"),
+                   activeLabels().slice(0, 6).join(" | "));
+                await clickChoice("How do I show a choice I already took");
+                await waitFor(() => activeLabels().includes("Walk the short loop"));
+                await clickChoice("Walk the short loop");
+                await waitFor(() => activeLabels().includes("Come back to the start"));
+                await clickChoice("Come back to the start"); // the pop records no pick
+                await waitFor(() => activeLabels().includes("Turn another lap"));
+                const markBtn = [...document.querySelectorAll(".story-choice:not([disabled])")]
+                    .find(b => plain(b) === "Walk the short loop");
+                const sibBtn = [...document.querySelectorAll(".story-choice:not([disabled])")]
+                    .find(b => plain(b) === "Turn another lap");
+                ck("marker: the taken choice wears the mark",
+                   !!markBtn && markBtn.classList.contains("picked")
+                       && !!markBtn.querySelector(".picked-badge"),
+                   markBtn ? `${markBtn.className} badge=${!!markBtn.querySelector(".picked-badge")}`
+                           : "missing");
+                ck("marker: the sibling stays live and unmarked",
+                   !!sibBtn && !sibBtn.classList.contains("picked")
+                       && !sibBtn.querySelector(".picked-badge"),
+                   sibBtn ? `${sibBtn.className} disabled=${sibBtn.disabled}` : "missing");
+
+                // forward pushing choices (1.12): the carried pair rides
+                // every page, one spend hides the taken copy story-wide,
+                // and the sibling keeps riding behind its own gate
+                await clickChoice("How do I push a choice onto every page");
+                await waitFor(() => activeLabels().includes("Use the brass pass"));
+                ck("push: the carried choices ride on the origin page",
+                   activeLabels().includes("Use the brass pass")
+                       && activeLabels().includes("Take the side route")
+                       && activeLabels().includes("Slip into the side passage"),
+                   activeLabels().slice(0, 8).join(" | "));
+                await clickChoice("Use the brass pass");
+                await waitFor(() => activeLabels().includes("How can I make the story remember choices"));
+                ck("push: one spend hides the copy while the sibling rides",
+                   !activeLabels().includes("Use the brass pass")
+                       && activeLabels().includes("Take the side route"),
+                   activeLabels().filter(l => l.includes("brass") || l.includes("side route"))
+                       .join(" | ") || "(no carried copy)");
+                await clickChoice("How can I make the story remember choices");
+                await waitFor(() => storyText().includes("Flags let a story remember"));
+                ck("push: the spend travels to every other page",
+                   !activeLabels().includes("Use the brass pass")
+                       && activeLabels().includes("Take the side route"),
+                   activeLabels().filter(l => l.includes("brass") || l.includes("side route"))
+                       .join(" | ") || "(no carried copy)");
+
                 emit();
             } catch (e) {
                 log.push("THROW: " + e.message + " @ " + (e.stack || "").split("\n")[1]);

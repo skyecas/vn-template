@@ -4,9 +4,7 @@ choices_from: _shared/menu
 message-pov: You
 ---
 
-Here is how messages read like a chat
-
-Put `/message (name)` in front of a line and it renders as that speaker
+Here is how messages read like a chat: put `/message (name)` in front of a line and it renders as that speaker
 
 /message You this is a pretty cool message
 
@@ -28,9 +26,7 @@ The colours of messages mirror the POV colours for every speaker, so make sure t
 
 /message-unsent You What about a message I've typed but not sent? `message-unsent` shows exactly that!
 
-By default the messages take their POV from the first speaker
-
-If, however, you would like to change that, assign the `message-pov: (name)` metadata to the story; the same works with the `pov: (name)` metadata
+By default the messages take their POV from the first speaker; to change that, assign the `message-pov: (name)` metadata to the story - the same works with the `pov: (name)` metadata
 
 The `/message-unsent (name)` command only works for the message-pov person - other people in a conversation can't see what you haven't sent!
 

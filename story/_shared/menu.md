@@ -3,8 +3,6 @@ choices:
     - heading: Basics
     - label: How can I change the text speed
       to: speed-test
-    - label: How can I apply text effects
-      to: effect-test
     - label: How do I show text only sometimes
       to: conditions-test
     - label: How do I show different text on each visit
@@ -24,8 +22,6 @@ choices:
     - label: What about when I end the story
       to: end
     - heading: Visuals and audio
-    - label: How to make POV explicitly clear
-      to: pov-test
     - label: How can I show messages between people
       to: messages-test
     - label: How do I show a letter or handwriting
@@ -36,8 +32,6 @@ choices:
       to: chapter-cards-test
     - label: How can I visually show the weather at that time
       to: weather-test
-    - label: How can I add extra background effects
-      to: background-effects
     - label: How can I show a background image
       to: images-test
     - label: How can I play music and sound effects
@@ -57,9 +51,8 @@ choices:
     - heading: Story state
     - label: How can I make the story remember choices
       to: flags-test
-    - label: Open the page only a flag can reach
-      to: flags-unlocked
-      if: flags-demo-seen
+    - label: How do I show a choice I already took
+      to: marker-test
     - label: How do I track a score or number
       to: vars-test
     - label: How do I show a stat as a bar
@@ -83,6 +76,8 @@ choices:
       to: list-test
     - label: How do I reuse a passage in several pages
       to: include-test
+    - label: How do I push a choice onto every page
+      to: push-test
     - label: How do I step into a scene and come back
       to: tunnel-test
     - label: How do storylets pick content

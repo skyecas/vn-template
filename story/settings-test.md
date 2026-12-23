@@ -2,11 +2,9 @@
 choices_from: _shared/menu
 ---
 
-Settings live behind the Settings button in the toolbar, and everything in them is remembered in localStorage, so they survive a refresh and come back next session
+Settings live behind the Settings button in the toolbar and everything in them is remembered in localStorage, so they survive a refresh and come back next session; every choice you make is autosaved too, so a fresh visit with no link in the address bar still offers Continue on the title screen
 
 The Title button on the toolbar parks the run behind the title screen: nothing moves, the address bar still reopens this exact moment, and Continue puts you back on the same line; New story starts over
-
-Every choice you make is autosaved too, so a fresh visit with no link in the address bar still offers Continue on the title screen
 
 /pause 1s
 
@@ -20,11 +18,7 @@ Reset reaches in stages: restarting the story or resetting the settings applies 
 
 New stories also start kinder than they used to - Auto reading on, story speed at 15ms a character, music at half volume, and every choice fading in as one group rather than one at a time
 
-The story speed slider changes how fast the story text appears, and you can move it at any time, even mid-page
-
-The font size slider scales the story text itself from 80% to 160% in steps of 5, while the toolbar and panels keep their own sizes
-
-While a choice is on screen the story waits for you, so a slow setting never rushes you past anything
+The story speed slider changes how fast the story text appears, the font size slider scales the story text itself from 80% to 160% in steps of 5 while the toolbar and panels keep their own sizes, and while a choice is on screen the story waits for you, so a slow setting never rushes you past anything
 
 /sfx confirm.wav
 

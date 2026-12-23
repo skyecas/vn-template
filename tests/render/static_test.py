@@ -354,14 +354,18 @@ def main() -> int:
 
     # next: a live continuation offers no choices and is not an ending; the
     # boundary in the pattern keeps the story-choices container out of count
+    # the class list carries extra words now (4.36's picked badge marks a
+    # choice that is both active and already taken), so match on the list
     def choice_count(doc: str) -> int:
-        return len(re.findall(r'class="story-choice[" ]', doc))
+        return len(re.findall(r'class="story-choice(?=[ "])[^"]*"', doc))
 
     def active_count(doc: str) -> int:
-        return len(re.findall(r'class="story-choice active', doc))
+        return len(re.findall(r'class="story-choice(?=[ "])[^"]*\bactive\b[^"]*"', doc))
 
     def active_labels(doc: str) -> list[str]:
-        return re.findall(r'class="story-choice active[^"]*"[^>]*>([^<]*)', doc)
+        return re.findall(
+            r'class="story-choice(?=[ "])[^"]*\bactive\b[^"]*"[^>]*>([^<]*)', doc
+        )
 
     ck(
         "next: live next node has no choices",
