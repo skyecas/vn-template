@@ -866,7 +866,9 @@ skipping it. Skip still fast-forwards the whole node.
 
 `config.yaml`'s `presentation: book` is the default every node without the key takes; the
 value must be `book` or `textbox`, and a typo in front matter fails the build while a bad
-config value falls back to `book`. Presentation is display only: state, saves, the URL, Back,
+config value falls back to `book`. The **Presentation** row in Settings outranks both: Auto
+(the default) keeps the per-page rule, while Book or Classic textbox pins the whole run to one
+mode until you choose Auto again. Presentation is display only: state, saves, the URL, Back,
 rollback and every check behave exactly the same in both modes, and a draw of more than one
 step (Back, load, a shared link onto a longer path) stays instant so history is never
 re-clicked. The box wears the panel chrome from `theme.panelColour`.
@@ -1146,10 +1148,18 @@ The title screen greets every visit, even with a `?state=` link in the address b
 opens that run (the URL always wins over the autosave) and New story starts over. The card is
 set like a book, and a node's choices fade in as one group instead of filing in one by one.
 
-Settings ends with a **Reset** row whose reach grows with every option: restart the story or
-reset the settings apply at once, while removing achievements, clearing saves, clearing
-personal stats or clearing the whole cache each ask in a confirmation first, because those
-four cannot be undone; clear cache wipes every `vn-template.*` key and returns to the title.
+Settings groups its rows under short headings - Reading, Presentation, Choices, Audio, Look and
+Resets - and adds the options readers asked for: a Presentation kill-switch (Auto follows each
+page, Book or Classic textbox pins the run), type lines one at a time, save progress
+automatically, chapter announcements, transition speed (100 keeps the story's timings, 0 swaps
+instantly), blip volume, an accent colour override and a story font override. Every one
+defaults to following the story's config and persists in `settings.v2` with the rest.
+
+Settings ends with a **Reset** grid of six buttons whose reach grows with every option: restart
+the story or reset the settings apply at once, while removing achievements, clearing saves,
+clearing personal stats or clearing the whole cache each ask in a confirmation first, because
+those four cannot be undone; clear cache wipes every `vn-template.*` key and returns to the
+title.
 
 # Media
 

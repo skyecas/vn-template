@@ -12,6 +12,10 @@ Every choice you make is autosaved too, so a fresh visit with no link in the add
 
 The panel gives you story speed, font size, reduced motion, high contrast text, volume, mute, and a Reset row
 
+The Presentation row is a kill-switch over the author's default: Auto leaves every page to its own front matter and config, while Book or Classic textbox pins the whole run to that mode until you choose Auto again
+
+Transition speed scales the node entrances, fades, weather shifts and background changes together - at 100 the story's own timings run untouched, at 0 everything swaps instantly, and Reduce motion still outranks the slider
+
 Reset reaches in stages: restarting the story or resetting the settings applies at once, while removing achievements, clearing saves, clearing personal stats or clearing the whole cache each ask in a confirmation first, because those four cannot be undone
 
 New stories also start kinder than they used to - Auto reading on, story speed at 15ms a character, music at half volume, and every choice fading in as one group rather than one at a time

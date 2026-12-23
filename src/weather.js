@@ -131,7 +131,12 @@ class WeatherSystem {
 
 	startTransition(duration) {
 		this.transitioning = true;
-		this.transitionDuration = Math.max(1, duration || this.transitionDuration);
+		// the reader's transition speed scales every weather fade (4.32);
+		// a floor of 1ms keeps scale 0 an instant swap
+		this.transitionDuration = Math.max(
+			1,
+			(duration || this.transitionDuration) * (window.vnTransitionScale ?? 1)
+		);
 		this.transitionStartTS = performance.now();
 		this.transitionAlpha = 0;
 	}

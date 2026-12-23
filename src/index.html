@@ -106,6 +106,8 @@
             <h2>Settings</h2>
             <button type="button" class="panel-close" data-close="settings-panel" aria-label="Close settings">&times;</button>
         </div>
+        <!-- the six groups (4.32): nineteen rows read as short shelves -->
+        <h3 class="setting-group">Reading</h3>
         <label class="setting">
             Text speed
             <input id="set-text-speed" type="range" min="0" max="100" step="1">
@@ -116,13 +118,22 @@
             <input id="set-font-size" type="range" min="80" max="160" step="5">
             <output id="set-font-size-out"></output>
         </label>
+        <label class="setting" id="set-lang-row" hidden>
+            Language
+            <select id="set-lang"></select>
+        </label>
+        <h3 class="setting-group">Presentation</h3>
         <label class="setting">
-            <input id="set-reduced-motion" type="checkbox">
-            Reduce motion
+            Presentation
+            <select id="set-presentation">
+                <option value="">Auto</option>
+                <option value="book">Book</option>
+                <option value="textbox">Classic textbox</option>
+            </select>
         </label>
         <label class="setting">
-            <input id="set-high-contrast" type="checkbox">
-            High contrast text
+            <input id="set-typewriter" type="checkbox">
+            Type lines one at a time
         </label>
         <label class="setting">
             <input id="set-auto-read" type="checkbox">
@@ -133,6 +144,24 @@
             Timed choices (let clocks run)
         </label>
         <label class="setting">
+            <input id="set-reduced-motion" type="checkbox">
+            Reduce motion
+        </label>
+        <label class="setting">
+            Transition speed
+            <input id="set-transition-speed" type="range" min="0" max="100" step="1">
+            <output id="set-transition-speed-out"></output>
+        </label>
+        <label class="setting">
+            <input id="set-chapter-announcements" type="checkbox">
+            Chapter announcements
+        </label>
+        <label class="setting">
+            <input id="set-autosave" type="checkbox">
+            Save progress automatically
+        </label>
+        <h3 class="setting-group">Choices</h3>
+        <label class="setting">
             <input id="set-compact-choices" type="checkbox">
             Compact choices (smaller blocks)
         </label>
@@ -140,32 +169,48 @@
             <input id="set-wide-choices" type="checkbox">
             Wide choices (use the whole screen width)
         </label>
-        <label class="setting" id="set-lang-row" hidden>
-            Language
-            <select id="set-lang"></select>
-        </label>
+        <h3 class="setting-group">Audio</h3>
         <label class="setting">
             Volume
             <input id="set-volume" type="range" min="0" max="100" step="5">
             <output id="set-volume-out"></output>
         </label>
         <label class="setting">
+            Blip volume
+            <input id="set-blip-volume" type="range" min="0" max="100" step="5">
+            <output id="set-blip-volume-out"></output>
+        </label>
+        <label class="setting">
             <input id="set-mute" type="checkbox">
             Mute
         </label>
-        <!-- reset progression (4.25): the first two apply directly, the
-             four irreversible ones ask in the modal first -->
-        <div class="setting">
-            <label for="set-reset">Reset</label>
-            <select id="set-reset">
-                <option value="restart">Restart story</option>
-                <option value="settings">Reset settings</option>
-                <option value="achievements">Remove achievements</option>
-                <option value="saves">Clear saves</option>
-                <option value="stats">Clear personal stats</option>
-                <option value="cache">Clear cache</option>
+        <h3 class="setting-group">Look</h3>
+        <label class="setting">
+            <input id="set-high-contrast" type="checkbox">
+            High contrast text
+        </label>
+        <label class="setting">
+            Accent colour
+            <input id="set-accent-colour" type="color">
+        </label>
+        <label class="setting">
+            Story font
+            <select id="set-story-font">
+                <option value="">Story default</option>
+                <option value="sans">Sans-serif</option>
+                <option value="mono">Monospace</option>
             </select>
-            <button type="button" id="set-reset-apply">Apply</button>
+        </label>
+        <h3 class="setting-group">Resets</h3>
+        <!-- the grid (4.25 amended): the first two apply directly, the
+             four irreversible ones ask in the modal first -->
+        <div class="reset-grid">
+            <button type="button" data-reset="restart">Restart story</button>
+            <button type="button" data-reset="settings">Reset settings</button>
+            <button type="button" data-reset="achievements">Remove achievements</button>
+            <button type="button" data-reset="saves">Clear saves</button>
+            <button type="button" data-reset="stats">Clear personal stats</button>
+            <button type="button" data-reset="cache">Clear cache</button>
         </div>
         <!-- the overlay for readers who never guess keys (4.35) -->
         <div class="setting">

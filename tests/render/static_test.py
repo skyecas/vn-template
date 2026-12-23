@@ -737,6 +737,44 @@ def main() -> int:
     )
     ck("settings shortcut button present", 'id="set-keys"' in idx)
 
+    # the settings bench (4.32): the eight new rows, the six group
+    # headings and the reset button grid
+    bench_rows = (
+        "set-presentation",
+        "set-typewriter",
+        "set-autosave",
+        "set-chapter-announcements",
+        "set-transition-speed",
+        "set-blip-volume",
+        "set-accent-colour",
+        "set-story-font",
+    )
+    ck(
+        "settings bench rows present",
+        all(f'id="{row}"' in idx for row in bench_rows),
+        ",".join(row for row in bench_rows if f'id="{row}"' not in idx),
+    )
+    ck(
+        "settings groups present",
+        all(
+            f'class="setting-group">{name}' in idx
+            for name in (
+                "Reading",
+                "Presentation",
+                "Choices",
+                "Audio",
+                "Look",
+                "Resets",
+            )
+        ),
+        "",
+    )
+    ck(
+        "reset button grid present",
+        'class="reset-grid"' in idx and 'data-reset="cache"' in idx,
+        "",
+    )
+
     for name, ok, detail in checks:
         print(
             ("PASS " if ok else "FAIL ") + name + ("" if ok else "  -> " + str(detail))

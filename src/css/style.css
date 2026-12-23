@@ -1365,32 +1365,48 @@ body.on-title #btn-title {
     flex: 1;
 }
 
-/* reset progression (4.25): pick the blast radius, then Apply */
-#set-reset {
-    flex: 1;
-    min-width: 0;
-    font: inherit;
+/* the group shelves (4.32): short headings so nineteen rows do not
+   read as one wall */
+.setting-group {
+    margin: 1rem 0 0.25rem;
     font-family: var(--ui-font);
-    color: var(--text);
-    background: color-mix(in srgb, var(--text) 8%, transparent);
-    border: 1px solid color-mix(in srgb, var(--text) 25%, transparent);
-    border-radius: var(--radius);
-    padding: 0.35rem 0.5rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: color-mix(in srgb, var(--text) 60%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+    padding-bottom: 0.25rem;
 }
 
-#set-reset-apply {
+.setting-group:first-of-type {
+    margin-top: 0.25rem;
+}
+
+/* the reset grid (4.25 amended): six buttons instead of a pick-and-Apply
+   row, the first two direct and the four irreversible ones through the
+   confirm modal */
+.reset-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.4rem 0;
+}
+
+.reset-grid button {
     font: inherit;
     font-family: var(--ui-font);
-    background: var(--accent);
-    border: 1px solid var(--accent);
+    font-size: 0.85rem;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid color-mix(in srgb, var(--text) 25%, transparent);
     border-radius: var(--radius);
-    color: var(--accent-text);
-    padding: 0.4rem 0.9rem;
+    background: transparent;
+    color: var(--text);
     cursor: pointer;
 }
 
-#set-reset-apply:hover {
-    background: color-mix(in srgb, var(--accent) 82%, #000);
+.reset-grid button:hover {
+    background: color-mix(in srgb, var(--text) 12%, transparent);
 }
 
 /* modal confirmation (4.25): the four irreversible resets ask first */

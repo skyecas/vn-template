@@ -1460,12 +1460,25 @@ function syncAccentText(accent) {
     );
 }
 
+// transition speed (4.32): 100 keeps the story's configured timings, 0
+// swaps instantly; reduced motion outranks the slider at every site that
+// already checks it, and null in settings means the story's own value
+function transitionScale() {
+    return (settings.transitionSpeed ?? 100) / 100;
+}
+
+function scaledMs(ms) {
+    return Math.round(ms * transitionScale());
+}
+
 function applyTheme() {
     const theme = config.theme || {};
     config.textColour = theme.textColour ?? config.textColour ?? "#e8e6e3";
     config.darkTextColour = theme.darkTextColour ?? config.darkTextColour ?? "#1b1b1f";
     config.backgroundColour = theme.backgroundColour ?? config.backgroundColour ?? "#0e0e12";
-    config.accentColour = theme.accentColour ?? config.redoButtonColour ?? "#c4b5fd";
+    // the reader's accent override wins over the story's (4.32); the
+    // luminance rule below keeps text on any picked colour readable (4.33)
+    config.accentColour = settings.accentColour || (theme.accentColour ?? config.redoButtonColour ?? "#c4b5fd");
     config.povStyle = theme.povStyle === "box" ? "box" : "header";
 
     const root = document.documentElement.style;
@@ -1474,7 +1487,16 @@ function applyTheme() {
     root.setProperty("--bg", config.backgroundColour);
     root.setProperty("--accent", config.accentColour);
     syncAccentText(config.accentColour);
-    if (theme.font) root.setProperty("--font", theme.font);
+    // the reader's font override wins too; removing the property hands the
+    // stylesheet its default back (4.32), and the UI font never moves
+    const font =
+        settings.storyFont === "sans"
+            ? 'system-ui, "Segoe UI", sans-serif'
+            : settings.storyFont === "mono"
+                ? 'ui-monospace, "SF Mono", Menlo, Consolas, monospace'
+                : theme.font;
+    if (font) root.setProperty("--font", font);
+    else root.removeProperty("--font");
     if (theme.uiFont) root.setProperty("--ui-font", theme.uiFont);
     if (theme.cornerRadius) root.setProperty("--radius", theme.cornerRadius);
 
@@ -1494,9 +1516,10 @@ function applyTheme() {
         }
     }
 
-    // design 4.8: the node entrance reads its duration from the config
+    // design 4.8: the node entrance reads its duration from the config,
+    // scaled by the reader's transition speed (4.32)
     const nodeEnter = Number(config.nodeTransitionTime);
-    root.setProperty("--node-enter-dur", `${Number.isFinite(nodeEnter) ? nodeEnter : 400}ms`);
+    root.setProperty("--node-enter-dur", `${scaledMs(Number.isFinite(nodeEnter) ? nodeEnter : 400)}ms`);
 }
 
 // the named colour list feeds pov assignment; marker matching now happens at
@@ -1658,8 +1681,10 @@ async function parkForLine(ctx) {
     if (ctx.generation !== renderGeneration) return; // wiped while parked
 }
 
-// the live page's mode: the node's own key, else the author's config (4.21)
+// the live page's mode: the reader's override wins, else the node's own
+// key, else the author's config (4.21, kill-switch at 4.32)
 function nodePresentation(node) {
+    if (settings.presentation) return settings.presentation;
     return (node && node.presentation) || config.presentation || "book";
 }
 
@@ -1840,7 +1865,7 @@ async function fadeText(element) {
     // the per-line rate back to its pace factors (textSpeed cancelled out);
     // 0 textSpeed means instant everywhere, never a NaN transition
     const pace = config.textSpeed ? rate / config.textSpeed : 0;
-    const fadeDuration = parseFloat(config.fadeDuration) * pace;
+    const fadeDuration = scaledMs(parseFloat(config.fadeDuration)) * pace;
     // the line's budget is rate x characters, never shorter than its fade
     const budget = Math.max(rate * (element.textContent || "").length, fadeDuration);
     const computedOpacity = parseFloat(getComputedStyle(element).opacity) || 1;
@@ -1893,9 +1918,9 @@ function unwrapChars(root) {
 async function revealLine(element) {
     lineDone = false; // each line gets its own click-to-finish (4.21)
     const speed = parseFloat(element.dataset.speed);
-    // the author's switch, reduced motion, or a skip already running: the
-    // old fade keeps the pacing and drops the animation
-    if (config.typewriter === false || motionReduced() || skipMode) {
+    // the reader's switch, the author's switch, reduced motion, or a skip
+    // already running: the old fade keeps the pacing and drops the animation
+    if ((settings.typewriter ?? config.typewriter) === false || motionReduced() || skipMode) {
         await fadeText(element);
         return;
     }
@@ -1920,7 +1945,7 @@ async function revealLine(element) {
         await wait(take * perChar);
         if (skipMode || lineDone) break;
         if (voiceName && Date.now() - lastBlip >= blipEvery) {
-            playSfx(voiceName);
+            playSfx(voiceName, settings.blipVolume / 100);
             lastBlip = Date.now();
         }
         for (; shown < end; shown++) spans[shown].classList.add("shown");
@@ -2128,7 +2153,7 @@ function updateBackground(colour, mode) {
         const instant = mode === "cut" || motionReduced();
         document.body.style.transition = instant
             ? "none"
-            : `all ${parseFloat(config.backgroundTransitionTime)}ms ease`;
+            : `all ${scaledMs(parseFloat(config.backgroundTransitionTime))}ms ease`;
         document.body.style.background = colour.replace("reset", config.backgroundColour);
         // update text to make it readable too
         storyContainer.style.color = contrast(config.textColour, colour) > 60 ? config.textColour : config.darkTextColour;
@@ -2164,7 +2189,7 @@ function updateImage(image) {
 
     // fade out, swap at the bottom, fade back in
     sceneImage.style.opacity = 0;
-    const wait = parseFloat(config.fadeDuration) || 400;
+    const wait = scaledMs(parseFloat(config.fadeDuration) || 400);
     setTimeout(() => {
         if (appliedImage !== image) return; // superseded meanwhile
         sceneImage.style.backgroundImage = `url("images/${image}")`;
@@ -2311,7 +2336,7 @@ function screenFlash(colour) {
     flash.className = "screen-flash";
     flash.style.background = colour;
     document.body.appendChild(flash);
-    const dur = parseFloat(config.fadeDuration) || 400;
+    const dur = scaledMs(parseFloat(config.fadeDuration) || 400);
     setTimeout(() => flash.remove(), dur);
 }
 
@@ -2565,13 +2590,13 @@ function stopAmbience() {
     for (const track of ambTracks) fadeAudio(track, 0, 300, () => track.pause());
 }
 
-function playSfx(name) {
+function playSfx(name, scale = 1) {
     let el = sfxCache.get(name);
     if (!el) {
         el = new Audio(`audio/${name}`);
         sfxCache.set(name, el);
     }
-    el.volume = musicVolume();
+    el.volume = musicVolume() * scale; // the blip dial rides under master (4.32)
     el.currentTime = 0;
     el.play().catch(() => {});
 }
@@ -3831,8 +3856,9 @@ async function renderForward(fromIndex, paced = false, announce = true) {
         }
 
         // the chapter card (4.27): a live walk into a new chapter
-        // announces itself before the step's first line types
-        if (announce && liveRender && !skipMode) {
+        // announces itself before the step's first line types; the reader
+        // can turn the announcements off while the HUD still updates (4.32)
+        if (announce && liveRender && !skipMode && settings.chapterAnnouncements !== false) {
             const chapter = chapterForState(state);
             const before = i > 0 ? chapterForState(stepStates[i - 1]) : null;
             if (chapter && chapter !== before) {
@@ -3859,7 +3885,7 @@ async function showChapterCard(chapter, generation) {
     chapterCardHolding = true;
     renderHud(); // the bar agrees with the card from the first frame
     const configured = Number(config.nodeTransitionTime);
-    const dur = Number.isFinite(configured) ? configured : 400;
+    const dur = scaledMs(Number.isFinite(configured) ? configured : 400);
     await wait(dur + 1000); // the beat is the announcement, not the motion
     if (generation !== renderGeneration) return;
     chapterCardEl.classList.add("leaving");
@@ -3909,8 +3935,9 @@ function clearView() {
     lineDone = false;
     updateRollbackButton();
     skipMode = false;
-    // the wiped page's mode dies with it: back to the author's default
-    setPresentation(config.presentation || "book");
+    // the wiped page's mode dies with it: back to the reader's override
+    // or the author's default
+    setPresentation(nodePresentation(null));
     cancelAutoAdvance();
     cancelCountdown(); // the wiped page's clock dies with it (4.5)
     // a parked mid-node pick belongs to the wiped page: let its walk stop
@@ -4037,13 +4064,13 @@ const AUTOSAVE_KEY = "vn-template.autosave";
 // autosave (design 4.4): every state move parks the blob under its own key
 // so a fresh visit can offer Continue; an empty path never overwrites a run
 function writeAutosave(state) {
-    if (config.autosave === false) return;
+    if (config.autosave === false || settings.autosave === false) return;
     if (!state || !state.path.length) return;
     writeStore(AUTOSAVE_KEY, { ...state, savedAt: Date.now() });
 }
 
 function readAutosave() {
-    if (config.autosave === false) return null;
+    if (config.autosave === false || settings.autosave === false) return null;
     const saved = readStore(AUTOSAVE_KEY);
     return saved && Array.isArray(saved.path) && saved.path.length ? saved : null;
 }
@@ -4380,6 +4407,21 @@ function loadSettings() {
     // design 4.6: 80-160% in steps of 5, whatever an older store held
     const font = Number.isFinite(stored.fontSize) ? stored.fontSize : 100;
     settings.fontSize = Math.min(160, Math.max(80, Math.round(font / 5) * 5));
+    // the settings bench (4.32): every override defaults to null = follow
+    settings.presentation =
+        stored.presentation === "book" || stored.presentation === "textbox" ? stored.presentation : null;
+    settings.typewriter = typeof stored.typewriter === "boolean" ? stored.typewriter : null;
+    settings.autosave = typeof stored.autosave === "boolean" ? stored.autosave : null;
+    settings.chapterAnnouncements = stored.chapterAnnouncements !== false;
+    settings.transitionSpeed = Number.isFinite(stored.transitionSpeed)
+        ? Math.min(100, Math.max(0, stored.transitionSpeed))
+        : null;
+    settings.blipVolume = Number.isFinite(stored.blipVolume)
+        ? Math.min(100, Math.max(0, stored.blipVolume))
+        : 100;
+    settings.accentColour = typeof stored.accentColour === "string" ? stored.accentColour : null;
+    settings.storyFont =
+        stored.storyFont === "sans" || stored.storyFont === "mono" ? stored.storyFont : null;
 }
 
 function applyFontScale() {
@@ -4392,6 +4434,8 @@ function applySettings() {
     document.body.classList.toggle("compact-choices", settings.compactChoices);
     document.body.classList.toggle("wide-choices", settings.wideChoices);
     applyFontScale();
+    applyTheme(); // accent, font and entrance duration follow the overrides (4.32)
+    window.vnTransitionScale = transitionScale(); // the weather fades read it (4.32)
     for (const track of [...bgmTracks, ...ambTracks]) track.volume = musicVolume();
 }
 
@@ -5226,7 +5270,6 @@ function initControls() {
         },
     };
 
-    const resetSelect = document.getElementById("set-reset");
     const modal = document.getElementById("confirm-modal");
     let pendingReset = null;
 
@@ -5235,9 +5278,11 @@ function initControls() {
         pendingReset = null;
     }
 
-    document.getElementById("set-reset-apply").addEventListener("click", () => {
-        const entry = RESETS[resetSelect.value] || RESETS.restart;
-        resetSelect.value = "restart";
+    // the reset grid (4.25 amended): each button runs its own entry, the
+    // four irreversible ones through the confirm modal first
+    function runReset(key) {
+        const entry = RESETS[key];
+        if (!entry) return;
         if (entry.direct) {
             entry.direct();
             return;
@@ -5248,7 +5293,11 @@ function initControls() {
         document.getElementById("confirm-ok").textContent = entry.label;
         modal.hidden = false;
         document.getElementById("confirm-cancel").focus();
-    });
+    }
+
+    for (const button of document.querySelectorAll("[data-reset]")) {
+        button.addEventListener("click", () => runReset(button.dataset.reset));
+    }
     document.getElementById("confirm-cancel").addEventListener("click", closeModal);
     modal.addEventListener("click", e => {
         if (e.target === modal) closeModal(); // the backdrop counts as Cancel
@@ -5371,6 +5420,77 @@ function initControls() {
         writeStore(SETTINGS_KEY, settings);
     });
 
+    // the settings bench (4.32): every override defaults to null = follow
+    // the story's config, and an explicit choice persists like the rest
+    const presentationSelect = document.getElementById("set-presentation");
+    presentationSelect.value = settings.presentation || "";
+    presentationSelect.addEventListener("change", () => {
+        settings.presentation = presentationSelect.value || null;
+        writeStore(SETTINGS_KEY, settings);
+        // the live page flips at once; the next node re-reads the rule anyway
+        const path = currentState && currentState.path;
+        const node = path && path.length ? storyData.nodes[path[path.length - 1]] : null;
+        setPresentation(nodePresentation(node));
+    });
+
+    const typewriterInput = document.getElementById("set-typewriter");
+    typewriterInput.checked = settings.typewriter ?? config.typewriter !== false;
+    typewriterInput.addEventListener("change", () => {
+        settings.typewriter = typewriterInput.checked;
+        writeStore(SETTINGS_KEY, settings);
+    });
+
+    const autosaveInput = document.getElementById("set-autosave");
+    autosaveInput.checked = settings.autosave ?? config.autosave !== false;
+    autosaveInput.addEventListener("change", () => {
+        settings.autosave = autosaveInput.checked;
+        writeStore(SETTINGS_KEY, settings);
+    });
+
+    const chapterInput = document.getElementById("set-chapter-announcements");
+    chapterInput.checked = settings.chapterAnnouncements;
+    chapterInput.addEventListener("change", () => {
+        settings.chapterAnnouncements = chapterInput.checked;
+        writeStore(SETTINGS_KEY, settings);
+    });
+
+    const transitionInput = document.getElementById("set-transition-speed");
+    const transitionOut = document.getElementById("set-transition-speed-out");
+    transitionInput.value = settings.transitionSpeed ?? 100;
+    transitionOut.textContent = `${transitionInput.value}%`;
+    transitionInput.addEventListener("input", () => {
+        settings.transitionSpeed = Number(transitionInput.value);
+        transitionOut.textContent = `${transitionInput.value}%`;
+        writeStore(SETTINGS_KEY, settings);
+        applySettings(); // entrance duration and weather fades follow at once
+    });
+
+    const blipInput = document.getElementById("set-blip-volume");
+    const blipOut = document.getElementById("set-blip-volume-out");
+    blipInput.value = settings.blipVolume;
+    blipOut.textContent = `${blipInput.value}%`;
+    blipInput.addEventListener("input", () => {
+        settings.blipVolume = Number(blipInput.value);
+        blipOut.textContent = `${blipInput.value}%`;
+        writeStore(SETTINGS_KEY, settings);
+    });
+
+    const accentInput = document.getElementById("set-accent-colour");
+    accentInput.value = settings.accentColour || config.accentColour || "#c4b5fd";
+    accentInput.addEventListener("input", () => {
+        settings.accentColour = accentInput.value;
+        writeStore(SETTINGS_KEY, settings);
+        applyTheme(); // --accent and the luminance rule follow at once (4.33)
+    });
+
+    const storyFontSelect = document.getElementById("set-story-font");
+    storyFontSelect.value = settings.storyFont || "";
+    storyFontSelect.addEventListener("change", () => {
+        settings.storyFont = storyFontSelect.value || null;
+        writeStore(SETTINGS_KEY, settings);
+        applyTheme();
+    });
+
     // design 4.9: the row exists only for a story that ships translations
     const langRow = document.getElementById("set-lang-row");
     const langSelect = document.getElementById("set-lang");
@@ -5407,6 +5527,15 @@ const settings = {
     lang: null, // the reader's language choice, source language when null (4.9)
     compactChoices: false, // tighter choice blocks (design 4.22)
     wideChoices: false, // choices break out of the text column (4.22)
+    // the settings bench (4.32): null follows the story's config everywhere
+    presentation: null, // "book" | "textbox" | null auto (node, then config)
+    typewriter: null, // null follows config.typewriter
+    autosave: null, // null follows config.autosave
+    chapterAnnouncements: true, // the 4.27 card, on until turned off
+    transitionSpeed: null, // null = the story's configured timings (100)
+    blipVolume: 100, // /voice blip scale under master volume and mute
+    accentColour: null, // null follows theme.accentColour
+    storyFont: null, // "sans" | "mono" | null follows theme.font
 };
 
 // Start the rendering of the story plz
