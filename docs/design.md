@@ -3669,8 +3669,9 @@ settings row (Alt is a session toggle, nothing persisted): registry 75.
 - Checks unchanged: registry 75, warnings four, pytest 227
 - static: +presence checks for the overlay markup and the Settings
   button (count at ship); keys-test's pins unchanged
-- drivers: the keys mode gains the badge assertion (hints on: nine
-  badges whose digits match the live set; off: none) - count at ship
+- drivers: `main` gains the badge assertion at 4.28's ring moment (hints
+  on: nine badges whose digits match the live set; off: none) - count at
+  ship
 - new UI strings (overlay title, row descriptions, the Settings button)
   rise as untranslated in `fr.po`; `--check-translations` still fails
   only on errors

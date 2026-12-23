@@ -62,6 +62,10 @@
             <h2>History</h2>
             <button type="button" class="panel-close" data-close="history-panel" aria-label="Close history">&times;</button>
         </div>
+        <div class="history-search">
+            <input type="search" id="history-search" placeholder="Search history" aria-label="Search history">
+            <button type="button" id="history-search-clear" hidden aria-label="Clear search">&times;</button>
+        </div>
         <ol id="history-list"></ol>
     </section>
 
@@ -163,6 +167,10 @@
             </select>
             <button type="button" id="set-reset-apply">Apply</button>
         </div>
+        <!-- the overlay for readers who never guess keys (4.35) -->
+        <div class="setting">
+            <button type="button" id="set-keys">Keyboard shortcuts</button>
+        </div>
     </section>
 
     <div id="confirm-modal" class="modal" hidden>
@@ -172,6 +180,17 @@
             <div class="modal-actions">
                 <button type="button" id="confirm-cancel">Cancel</button>
                 <button type="button" id="confirm-ok" class="danger"></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- the shortcut overlay (4.35): rows render from the runtime's KEYS -->
+    <div id="keys-modal" class="modal" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="keys-title">
+            <h2 id="keys-title">Keyboard shortcuts</h2>
+            <table id="keys-table"></table>
+            <div class="modal-actions">
+                <button type="button" id="keys-close">Close</button>
             </div>
         </div>
     </div>

@@ -45,11 +45,18 @@
             document.body.appendChild(out);
         }
 
-        const labels = () => [...document.querySelectorAll(".story-choice")].map(b => b.textContent);
+        // the key-hint (4.35) and picked (4.36) badges ride inside the
+        // button, so strip them before any label comparison
+        const plain = b => {
+            const clone = b.cloneNode(true);
+            clone.querySelectorAll(".key-hint, .picked-badge").forEach(x => x.remove());
+            return clone.textContent;
+        };
+        const labels = () => [...document.querySelectorAll(".story-choice")].map(plain);
         // only the choices on the node currently on screen are clickable; past
         // nodes keep their choices around as a disabled record
         const activeLabels = () =>
-            [...document.querySelectorAll(".story-choice:not([disabled])")].map(b => b.textContent);
+            [...document.querySelectorAll(".story-choice:not([disabled])")].map(plain);
         // story text only: body.textContent would also match the driver's own source
         const storyText = () => $("story-container").textContent;
         const clickChoice = async label => {
@@ -57,7 +64,7 @@
             // before the live copy starts drawing, so wait for the one we want
             for (let i = 0; i < 80; i++) {
                 const btn = [...document.querySelectorAll(".story-choice")]
-                    .find(b => b.textContent === label && !b.disabled);
+                    .find(b => plain(b) === label && !b.disabled);
                 if (btn) {
                     btn.click();
                     await wait(2500);
@@ -880,7 +887,7 @@ ck("extras: gallery page landed",
             // no inter-choice stagger left to wait out)
             for (let i = 0; i < 80 && !btn; i++) {
                 btn = [...document.querySelectorAll(".story-choice")]
-                    .find(b => b.textContent === "Claim the demo badge" && !b.disabled);
+                    .find(b => plain(b) === "Claim the demo badge" && !b.disabled);
                 if (!btn) await wait(250);
             }
 ck("extras: claim choice offered", !!btn, String(btn && btn.textContent));
@@ -1698,7 +1705,7 @@ await clickChoice("What about when I end the story");
             const clickNow = async label => {
                 for (let i = 0; i < 80; i++) {
                     const btn = [...document.querySelectorAll(".story-choice")]
-                        .find(b => b.textContent === label && !b.disabled);
+                        .find(b => plain(b) === label && !b.disabled);
                     if (btn) {
                         btn.click();
                         return true;
@@ -1861,7 +1868,7 @@ await clickChoice("What about when I end the story");
             const clickNow = async label => {
                 for (let i = 0; i < 80; i++) {
                     const btn = [...document.querySelectorAll(".story-choice")]
-                        .find(b => b.textContent === label && !b.disabled);
+                        .find(b => plain(b) === label && !b.disabled);
                     if (btn) {
                         btn.click();
                         return true;
@@ -2129,7 +2136,7 @@ await clickChoice("What about when I end the story");
             const clickNow = async label => {
                 for (let i = 0; i < 80; i++) {
                     const btn = [...document.querySelectorAll(".story-choice")]
-                        .find(b => b.textContent === label && !b.disabled);
+                        .find(b => plain(b) === label && !b.disabled);
                     if (btn) {
                         btn.click();
                         return true;
@@ -2846,19 +2853,23 @@ await clickChoice("What about when I end the story");
                 const menuOpened = !$("more-menu").hidden;
                 const parked = [...$("more-menu").querySelectorAll("button")];
                 ck("more menu opens", menuOpened, String(menuOpened));
+                // 4.32: irrelevant parked buttons hide rather than sit
+                // disabled, and the never-promote four stay in the menu
+                // where a relevant one shows enabled
                 ck("the menu parks the controls that cannot act yet",
-                   parked.length > 0 && parked.every(b => b.disabled),
-                   parked.map(b => `${b.id}${b.disabled ? "" : " enabled"}`).join(","));
+                   parked.length > 0
+                       && parked.every(b => (b.offsetParent !== null) === !b.disabled),
+                   parked.map(b => `${b.id}${b.disabled ? "" : " enabled"}${b.hidden ? " hidden" : ""}`).join(","));
                 $("btn-more").click();
                 await wait(100);
                 ck("more menu opens and closes", menuOpened && $("more-menu").hidden,
                    `opened=${menuOpened}`);
 
-                // Threads is relevant here (the story defines threads), so it
-                // sits in the bar rather than the menu and opens from there
+                // Threads never promotes (4.32): it stays in the ⋯ menu and
+                // opens from there, closing the menu on the way
                 $("btn-threads").click();
                 await wait(100);
-                ck("threads opens from the bar",
+                ck("threads opens from the menu",
                    !$("threads-panel").hidden && $("more-menu").hidden,
                    `threads=${!$("threads-panel").hidden} menu=${!$("more-menu").hidden}`);
                 $("btn-threads").click();
@@ -2930,6 +2941,26 @@ await clickChoice("What about when I end the story");
                     ck("arrow up walks the ring back",
                        choice.classList.contains("browsing") && document.activeElement === choice,
                        ringState());
+
+                    // key hints (4.35): Alt stamps digits over the same
+                    // live set the 1-9 handler reads, and Alt again clears
+                    ringKey("Alt");
+                    const hinted = () =>
+                        [...document.querySelectorAll(".story-choice .key-hint")];
+                    ck("alt turns the key hints on",
+                       document.body.classList.contains("hints-on")
+                           && hinted().length === Math.min(liveChoices().length, 9),
+                       `${hinted().length} badges / ${liveChoices().length} live`);
+                    ck("badge digits match the live set",
+                       hinted().every((b, i) =>
+                           b.textContent === String(i + 1) && liveChoices()[i].contains(b)),
+                       hinted().map(b => b.textContent).join(""));
+                    ringKey("Alt");
+                    ck("alt turns the key hints off",
+                       !document.body.classList.contains("hints-on")
+                           && hinted().length === 0,
+                       String(hinted().length));
+
                     ringKey("Enter");
                     ck("Enter takes the ringed choice",
                        choice.classList.contains("selected")
@@ -2999,8 +3030,11 @@ await clickChoice("What about when I end the story");
                     await wait(100);
                     window.scrollTo(0, 0);
                     // a follow still in flight from the draw would drag the view
-                    // back to the bottom; the browser fires scrollend after a
-                    // real scroll, so end it the same way here
+                    // back to the bottom; the browser delivers the scroll event
+                    // before the scrollend, so fire both - without the scroll
+                    // the follow's atBottom stays stale-true and a line reveal
+                    // landing here scrolls straight back to the bottom
+                    window.dispatchEvent(new Event("scroll"));
                     window.dispatchEvent(new Event("scrollend"));
                     await wait(300);
                     ck("jump-to-live appears when scrolled away",

@@ -611,9 +611,11 @@ earlier left to reach the button disables.
 A rollback behaves like any other jump: it recomputes without granting achievements, never
 un-reads a node, pushes its state into the URL so browser Back walks forward through
 rollbacks again, and repaints the history panel, whose entries inside the current node are
-clickable rollback targets. Line effects ran when the node was entered, so stepping back
-inside a node undoes picks and typed answers rather than those effects. See
-`story/rollback-test.md`.
+clickable rollback targets. The panel reads as a list: a search field under the History
+heading filters the rows live (clear it and every line comes back), and a row drawn from
+your own pick echoes as an accent-tinted chip rather than prose. Line effects ran when the
+node was entered, so stepping back inside a node undoes picks and typed answers rather than
+those effects. See `story/rollback-test.md`.
 
 ## Line-precise jumps
 
@@ -638,13 +640,27 @@ announces to a screen reader and the page learns no new look.
 
 `Enter` or `Space` takes the choice the ring sits on - the same pick a click makes - while the
 keys keep their usual job everywhere else: finishing a line's reveal, following a lone choice.
-`1`-`9` still jumps straight to a numbered choice, and the mouse is untouched.
+`1`-`9` still jumps straight to a numbered choice, and the mouse is untouched. `Alt` on its own
+stamps each live choice with the digit its key would take, a session-only toggle that resets
+on reload.
 
 The ring only ever walks choices you can see: it stands down behind the title screen and while a
 panel or modal is open, where the arrows just scroll as usual, and only a live list rings at all,
 so a replayed link or a picked page stays still. There is no config key, because browsing is
 reading rather than a feature of the story. See `story/keys-test.md` - the hub's "How do I drive
 the choices from the keyboard" entry.
+
+## Keyboard shortcuts
+
+`?` opens a shortcut overlay listing every binding the runtime owns, and a **Keyboard
+shortcuts** button at the bottom of Settings opens the same one for readers who never guess
+keys. It is an ordinary modal: `Esc` closes it, the backdrop counts as close, and the arrow
+ring stands down behind it like it does for any panel.
+
+The table is data rather than markup - one `KEYS` array in the runtime renders the rows - so a
+future binding adds one line and cannot drift from the handler it documents: Space / Enter,
+`1`-`9`, the arrow ring, `Esc`, `Ctrl/Cmd+S` quicksave, `Ctrl/Cmd+Z` rollback, `Alt` for the
+choice key hints, and `?` itself. See `story/keys-test.md`.
 
 ## Text input
 

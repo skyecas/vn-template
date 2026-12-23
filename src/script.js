@@ -1603,11 +1603,12 @@ async function maybeParkRollback(ctx) {
 // every rendered line records itself here: the entry names its step (4.4),
 // carries the state it was drawn in when the blob moved (P12) and the
 // sticky chapter it drew under, for the history grouping (4.22)
-async function recordLine(html, pov, ctx) {
+async function recordLine(html, pov, ctx, echo = false) {
     if (ctx.generation !== renderGeneration) return; // a wiped page never records
     const ser = JSON.stringify(ctx.state);
     const i = storyHistory.length;
     const entry = { html, pov, step: ctx.stepIndex, chapter: chapterForState(ctx.state) };
+    if (echo) entry.echo = true; // the standing response row, chips in the panel (4.34)
     if (rollbackCarry && i < rollbackCarry.length) {
         // rebuilding a prefix: the history being rebuilt owns the snapshots,
         // so a shared entry stays shared and a mid-step move keeps its state
@@ -2889,11 +2890,13 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     }
 
     const marks = newMarks();
+    let isEcho = false;
     if (entry.length === 1 && entry[0].t === "echo") {
         // the response echo: brackets around the standing pick's label, or
         // nothing at all when no pick stands yet - no line, no history
         // entry (design 4.4)
         if (!currentResponse) return false;
+        isEcho = true;
         marks.text = `[${t(currentResponse, ctx.state.vars)}]`;
     } else {
         collectTokens([entry], ctx, lineIndex, marks);
@@ -3002,7 +3005,7 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // snapshot a jump restores (4.4), and the entry carries the line's own
     // state for rollback - so entry i's snapshot is the state line i had
     // (4.4 P12); a rollback parks here with the line drawn
-    await recordLine(lineHtml, marks.pov || ctx.partpov, ctx);
+    await recordLine(lineHtml, marks.pov || ctx.partpov, ctx, isEcho);
     return true;
 }
 
@@ -3378,6 +3381,67 @@ function activeChoiceButtons() {
     return [...storyContainer.querySelectorAll(".story-choice.active:not(:disabled)")];
 }
 
+// choice key hints (4.35): the digit badges re-derive from the same live
+// list the 1-9 handler reads, so a badge can never disagree with its key;
+// Alt toggles body.hints-on and every refresh restamps from scratch
+function refreshKeyHints() {
+    document.querySelectorAll(".story-choice .key-hint").forEach(badge => badge.remove());
+    if (!document.body.classList.contains("hints-on")) return;
+    activeChoiceButtons()
+        .slice(0, 9) // a tenth choice gets no badge and no key (4.28)
+        .forEach((button, i) => {
+            const badge = document.createElement("span");
+            badge.className = "key-hint";
+            badge.setAttribute("aria-hidden", "true"); // the label reads alone
+            badge.textContent = String(i + 1);
+            button.prepend(badge);
+        });
+}
+
+// the shortcut overlay's table (4.35): data, not markup - a future
+// binding adds one line here and cannot drift from the handler
+const KEYS = [
+    ["Space / Enter", "advance or take the ringed choice"],
+    ["1-9", "pick that choice"],
+    ["Arrow keys", "walk the choices"],
+    ["Esc", "close"],
+    ["Ctrl/Cmd+S", "quicksave"],
+    ["Ctrl/Cmd+Z", "rollback one line"],
+    ["Alt", "show choice key hints"],
+    ["?", "open this overlay"],
+];
+
+let keysReturnFocus = null;
+
+function openKeysModal() {
+    const modal = document.getElementById("keys-modal");
+    if (!modal.hidden) return;
+    keysReturnFocus = document.activeElement;
+    const table = document.getElementById("keys-table");
+    table.replaceChildren(
+        ...KEYS.map(([keys, what]) => {
+            const row = document.createElement("tr");
+            const key = document.createElement("th");
+            key.scope = "row";
+            key.textContent = keys;
+            const desc = document.createElement("td");
+            desc.textContent = what;
+            row.append(key, desc);
+            return row;
+        })
+    );
+    modal.hidden = false;
+    document.getElementById("keys-close").focus();
+}
+
+function closeKeysModal() {
+    const modal = document.getElementById("keys-modal");
+    if (modal.hidden) return;
+    modal.hidden = true;
+    if (keysReturnFocus && keysReturnFocus.isConnected) keysReturnFocus.focus();
+    keysReturnFocus = null;
+}
+
 // click / Space / Enter: finish the text reveal if it is still going, else
 // follow the one choice when the story is linear at this point, else follow
 // an unconditional `next`
@@ -3445,6 +3509,7 @@ function unselectChoices() {
             button.classList.remove("unselected");
         }
     }
+    refreshKeyHints(); // the pick froze the block: no live keys left (4.35)
 }
 
 function redoButton() {
@@ -3470,6 +3535,19 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
     // locked-visible ones render beside them, disabled with their reason
     // (design 4.4); informational only, never exits and never live
     const locked = lockedChoices(state, node, variant, state.path, storyIndex);
+
+    // previously picked (4.36): every pick that entered a step, keyed the
+    // way usedKey keys it - the leaving node, its variant and the choice's
+    // index in that variant - so a choice taken anywhere in the run shows
+    // its mark when offered again; presentation only, nothing consumed
+    const pickedKeys = new Set();
+    for (let i = 1; i < (state.path || []).length; i++) {
+        const pick = Array.isArray(state.picks) ? state.picks[i] : null;
+        if (Number.isInteger(pick) && pick >= 0) {
+            pickedKeys.add(usedKey(state.path[i - 1], state.variants[i - 1], pick));
+        }
+    }
+    const variantIndex = variantIndexFor(state, node, storyIndex);
 
     // when only fallbacks remain the node offers no buttons; advance takes
     // the first one (design 1.3)
@@ -3525,6 +3603,17 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
             const i = drawn.indexOf(choice);
             choiceButton.className = "story-choice";
             choiceButton.innerHTML = choiceHtml(choice.label, null, state.vars);
+            // a choice this run took before wears the mark when the node
+            // offers it again (4.36); the glyph stays out of the label text
+            const rawIndex = (variant.choices || []).indexOf(choice);
+            if (isCurrent && pickedKeys.has(usedKey(node.id, variantIndex, rawIndex))) {
+                choiceButton.classList.add("picked");
+                const badge = document.createElement("span");
+                badge.className = "picked-badge";
+                badge.textContent = "✓";
+                badge.setAttribute("aria-hidden", "true");
+                choiceButton.appendChild(badge);
+            }
             // not clickable until every choice has finished fading in
             choiceButton.disabled = true;
 
@@ -3575,6 +3664,7 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
                 button.disabled = false;
             }
         }
+        refreshKeyHints(); // the enable window changed the live set (4.35)
 
         const delay = autoDelay();
         // a clock arms only when its button is actually on screen (4.5)
@@ -4329,20 +4419,29 @@ function renderHistoryList(follow = false) {
     }
     const current = stepStates.length - 1;
     const newest = storyHistory.length - 1;
+    // live search (4.34): display-only - hidden rows keep their snapshots,
+    // a cleared field brings them back
+    const query = (document.getElementById("history-search")?.value || "").trim().toLowerCase();
+    // rows and chapter heads build first so a head can hide only when
+    // nothing under it matches the filter
+    const items = [];
     let lastChapter = null;
+    let group = -1;
     for (let i = 0; i < storyHistory.length; i++) {
         const entry = storyHistory[i];
         // a plain row when the sticky chapter changes; chapter-less runs
         // never group (4.22)
         if (entry.chapter && entry.chapter !== lastChapter) {
+            group++;
             const head = document.createElement("li");
             head.className = "history-head";
             head.textContent = t(entry.chapter);
-            list.appendChild(head);
+            items.push({ el: head, head: true, group });
         }
         lastChapter = entry.chapter || lastChapter;
         const li = document.createElement("li");
         li.innerHTML = entry.html;
+        if (entry.echo) li.classList.add("history-echo"); // your pick, not prose (4.34)
         if (entry.pov) {
             li.classList.add("has-pov");
             li.dataset.pov = entry.pov;
@@ -4368,7 +4467,25 @@ function renderHistoryList(follow = false) {
                 rollbackTo(i);
             });
         }
+        items.push({ el: li, head: false, group, text: li.textContent });
+    }
+    const kept = items.map(
+        item => !query || (!item.head && item.text.toLowerCase().includes(query))
+    );
+    for (let i = 0; i < items.length; i++) {
+        if (items[i].head) kept[i] = !query || items.slice(i + 1).some(
+            (next, j) => next.group === items[i].group && kept[i + 1 + j]
+        );
+    }
+    if (query && !items.some((item, i) => !item.head && kept[i])) {
+        const li = document.createElement("li");
+        li.className = "history-empty";
+        li.textContent = "No lines match.";
         list.appendChild(li);
+        return;
+    }
+    for (let i = 0; i < items.length; i++) {
+        if (kept[i]) list.appendChild(items[i].el);
     }
     if (stick) panel.scrollTop = panel.scrollHeight;
 }
@@ -4891,11 +5008,42 @@ function initControls() {
         btn.addEventListener("click", closeAllPanels);
     }
 
+    // history search (4.34): live, display-only; the clear button empties
+    // the field the same way selecting the text and deleting it would
+    const search = document.getElementById("history-search");
+    const searchClear = document.getElementById("history-search-clear");
+    const applySearch = () => {
+        searchClear.hidden = !search.value;
+        renderHistoryList(false);
+    };
+    search.addEventListener("input", applySearch);
+    searchClear.addEventListener("click", () => {
+        search.value = "";
+        applySearch();
+        search.focus();
+    });
+
     document.addEventListener("keydown", e => {
-        if (e.key === "Escape") { closeAllPanels(); closeModal(); return; }
+        if (e.key === "Escape") { closeAllPanels(); closeModal(); closeKeysModal(); return; }
 
         // never hijack keys while a form control has focus
         if (e.target.closest("input, textarea, select")) return;
+
+        // Alt alone toggles the choice key hints (4.35): session-only,
+        // preventDefault'd so the browser's menu bar never steals it
+        if (e.key === "Alt" && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat) {
+            e.preventDefault();
+            document.body.classList.toggle("hints-on");
+            refreshKeyHints();
+            return;
+        }
+
+        // the shortcut overlay (4.35): ? from anywhere the story owns
+        if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            openKeysModal();
+            return;
+        }
 
         // quicksave / quickload (design 4.4): swallowed here so the browser's
         // own save dialog never opens
@@ -5104,6 +5252,14 @@ function initControls() {
     document.getElementById("confirm-cancel").addEventListener("click", closeModal);
     modal.addEventListener("click", e => {
         if (e.target === modal) closeModal(); // the backdrop counts as Cancel
+    });
+
+    // the shortcut overlay (4.35): Settings opens it for readers who
+    // never guess keys, ? and Esc are wired in the key handler above
+    document.getElementById("set-keys").addEventListener("click", openKeysModal);
+    document.getElementById("keys-close").addEventListener("click", closeKeysModal);
+    document.getElementById("keys-modal").addEventListener("click", e => {
+        if (e.target === e.currentTarget) closeKeysModal(); // backdrop counts as close
     });
     document.getElementById("confirm-ok").addEventListener("click", () => {
         const entry = pendingReset;

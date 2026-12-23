@@ -336,7 +336,7 @@ def main() -> int:
     )
     ck(
         "stale variant index still renders",
-        "different colours" in body_text(docs["badvariant"]),
+        "the buttons below are the whole tour" in body_text(docs["badvariant"]),
     )
 
     # malformed states fall back to the title rather than a broken render
@@ -719,6 +719,23 @@ def main() -> int:
         'id="set-font-size" type="range" min="80" max="160" step="5"' in idx,
     )
     ck("sprite stage present", 'id="sprite-layer" aria-hidden="true"' in idx)
+
+    # history search and the echo chip (4.34)
+    ck(
+        "history search field present",
+        'id="history-search"' in idx and 'id="history-search-clear"' in idx,
+    )
+    ck(
+        "history echo class present",
+        "history-echo" in (repo / "src/script.js").read_text(),
+    )
+
+    # keyboard affordances (4.35): the overlay markup and its Settings reach
+    ck(
+        "shortcut overlay present",
+        'id="keys-modal"' in idx and 'id="keys-table"' in idx,
+    )
+    ck("settings shortcut button present", 'id="set-keys"' in idx)
 
     for name, ok, detail in checks:
         print(

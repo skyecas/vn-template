@@ -13,6 +13,8 @@ The panel marks the line you are on and makes every earlier line a target - a li
 
 Read the lines below, take the choice to the next page, then open History and click any line from this one - the story comes back to it and stops there
 
+The search field under the History heading filters the rows as you type; clear it and every line comes back
+
 Everything after the line you picked - the rest of the page and its choices - stays undrawn until you press on, one line at a time
 
 The landing pushes state like every jump always has, so the browser's Back button walks back through it too

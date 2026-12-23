@@ -296,6 +296,20 @@ body.presentation-textbox .story-node:not(.live) {
     outline-offset: 2px;
 }
 
+/* the digit badges Alt reveals (4.35): decorative, aria-hidden in the
+   DOM, and the pill wears the accent-contrast rule from 4.33 */
+.story-choice .key-hint {
+    display: inline-block;
+    margin-right: 0.5em;
+    padding: 0.05em 0.5em;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-size: 0.68em;
+    line-height: 1.5;
+    vertical-align: middle;
+}
+
 /* inline text entry (design 4.6): the column passes clicks through to the
    advance handler, so the prompt takes the pointer back for itself */
 .input-prompt {
@@ -395,6 +409,19 @@ body.presentation-textbox .story-node:not(.live) {
 /* past events we did not */
 .story-choice.unselected {
     opacity: 0.2;
+}
+
+/* a choice this run took before, badged when offered again (4.36): the
+   glyph is decorative (aria-hidden in script.js), the label reads alone */
+.story-choice.picked .picked-badge {
+    display: inline-block;
+    margin-left: 0.55rem;
+    padding: 0.05rem 0.5rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
+    font-size: 0.68em;
+    vertical-align: middle;
+    opacity: 0.9;
 }
 
 /* a locked choice stays on screen disabled with its reason (design 4.4) */
@@ -1055,10 +1082,24 @@ body.on-title #btn-title {
     display: none;
 }
 
+/* the history panel owns its scroll (4.34): no wheel chaining to the
+   story behind it, and a thin bar whenever the list overflows */
+#history-panel {
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text) 35%, transparent) transparent;
+}
+
 /* the ⋯ overflow: a small panel docked to its own button (4.22) */
 #more-wrap {
     display: flex;
     align-items: center;
+}
+
+/* the flex above would outrank the attribute, so the toggle needs its
+   own [hidden] rule (4.32 hides it whenever the menu is empty) */
+#more-wrap[hidden] {
+    display: none;
 }
 
 #more-menu {
@@ -1111,9 +1152,61 @@ body.on-title #btn-title {
     padding-left: 1.4rem;
 }
 
+/* live search over the rows (4.34) */
+.history-search {
+    position: relative;
+    margin-bottom: 0.75rem;
+}
+
+.history-search input {
+    font: inherit;
+    font-size: 0.9rem;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.4rem 2rem 0.4rem 0.7rem;
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+    border-radius: var(--radius);
+}
+
+.history-search input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.history-search #history-search-clear {
+    position: absolute;
+    right: 0.3rem;
+    top: 50%;
+    transform: translateY(-50%);
+    border: 0;
+    background: none;
+    color: var(--text);
+    font-size: 1.05rem;
+    line-height: 1;
+    padding: 0.2rem 0.4rem;
+    cursor: pointer;
+    opacity: 0.7;
+}
+
+.history-search #history-search-clear:hover {
+    opacity: 1;
+}
+
 #history-list li {
     margin-bottom: 0.5rem;
+    padding-bottom: 0.5rem;
     opacity: 0.85;
+    /* a hairline between rows and long words wrap (4.34) */
+    border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+    overflow-wrap: anywhere;
+}
+
+#history-list li.history-head,
+#history-list li.history-empty {
+    border-bottom: 0;
+    padding-bottom: 0;
 }
 
 /* a chapter change opens a group: a plain row, never a jump target (4.22) */
@@ -1144,6 +1237,19 @@ body.on-title #btn-title {
     opacity: 1;
     text-decoration: underline;
     outline: 1px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* your own pick as a chip instead of prose (4.34) */
+#history-list li.history-echo {
+    display: inline-block;
+    margin-left: -1.4rem;
+    padding: 0.05rem 0.6rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    font-size: 0.85em;
+    opacity: 0.95;
+    border-bottom: 0;
 }
 
 #history-list li.history-current {
@@ -1356,6 +1462,34 @@ body.on-title #btn-title {
 
 .modal-actions .danger:hover {
     background: color-mix(in srgb, #e5484d 80%, #000);
+}
+
+/* the shortcut overlay's table (4.35) */
+#keys-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 1rem;
+    font-size: 0.9rem;
+}
+
+#keys-table th {
+    text-align: left;
+    white-space: nowrap;
+    padding: 0.35rem 1rem 0.35rem 0;
+    font-weight: 600;
+    color: var(--accent);
+    vertical-align: top;
+}
+
+#keys-table td {
+    padding: 0.35rem 0;
+    color: color-mix(in srgb, var(--text) 80%, transparent);
+    vertical-align: top;
+}
+
+#keys-table tr + tr th,
+#keys-table tr + tr td {
+    border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
 }
 
 body.high-contrast {
