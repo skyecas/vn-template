@@ -8,11 +8,12 @@
     <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="css/animations.css">
     <link rel="stylesheet" href="css/effects.css">
-    <!-- pinned: the unpinned URL silently resolves to 15.0.12, so pin that
-         exact version rather than risk a major release changing rendering -->
-    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js"></script>
+    <!-- vendored at the pinned versions (marked 15.0.12, js-yaml 4.1.0,
+         DOMPurify 3.5.0): the story cannot render without them, so they
+         ship in the repo the way the fonts do and never wait on a CDN -->
+    <script src="vendor/marked.min.js"></script>
+    <script src="vendor/js-yaml.min.js"></script>
+    <script src="vendor/purify.min.js"></script>
 </head>
 
 <body>

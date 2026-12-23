@@ -3826,7 +3826,7 @@ variable.
   no README text is lost; `fr.po` prunes the deleted pages' msgids if
   `--check-translations` objects to the obsoletes
 - generator, pytest and the registry unchanged; node reachability
-  re-counted at ship (102/102 at ship); driver counts hold - no label the
+  re-counted at ship (102/102); driver counts hold - no label the
   battery clicks is cut
 - 4.20 stays true as written: its rules are about pinned labels and
   prose, both preserved

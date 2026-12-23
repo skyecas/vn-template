@@ -1177,7 +1177,10 @@ While reading you can also:
 
 Fresh readers land on sensible defaults: text at 15ms a character, `autoAdvance` at 800ms,
 Auto reading on, music at half volume, a pale lilac accent and the bundled Literata face for
-the story text (SIL OFL, `src/fonts/`, so the page never waits on a font CDN).
+the story text (SIL OFL, `src/fonts/`, so the page never waits on a font CDN). The three
+libraries the renderer cannot run without - `marked` 15.0.12, `js-yaml` 4.1.0 and `DOMPurify`
+3.5.0 - ship pinned in `src/vendor/` for the same reason: a dropped CDN request used to leave
+the story with no text at all.
 
 The title screen greets every visit, even with a `?state=` link in the address bar: Continue
 opens that run (the URL always wins over the autosave) and New story starts over. The card is

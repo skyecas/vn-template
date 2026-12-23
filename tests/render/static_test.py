@@ -589,9 +589,24 @@ def main() -> int:
     )
     ck("canvas hidden from AT", 'id="weather-canvas" aria-hidden="true"' in doc)
     ck("effect overlay hidden from AT", 'id="effect-overlay" aria-hidden="true"' in doc)
-    ck("marked pinned", "marked@15.0.12" in doc)
-    ck("dompurify pinned", "dompurify@3.5.0" in doc)
-    ck("js-yaml pinned", "js-yaml@4.1.0" in doc)
+    # the three render libraries ship in the repo at their pinned versions
+    # (§7 never waits on a CDN round trip, the way the fonts already don't)
+    vendor = BUILD / "src/vendor"
+    ck(
+        "marked vendored at the pin",
+        'src="vendor/marked.min.js"' in doc
+        and "marked v15.0.12" in (vendor / "marked.min.js").read_text(),
+    )
+    ck(
+        "dompurify vendored at the pin",
+        'src="vendor/purify.min.js"' in doc
+        and "DOMPurify 3.5.0" in (vendor / "purify.min.js").read_text(),
+    )
+    ck(
+        "js-yaml vendored at the pin",
+        'src="vendor/js-yaml.min.js"' in doc
+        and "js-yaml 4.1.0" in (vendor / "js-yaml.min.js").read_text(),
+    )
     ck(
         "title screen buttons are real buttons",
         len(re.findall(r'<button id="title-(start|load|settings)"', doc)) == 3,
