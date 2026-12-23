@@ -619,6 +619,14 @@ def used_key(node_id: str, variant_index: int, choice_index: int) -> str:
     return f"{node_id}:{variant_index}:{choice_index}"
 
 
+def choice_used_key(
+    node_id: str, variant_index: int, choice_index: int, choice: dict[str, Any]
+) -> str:
+    """a pushed choice prefers its global key over the triple (1.12)"""
+    push = choice.get("push")
+    return f"push:{push}" if push else used_key(node_id, variant_index, choice_index)
+
+
 def chance_offered(
     state: dict[str, Any], node_id: str, choice_index: int, chance: Any
 ) -> bool:
@@ -667,7 +675,8 @@ def visible_choices(
             continue  # section header, not a choice (4.19)
         if (
             choice.get("once")
-            and used_key(node_id, variant_index, choice_index) in state["used"]
+            and choice_used_key(node_id, variant_index, choice_index, choice)
+            in state["used"]
         ):
             continue
         if choice.get("if") and not eval_cond(choice["if"], state):
@@ -1067,10 +1076,11 @@ def apply_transition(
 
         # consume before effects, per the transition order (design 2.3)
         if choice.get("once"):
-            key = used_key(
+            key = choice_used_key(
                 node_id,
                 variant_index_for(nxt, node, len(nxt["path"]) - 1),
                 choice_index,
+                choice,
             )
             if key not in nxt["used"]:
                 nxt["used"].append(key)

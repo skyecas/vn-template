@@ -496,7 +496,8 @@
             "if": {"$ref": "#/$defs/condition"},
             "effects": {"type": "array", "items": {"$ref": "#/$defs/effect"}},
             "at": {"type": "string"},
-            "lock": {"type": "string"}
+            "lock": {"type": "string"},
+            "push": {"type": "string"}
           }
         }
       ]

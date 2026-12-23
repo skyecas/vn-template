@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from copy import copy
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +79,7 @@ NODE_KEYS = {
     "choices_from",
     "storylets",
     "storylet",
+    "push",
 }
 CHOICE_KEYS = {
     "label",
@@ -97,8 +99,23 @@ CHOICE_KEYS = {
 }
 
 
-def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR]:
-    """choices is a list of {label, to, if, lock, effects, once, chance, fallback, call, return, timeout, timeoutTo} entries or {heading} section headers (4.19)"""
+def push_origin(filepath: Path) -> str:
+    """the push key's origin: the path under story/ minus .md (1.12)"""
+    try:
+        rel = filepath.relative_to(Path("story"))
+    except ValueError:
+        rel = Path(filepath.name)
+    return str(rel.with_suffix("")).replace("\\", "/")
+
+
+def parse_choices(
+    raw: Any, filepath: Path, unknown: list[str], push: bool = False
+) -> list[ChoiceIR]:
+    """choices is a list of {label, to, if, lock, effects, once, chance, fallback, call, return, timeout, timeoutTo} entries or {heading} section headers (4.19)
+
+    push=True marks the file's own choices as forward pushers (1.12): each
+    gains its "<origin>#<i>" key and `once` defaults true.
+    """
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -199,7 +216,10 @@ def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR
                 file=filepath,
                 cond=parse_condition(entry.get("if")),
                 effects=effects,
-                once=bool(entry.get("once", False)),
+                # a pushed choice is once-only unless the author says otherwise (1.12)
+                once=bool(entry.get("once", True))
+                if push
+                else bool(entry.get("once", False)),
                 chance=chance,
                 fallback=bool(entry.get("fallback", False)),
                 call=call,
@@ -208,6 +228,7 @@ def parse_choices(raw: Any, filepath: Path, unknown: list[str]) -> list[ChoiceIR
                 lock=str(lock) if lock is not None else None,
                 timeout=timeout,
                 timeoutTo=str(timeout_to) if timeout_to else None,
+                push=f"{push_origin(filepath)}#{i}" if push else None,
             )
         )
 
@@ -346,6 +367,97 @@ def expand_storylets(parts: dict[str, NodeIR]) -> None:
             variant.choices = generated + variant.choices
 
 
+def expand_pushes(
+    parts: dict[str, NodeIR],
+    node_origins: list[tuple[str | None, Path, list[ChoiceIR]]],
+) -> None:
+    """a push file's choices ride every node's list (design 1.12)
+
+    Compile-time like storylets: each copy lands after the node's own
+    choices and before the choices_from menu (full order: storylets,
+    authored, pushed, menu), skipping the origin node - its copies are
+    already there, marked - `end:` terminators and nodes falling through
+    an unconditional `next:`. Every copy carries push: "<origin>#<i>";
+    once already defaulted true at parse time.
+    """
+    origins = list(node_origins)
+    # '_' shared files are not nodes: they were never parsed, so the
+    # natural home for a push declares itself here
+    base = Path("story")
+    for f in sorted(base.glob("**/*.md")):
+        rel = f.relative_to(base)
+        if not any(name.startswith("_") for name in rel.parts):
+            continue  # node files validated during find_parts
+        try:
+            metadata, _body = parse_markdown(f.read_text("utf-8"))
+        except ValueError as e:
+            raise ValueError(f"{f}: {e}") from e
+        if metadata.get("push") is None:
+            continue
+        if not isinstance(metadata["push"], bool):
+            raise TypeError(f"{f}: push must be a bool")
+        if metadata.get("choices") is None:
+            raise ValueError(f"{f}: push file has no choices")
+        origins.append(
+            (None, f, parse_choices(metadata.get("choices"), f, [], push=True))
+        )
+    if not origins:
+        return
+
+    # every label every node offers, before the copies land: a pushed label
+    # colliding with any of them fails the build (the merge family's label
+    # clash extended to pushes, 1.12)
+    sites: dict[str, list[Path]] = {}
+
+    def note(label: str, where: Path) -> None:
+        sites.setdefault(label, []).append(where)
+
+    for node in parts.values():
+        for variant in node.variants:
+            for choice in variant.choices:
+                if not choice.heading:
+                    note(choice.label, variant.filepath)
+            for entry in iter_inline_choices(variant.lines):
+                note(entry["label"], variant.filepath)
+    for _skip, origin_file, choices in origins:
+        for choice in choices:
+            if not choice.heading:
+                note(choice.label, origin_file)
+    for _skip, origin_file, choices in origins:
+        for choice in choices:
+            if choice.heading:
+                continue
+            for where in sites[choice.label]:
+                if where != origin_file:
+                    raise ValueError(
+                        f"{origin_file}: pushed label {choice.label!r} "
+                        f"clashes with {where}"
+                    )
+
+    for skip_id, origin_file, choices in origins:
+        riders = [choice for choice in choices if not choice.heading]
+        if not riders:
+            continue
+        for node in parts.values():
+            if skip_id is not None and node.id == skip_id:
+                continue  # the origin node wears the marked originals
+            if node.is_end:
+                continue  # an ending never stops for choices (1.9)
+            if node.next and not node.next_if:
+                continue  # falls through unconditionally: no choice list
+            for variant in node.variants:
+                at = next(
+                    (i for i, c in enumerate(variant.choices) if c.menu),
+                    len(variant.choices),
+                )
+                for offset, choice in enumerate(riders):
+                    variant.choices.insert(at + offset, copy(choice))
+                debug(
+                    f"{node.id}: pushed {len(riders)} choice(s) from {origin_file}",
+                    "parse",
+                )
+
+
 def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
     """sets/clear/vars/threads/after frontmatter -> one effects list (1.2/1.5)"""
     effects: list[dict] = []
@@ -469,6 +581,9 @@ def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
 def find_parts() -> dict[str, NodeIR]:
     collect_suppressions(Path("story"))
     parts: dict[str, NodeIR] = {}
+    # every push origin found while loading: (node id to skip, file, the
+    # file's own choices) - '_' shared files join from expand_pushes (1.12)
+    push_origins: list[tuple[str | None, Path, list[ChoiceIR]]] = []
     base = Path("story")
     for f in base.glob("**/*.md"):
         rel = f.relative_to(base)
@@ -484,7 +599,16 @@ def find_parts() -> dict[str, NodeIR]:
 
         unknown = [f"node key {key!r}" for key in metadata if key not in NODE_KEYS]
         try:
-            choices = parse_choices(metadata.get("choices"), f, unknown)
+            push = metadata.get("push")
+            if push is not None and not isinstance(push, bool):
+                raise TypeError("push must be a bool")
+            if push and metadata.get("choices") is None:
+                raise ValueError("push file has no choices")
+            choices = parse_choices(
+                metadata.get("choices"), f, unknown, push=bool(push)
+            )
+            # the file's own list before the merge: only it pushes (1.12)
+            own = list(choices)
             if metadata.get("choices_from") is not None:
                 choices += load_choices_from(str(metadata["choices_from"]), f, unknown)
                 labels = [choice.label for choice in choices]
@@ -497,6 +621,8 @@ def find_parts() -> dict[str, NodeIR]:
             storylets = parse_storylets(metadata.get("storylets"))
         except (ValueError, TypeError) as e:
             raise ValueError(f"{f}: {e}") from e
+        if push:
+            push_origins.append((pathname, f, own))
 
         body_lines = list(enumerate(body.splitlines(), body_start_line(content)))
         expanded, origins, vias, expand_errors = expand_body(body_lines, f)
@@ -584,4 +710,5 @@ def find_parts() -> dict[str, NodeIR]:
         debug(f"added {f.name} to {pathname}", "parse")
 
     expand_storylets(parts)
+    expand_pushes(parts, push_origins)
     return parts

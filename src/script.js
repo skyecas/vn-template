@@ -801,6 +801,14 @@ function inlineUsedKey(nodeId, variantIndex, b, c) {
     return `${nodeId}:${variantIndex}:${b}:${c}`;
 }
 
+// a pushed choice consumes its global push key instead of the per-node
+// triple, so one pick hides every copy on every node (design 1.12)
+function choiceUsedKey(nodeId, variantIndex, choiceIndex, choice) {
+    return choice && choice.push
+        ? `push:${choice.push}`
+        : usedKey(nodeId, variantIndex, choiceIndex);
+}
+
 // find the /choices token with this block position anywhere in the variant
 function findInlineBlock(lines, b) {
     for (const entry of lines || []) {
@@ -875,7 +883,7 @@ function visibleChoices(state, node, variant, path, index) {
     const variantIndex = variantIndexFor(state, node, index);
     return (variant.choices || []).filter((choice, choiceIndex) => {
         if (choice.heading) return false; // section header, not a choice (4.19)
-        if (choice.once && state.used.includes(usedKey(nodeId, variantIndex, choiceIndex))) return false;
+        if (choice.once && state.used.includes(choiceUsedKey(nodeId, variantIndex, choiceIndex, choice))) return false;
         if (choice.if && !evalCond(choice.if, state)) return false;
         if (!chanceOffered(state, nodeId, choiceIndex, choice.chance)) return false;
         const target = storyData.nodes[choice.to];
@@ -896,7 +904,7 @@ function lockedChoices(state, node, variant, path, index) {
     const variantIndex = variantIndexFor(state, node, index);
     return (variant.choices || []).filter((choice, choiceIndex) => {
         if (!choice.lock || !choice.if) return false;
-        if (choice.once && state.used.includes(usedKey(nodeId, variantIndex, choiceIndex))) return false;
+        if (choice.once && state.used.includes(choiceUsedKey(nodeId, variantIndex, choiceIndex, choice))) return false;
         if (evalCond(choice.if, state)) return false; // open: it is clickable, not locked
         if (!chanceOffered(state, nodeId, choiceIndex, choice.chance)) return false;
         const target = storyData.nodes[choice.to];
@@ -1060,7 +1068,7 @@ function applyTransition(state, action) {
 
         // consume before effects, per the transition order (design 2.3)
         if (choice.once) {
-            const key = usedKey(nodeId, variantIndexFor(next, node, next.path.length - 1), choiceIndex);
+            const key = choiceUsedKey(nodeId, variantIndexFor(next, node, next.path.length - 1), choiceIndex, choice);
             if (!next.used.includes(key)) next.used.push(key);
         }
         if (choice.effects) {
@@ -5296,7 +5304,7 @@ function choiceFailure(state, node, choice, choiceIndex) {
     const index = state.path.length - 1;
     const nodeId = state.path[index];
     const variantIndex = variantIndexFor(state, node, index);
-    if (choice.once && state.used.includes(usedKey(nodeId, variantIndex, choiceIndex))) {
+    if (choice.once && state.used.includes(choiceUsedKey(nodeId, variantIndex, choiceIndex, choice))) {
         return "once: already used";
     }
     if (choice.if) {

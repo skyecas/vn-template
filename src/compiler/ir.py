@@ -43,6 +43,10 @@ class ChoiceIR:
     # copied in by choices_from: hides its target once visited, whatever the
     # target's revisit says - the shared menu is an index, not a story edge
     menu: bool = False
+    # forward pushing (1.12): "<origin>#<i>" rides every copy of a choice
+    # declared in a `push: true` file; consumption prefers this global key
+    # over the per-node triple, so one pick hides the choice everywhere
+    push: str | None = None
 
 
 @dataclass
