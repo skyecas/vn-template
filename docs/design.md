@@ -39,6 +39,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `next` | node id | **new** | unconditional continuation (structural edge for the validator) |
 | `if` (alongside `next`) | cond | **new** | conditional fall-through; false = fall through to choices; accepts all 4 levels |
 | `choices_from` | path | **new** | merge `choices:` from a `story/_` file (1.8); the copies ride as `menu: true` and hide their target once visited (1.2 note) |
+| `push` | bool | **new** | the file's own `choices:` ride every node until picked or gated out (1.12) |
 | `storylets` | list | **new** | pool of storylet ids this node surfaces (1.10) |
 | `storylet` | map | **new** | makes the node storylet content: `when`, `weight`, `label` (1.10) |
 | `pace` `colour` `effect` `pov` `message-pov` `message-title` `background` `weather` `image` `music` | | keep | unchanged |
@@ -46,7 +47,7 @@ This document is the contract for the compiler rewrite. Syntax changes get recor
 | `atmosphere-mood` `accent-mood` | str/num | **new** | strength term for the two dials (P16, 4.14) |
 | `bars` | bool | **new** | cinematic letterbox bars while the node draws (P16, 4.14) |
 | `after` | list | **new** | effects queued for `in:` turns later: `- in: 2 / effects: [...]` (P17, 4.15) |
-| `presentation` | str | **new** | `book` (default) or `textbox`: overrides `config.yaml`'s `presentation:` while this node is the live draw (4.21) |
+| `presentation` | str | **new** | `book` (default) or `textbox`: overrides `config.yaml`'s `presentation:` while this node is the live draw (4.21); a reader who has chosen a presentation in Settings outranks it (4.32) |
 | `transition` | str | **new** | entrance style for this node's draw: `rise` (default), `fade`, `drop`, `zoom` or `none` (4.29) |
 
 Unknown node or choice keys are a **build error** (`unknown_keys`), not silently ignored.
@@ -605,6 +606,60 @@ frontmatter `threads: [epilogue]` on the second node; a line gated on bare
 `visited(thread-test)` exercises the 1.4 parse fix. Menu entry + README
 section.
 
+### 1.12 Forward pushing choices
+
+A choice can be defined once and ride along: while its gate passes it is
+appended to every node's choice list, even nodes that never mention it,
+and it stops riding when it is picked or invalidated. This is the carried
+action - the brass key that offers `Use the brass pass` on every page
+until the door opens.
+
+- **Declaration:** `push: true` in the frontmatter of any file that
+  carries `choices:` - a shared `story/_` file (the natural home) or a
+  node itself. Only the file's own `choices:` list pushes; choices it
+  merges in through `choices_from` stay local to it (1.8)
+- **Expansion is compile-time**, like storylets (1.10): after every file
+  loads, each origin's choices are appended to every node's choice list,
+  skipping the origin node itself (its copies are already there, marked)
+  and skipping `end:` terminators and nodes falling through an
+  unconditional `next:` - those never stop for choices. Position: after
+  the node's authored choices and before the `choices_from` menu, so the
+  shared menu keeps its place at the bottom; the full order is storylets
+  at the front (1.10), authored, pushed, menu
+- **A pushed choice is an ordinary choice** carrying one extra field:
+  every copy holds `push: "<origin>#<i>"`, the origin path minus `.md`
+  and the index within its list. `story.json`, the renderer, saves,
+  replay, `?debug`, `--dot` and `--sim` see choices; only the consumed
+  key changes
+- **Until picked:** `once` defaults to **true** for pushed choices (an
+  author may set `once: false`). Consumption records the `push:` marker
+  itself in `state.used` - one global key on both the JS runtime and the
+  Python simulator, which prefer it over `usedKey(node, variant, index)`
+  whenever a choice carries it - so picking it on any node hides it on
+  every node, origin included, and Back restores it like any `once`
+- **Until invalidated:** the gate is an ordinary `if` (all 4 levels,
+  1.4); false hides the copy on that node exactly like any conditional
+  choice, `lock` and its reason included (4.4). "Gone once taken" needs
+  nothing extra - the default `once` is that half; "gone when some flag
+  flips" is the author writing that flag into the gate
+- **Checks:** the merge family covers pushes - `choices_from_clash`
+  (extended again) reports a pushed label colliding with any label on any
+  node (frontmatter, `choices_from`, inline blocks, storylet-generated),
+  and a `push:` file carrying no `choices:` fails the build like an empty
+  `choices_from` target. `push` must be a bool, a load error otherwise,
+  the way `storylets` types. No new registry entries: 75 stays
+- **Not pushed:** inline `/choices` blocks (a push rides node choice
+  lists only), `menu:` copies and their target-hiding (1.2), and tunnel
+  pops, which resume a caller instead of offering a list
+- **Demo:** `story/_shared/pushes.md` (`push: true`) carries two choices:
+  one gated on a flag `story/push-test.md` raises on entry (it sits on
+  that page and every page after, and vanishes everywhere the moment it
+  is taken), one whose gate `story/push-2.md` flips off through an
+  authored choice without the pushed one ever being picked (invalidated);
+  `story/push-gate.md` receives the pick and reads as spent. Hub: "How do
+  I push a choice onto every page" under Structure and data. README: a
+  `## Forward pushing choices` section under 20 non-empty lines
+
 ## 2. Artifact and runtime
 
 ### 2.1 `story.json` v2
@@ -644,7 +699,7 @@ section.
                        {"op": "set", "name": "paid_toll"}],
            "once": false, "chance": 100, "fallback": false, "call": false, "return": false,
            "menu": false,
-           "at": null, "timeout": null, "timeoutTo": null}
+           "timeout": null, "timeoutTo": null}
         ]
       }]
     }
@@ -731,7 +786,7 @@ operators, so a key or op the runtime does not know fails validation
 instead of silently rendering as nothing.
 
 The schema validates the artifact, not the story, so it sits outside
-the 74-check registry (4.1) - those own markdown-level problems - and
+the 75-check registry (4.1) - those own markdown-level problems - and
 the generator stays stage-5 serialization only (3.1): nothing in the
 build imports the schema. Verification is `tests/test_schema.py`: it
 checks the schema is itself a valid schema, that the built
@@ -1146,12 +1201,19 @@ format or its own restore path.
   glow, flip, slide, weather - is not rasterised: the thumb approximates
   the stage, it does not mirror it
 - The row shows the thumb at its left; an empty slot or one written by an
-  older build gets a placeholder frame instead. Restore ignores `thumb` -
-  `sanitizeState` rebuilds the blob from the fields it knows, so a loaded
-  save behaves exactly as before
-- The row reads `Slot i - <title>` over a second line
-  `<n> steps - played <h:mm:ss> - saved <locale date time>`; a slot written
-  by an older build shows the step count alone
+  older build gets a placeholder frame instead. A stage with no scene
+  image and no sprites draws the save's excerpt into the swatch instead
+  of a flat colour, so a text-only page still previews as itself (4.37).
+  Restore ignores `thumb` - `sanitizeState` rebuilds the blob from the
+  fields it knows, so a loaded save behaves exactly as before
+- Alongside `thumb` the payload carries `excerpt` (the newest history
+  row's text, plain, capped) and `chapter` (the sticky label at save
+  time); both are additive, so a slot written without them renders as it
+  always did (4.37)
+- The row reads `Slot i - <title>`, then `<chapter> - <excerpt>` when the
+  payload has them, then
+  `<n> steps - played <h:mm:ss> - saved <locale date time>`; a slot
+  written by an older build shows the step count alone
 
 #### Autosave
 
@@ -1584,16 +1646,21 @@ the exact run to someone else, and what the screen always tells you.
 
 - `keepView()` used to scroll the window to the document's bottom before
   every reveal, fade, input and choice, so a reader who had scrolled up to
-  re-read was yanked back down on the next line. It now follows
-  conditionally: the scroll fires only when the reader is already within
-  120 px of the bottom or a follow is in flight, so a reader parked at the
-  bottom keeps tracking and a reader who scrolled away keeps their place
-- A follow sets `followActive`, cleared by `scrollend` with a 1.2 s timeout
-  fallback; while it is set, further keeps scroll to the current bottom,
-  which absorbs content appended mid-animation without stranding the view
-  short of it. The flag only extends an already-wanted scroll: once the
-  reader leaves the bottom the next reveal does nothing, and scrolling back
-  down re-arms the follow by distance alone
+  re-read was yanked back down on the next line. It now follows a reader
+  who never left the bottom: the view tracks an `atBottom` flag from the
+  scroll events themselves - set whenever the reader sits within 120 px of
+  the bottom, cleared the moment they scroll up - and a keep fires while
+  it stands, whatever pause came before the append. A reader who scrolled
+  away keeps their place, and scrolling back down re-arms the follow by
+  distance alone
+- The flag answers "where was the reader before this content existed", so
+  an append taller than the old 120 px window (a long paragraph, a whole
+  choice group) still follows: measuring after the append could only ever
+  confirm the reader had already been left behind, and once `followActive`
+  had expired the view never re-engaged. `followActive` stays as the
+  in-flight guard - a keep sets it, `scrollend` with a 1.2 s timeout
+  fallback clears it - so a follow mid-glide absorbs content appended
+  mid-animation without stranding the view short of it
 - The text-input confirm field still focuses natively: an input the story
   is waiting on scrolls itself into view whether the reader had left the
   bottom or not
@@ -2444,6 +2511,9 @@ them.
   new lines only when it was already at the bottom, so reading upward is
   never yanked down; headers are plain rows, never jump targets, and every
   entry keeps its 4.4 click and rollback behaviour
+- 4.34 builds on this: a live search filter over the rows, pick rows
+  rendered as echo chips, hairline separators and contained scrolling;
+  the jump and rollback behaviour above does not move
 
 #### Jump to the live line
 
@@ -2459,13 +2529,10 @@ them.
 
 #### Choice presentation settings
 
-- Three reader settings, persisted with the rest under `SETTINGS_KEY`, all
-  off by default: `compactChoices`, `instantChoices`, `wideChoices`
+- Two reader settings, persisted with the rest under `SETTINGS_KEY`, both
+  off by default: `compactChoices`, `wideChoices`
 - Compact (`body.compact-choices`) tightens the choice blocks: less padding
   and gap, a smaller label
-- Instant drops the `choiceSpeed` stagger: the choice loops append every
-  button in one pass and enable them as a group; the CSS fade is untouched,
-  so they still arrive as a soft block rather than a pop
 - Wide (`body.wide-choices`) breaks the choice block out of the 700px text
   column to `min(100vw - 4rem, 96rem)` centred on the viewport and lays the
   choices in a wrapping grid (`repeat(auto-fill, minmax(min(16rem, 100%),
@@ -2699,7 +2766,8 @@ new check takes the registry from 74 to 75.
   adds one button to every `choices_from` page, buttons enable only after
   the whole menu finishes its `choiceSpeed` stagger, and the gallery page
   (claim + 41 menu entries) had been clearing its fixed 20s window by
-  under a second
+  under a second; 4.25's group fade drops the stagger and settles the
+  window back to 80
 - ruff, deno and the generator stay as they are; nothing new for the §7
   screenshot pass (no visual change)
 
@@ -2775,9 +2843,9 @@ Reader-settings defaults in `script.js`:
   `bootAutosave && readAutosave()` gate widens to `state.path.length ||
   readAutosave()`)
 - The title card reads as a book: Literata heading, a cover-like frame
-  (subtle border/texture from the panel chrome), the menu buttons laid out
-  as a table of contents; the exact visual treatment is implementation
-  freedom within the frosted-panel language
+  (subtle border/texture from the panel chrome), the menu buttons centred
+  in the card the way the story's own choices sit (4.33); the exact visual
+  treatment is implementation freedom within the frosted-panel language
 - The toolbar **Title** button (already `titleButton`-gated) parks a live
   run behind the title; the title screen itself keeps only Settings and
   Stats (4.22 scope, unchanged)
@@ -2785,44 +2853,52 @@ Reader-settings defaults in `script.js`:
 #### Context-aware toolbar
 
 The bar shows only what can act right now; Save and Settings never park in
-the `⋯` menu; everything else starts parked there visible-but-disabled and
-moves into the bar (enabled) when its rule turns true.
+the `⋯` menu. Four movers - Back, Rollback, History, Skip - start parked
+in the `⋯` menu and cross into the bar when their rule turns true; Stats
+keeps its bar seat on every screen (4.22's title scope) and Threads,
+Journal, Share and Title stay parked for good (4.32).
 
-Relevance rules (re-evaluated on every state move and boot):
+Relevance rules (re-evaluated on every state move, on boot, and when a
+draw lands a journal entry):
 
-| button | relevant when |
-|---|---|
-| Back | `currentState.path.length > 1` (can step back) |
-| Rollback | `storyHistory.length >= 2` (a rollback point exists) |
-| History | `storyHistory.length > 0` (has read lines) |
-| Skip | `storyHistory.length > 0` (has read lines) |
-| Stats | the story tracks stats (`config.hud` non-empty, or `achievements`/`unlocks` declared) |
-| Threads | the story defines threads (the IR contains thread ops) and a run is in progress |
-| Share | a run is in progress (`currentState.path.length > 0` and not on the title) |
-| Title | a run is in progress (same rule as Share) |
+| button | relevant when | sits |
+|---|---|---|
+| Back | `currentState.path.length > 1` (can step back) | bar (mover) |
+| Rollback | `storyHistory.length >= 2` (a rollback point exists) | bar (mover) |
+| History | `storyHistory.length > 0` (has read lines) | bar (mover) |
+| Skip | `storyHistory.length > 0` (has read lines) | bar (mover) |
+| Stats | the story tracks stats (`config.hud` non-empty, or `achievements`/`unlocks` declared) | bar (always) |
+| Threads | the story defines threads (the IR contains thread ops) and a run is in progress | `⋯` |
+| Journal | the story carries journal markers, a run is in progress, and at least one entry has been read (4.32) | `⋯` |
+| Share | a run is in progress (`currentState.path.length > 0` and not on the title) | `⋯` |
+| Title | a run is in progress (same rule as Share), while `titleButton` allows | `⋯` |
 
 DOM structure: each button lives in exactly one place. Save, Settings and
-the `⋯` toggle stay in the nav. The other eight buttons start in the
-`⋯` menu (disabled). When a rule turns true the button moves into the nav
-before Save; when it turns false it moves back into the menu and disables
-itself. `getElementById` still resolves (one copy per id), so handlers,
-aria and driver lookups are unchanged; the 4.22 duplicate-id bug (nav and
-menu copies of Threads and Share both shipping) is fixed by this single-
-copy layout.
+the `⋯` toggle stay in the nav; the four movers start in the `⋯` menu and
+cross over as their rules flip; the parked four live in the `⋯` menu for
+good, hidden while their rule is false. `getElementById` still resolves
+(one copy per id), so handlers, aria and driver lookups are unchanged; the
+4.22 duplicate-id bug (nav and menu copies of Threads and Share both
+shipping) is fixed by this single-copy layout. Bar order is canonical and
+re-asserted on every pass - Back, Rollback, History, Skip, Stats, Save,
+Settings, `⋯` - so a mover returning from the menu lands in its own slot
+rather than wherever insert-before-Save dropped it (4.32).
 
 On the title screen `⋯` is hidden (4.22), so parked buttons are invisible
 there; the nav keeps Settings and Stats, plus Save only when a run exists
-to save - matching the 4.22 title scope.
+to save - matching the 4.22 title scope. 4.32 generalises that hide: the
+`⋯` toggle also hides whenever its menu would show nothing.
 
-#### Settings: reset dropdown and clear cache
+#### Settings: reset buttons and clear cache
 
-- The `set-restart` button at the bottom of Settings becomes a dropdown
-  (a native `<select>` plus an Apply button) with escalating destructive
-  options, each one's blast radius strictly wider than the last:
-  1. **Restart story** - resets the current run (the existing
+- The reset row is a grid of separate buttons, one per action, each
+  carrying its own one-line explanation of exactly what it touches -
+  no dropdown, no Apply step, no guessing the blast radius (4.32):
+  1. **Restart story** - start the run over from the beginning; your
+     settings, saves and badges stay (the existing
      `closeAllPanels(); hideTitle(); resetStory();` behaviour)
-  2. **Reset settings** - wipes `settings.v2` so every reader setting
-     returns to its default; saves, autosave and meta survive
+  2. **Reset settings** - every reader setting returns to its default;
+     saves, autosave and meta survive
   3. **Remove achievements** - clears `meta.achievements` and
      `meta.unlocks` (the persistent badges), keeping endings, playtime,
      read nodes, saves and settings
@@ -2833,8 +2909,10 @@ to save - matching the 4.22 title scope.
      survive
   6. **Clear cache** - wipes every `vn-template.*` key from
      `localStorage` and reloads to the title screen
-- The first two apply directly (the reader can re-make either choice);
-  the four irreversible ones open a modal confirmation - a centred
+- The explanations are visible text under each button, not tooltips, so
+  the reader sees the consequence before the click. The first two apply
+  directly (the reader can re-make either choice); the four irreversible
+  ones open a modal confirmation - a centred
   overlay in the frosted panel language with **Cancel** and the action's
   name as the confirm button; Cancel closes it, confirming performs the
   wipe (the last one then calling `window.location.reload()`)
@@ -2859,10 +2937,11 @@ to save - matching the 4.22 title scope.
 - p3c driver: the auto-read toggle test flips (autoRead defaults on, so
   one click turns it off; the test either skips the click or toggles
   twice); the pacing windows absorb the 800ms default beat
-- p3d driver: the font-slider step assertion moves from `"5"` to `"1"`
-- extras driver: the claim window (160 polls) re-tunes against group-fade
-  choices and the 800ms auto-read beat; `instantChoices` references are
-  removed
+- p3d driver: the text-speed slider step assertion moves from `"5"` to
+  `"1"` (the font slider keeps its step of `5`)
+- extras driver: the claim window settles back at 80 polls against
+  group-fade choices and the 800ms auto-read beat; `instantChoices`
+  references are removed
 - ruff, deno and the generator are untouched; the `§7` screenshot pass
   picks up the new accent, Literata and toast position
 
@@ -3340,6 +3419,418 @@ press then draws one more line, so the walk picks up from the landing.
   landing is a click, not a block)
 
 **Numbering:** this wave takes 4.31.
+
+### 4.32 Toolbar relevance and the settings bench
+
+The top bar reads in one canonical order and shows only what can act; the
+bottom bar follows the state move instead of the finished draw; Settings
+gains the options readers asked for and a reset row that explains itself.
+The bar and HUD work is presentation only; the settings rows are reader
+preferences persisted in `settings.v2` like the rest. No IR, no config
+keys, no checks: the registry stays at 75.
+
+#### The bar (issues 3, 4, 8, 9)
+
+- The HUD repaints when the blob moves - every choice, advance, inline
+  pick, pop, rollback, jump, load and restart calls `renderHud()` as the
+  state lands, not when the draw finishes. A reader sees the new chapter
+  and stats the moment the pick happens instead of after the text has
+  typed itself out; the draw-end call stays as belt-and-braces and the
+  chapter card's first-frame call (4.27) stays as it is
+- Bar order is canonical and re-asserted on every relevance pass: Back,
+  Rollback, History, Skip, Stats, Save, Settings, `⋯`. The four movers
+  cross the way 4.25 describes; Threads, Journal, Share and Title never
+  promote - they live in the `⋯` menu for good, hidden while irrelevant.
+  The bar tops out at eight buttons instead of twelve
+- The `⋯` toggle hides whenever its menu would show nothing: on the
+  title screen that is always (4.22's rule, now a consequence instead of
+  a special case), and early in a run before any parked rule turns true it
+  is the same. Irrelevant parked buttons are hidden rather than disabled,
+  so an empty menu cannot sit behind a visible toggle
+- The Journal rule grows a live half: the story must carry journal
+  markers AND at least one entry must have been read, and the draw
+  re-runs relevance when a line lands a journal entry - the button
+  arrives with its first entry instead of promising an empty panel
+  (4.26's "No journal entries yet." stays for the panel itself)
+
+#### The settings bench (issue 7)
+
+- Eight new rows join the panel. Every one defaults to null = follow the
+  story's config, and an explicit choice persists in `settings.v2` with
+  the rest - the reader overrides the author's default the way text speed
+  already does:
+
+| row | control | default and reach |
+|---|---|---|
+| Presentation | select: Auto / Book / Classic textbox | Auto = today's behaviour (`node.presentation`, then `config.presentation`); an explicit choice outranks both |
+| Type lines one at a time | checkbox | follows `config.typewriter` until touched |
+| Save progress automatically | checkbox | follows `config.autosave` until touched; off stops the writes and hides boot Continue |
+| Chapter announcements | checkbox | on; off skips the 4.27 card while the HUD still updates |
+| Transition speed | slider 0-100 | 100 = the story's configured timings, scaling node, fade, weather and background transitions together; 0 swaps instantly. Reduced motion (4.8) still outranks it |
+| Blip volume | slider 0-100 | 100 = today; scales `/voice` blips under the master volume and mute |
+| Accent colour | colour input | the story's `theme.accentColour` until touched; every accent surface follows, and text on accent picks by luminance (4.33) |
+| Story font | select: Story default / Sans-serif / Monospace | the story's `theme.font` until touched; the UI font never moves |
+
+- The panel groups under short headings so the nineteen rows do not read
+  as one wall: **Reading** (text speed, font size, language),
+  **Presentation** (presentation, typewriter, auto read, timed choices,
+  reduce motion, transition speed, chapter announcements, autosave),
+  **Choices** (compact, wide), **Audio** (volume, blip volume, mute),
+  **Look** (high contrast, accent colour, story font), **Resets** (the
+  button grid at 4.25)
+- Config stays the author's default at every level: a story shipping
+  `presentation: textbox` still opens there for a reader who has not
+  chosen, and a reader who has wins, kill-switch style (4.5's timed
+  choices precedent)
+
+#### Demo
+
+- `story/settings-test.md` exercises two of the new rows in prose; its
+  pinned strings stay verbatim (4.20)
+- README: `## Defaults and resets` gains the new rows and the reset
+  button grid; the Presentation row also joins `## Presentation modes`
+
+#### Ship shape
+
+- Checks unchanged: registry 75, baseline warnings four
+- pytest: settings-defaults assertions grow with the new keys (exact
+  count at ship)
+- static: presence checks for the new rows, the group headings and the
+  button grid; the toolbar-scope and title-bar assertions re-baseline
+  against the canonical order and the parked four (count at ship)
+- drivers: modes asserting toolbar layout or the settings panel
+  re-baseline where the assertions moved (recorded at ship); no expected
+  change to the pick-driven counts
+- ruff, deno and the generator untouched; the §7 screenshot pass picks up
+  the regrouped settings panel and the shorter bar
+
+### 4.33 Reading surface polish
+
+Four fixes on the reading surface itself - accent text contrast, centred
+title buttons, timeout picks freezing their receipt, and the letterboxed
+background asset - plus the scroll-follow bug whose spec moved to 4.8.
+No IR, no config keys, no checks: registry 75, pytest 227.
+
+#### Accent surfaces read dark (issue 1)
+
+- Every control that paints `--accent` behind its text takes a text
+  colour chosen by the accent's luminance: a light accent (the shipped
+  lilac `#c4b5fd`) uses `--dark-text`, a dark accent uses the light text
+  colour. The four `color: #fff` sites go (buttons, hovers, focus fills,
+  the title screen), one shared rule decides
+- The same luminance rule is what makes the reader's accent override
+  (4.32) safe: any colour they pick keeps its buttons readable
+
+#### Title buttons centred (issue 2)
+
+- Story choices were already centred (inset plus `text-align: center`);
+  the title screen's menu buttons were the left-aligned ones. They centre
+  now, matching the choices, and 4.25's table-of-contents phrasing is
+  already gone
+
+#### Every pick path freezes its receipt (issue 6)
+
+- A click, `1`-`9`, ring plus Enter and auto-follow already freeze the
+  block: the taken choice keeps `.selected`, `unselectChoices()` disables
+  and greys the rest. The timed-out pick did not - `fireCountdown` went
+  straight into the transition - so the old choices stayed live-looking
+  under the new page. It freezes the same way now, from the index the
+  countdown already holds, and 4.28's promise ("a pick freezes its block
+  as a receipt on either pick path") holds for every path
+
+#### The background fills the viewport (issue 10)
+
+- The CSS was never the problem: `#scene-image` is fixed, inset 0,
+  `background-size: cover`. The shipped `demo-room.png` is letterboxed -
+  90 uniform rows on top, 80 on the bottom - so `cover` faithfully fills
+  the screen with a strip of picture and bars of its own. The asset gets
+  cropped to its content rows; no CSS change, and the intro and
+  images-test pages re-checked at full height
+
+#### Scroll follow (bug; mechanism at 4.8)
+
+- The follow re-engages from the reader's own scroll position instead of
+  measuring the gap after an append, so a long paragraph or a whole
+  choice group landing after a pause still tracks to the bottom; 4.8's
+  Scroll follow bullets carry the mechanism
+
+#### Demo
+
+- No new pages: every fix shows on the existing ones (title screen,
+  timed choices, images-test); prose unchanged
+
+#### Ship shape
+
+- Checks unchanged: registry 75, warnings four, pytest 227
+- static: unchanged unless centring moves a title-layout pin (at ship)
+- drivers: the timed mode gains the receipt assertion (a timeout pick
+  leaves `.selected` on the taken button and none active); title-bar and
+  textbox modes re-baseline if the centring moves a layout assertion (at
+  ship)
+- ruff, deno, generator untouched; the §7 screenshot pass re-shoots the
+  title screen and images-test
+
+### 4.34 History search and formatting
+
+The history panel gets a live search box and reads as a list instead of a
+wall; the jump and rollback behaviour 4.4 and 4.31 gave it does not move.
+Presentation only: no IR, no blob change (rows are rebuilt at draw), no
+checks - registry 75.
+
+#### Search
+
+- A search field sits under the History heading: rows filter live on a
+  case-insensitive substring of the row's text, a chapter heading hides
+  when nothing under it matches, and "No lines match." appears when the
+  filter empties the list. A clear button empties the field; `Esc` still
+  closes the panel first, per 4.28's gate
+- The filter is display-only: jumps, rollback targets and the snapshots
+  behind them are untouched - a hidden row is reached again by clearing
+  the field
+
+#### Formatting and scroll (issue 5)
+
+- Rows separate with a hairline, long words wrap instead of stretching
+  the panel, and a jumpable row highlights on hover as well as underline;
+  the row you are on keeps the accent bar and the "you are here" pill
+  (4.22)
+- Your own picks read as picks: a row drawn from the standing response
+  echo carries `.history-echo` - the flag rides the in-memory entry at
+  record time, nothing in the blob - and renders as an accent-tinted chip
+  instead of prose
+- The panel owns its scroll: `overscroll-behavior: contain` stops the
+  wheel chaining to the story behind it, a thin scrollbar shows whenever
+  the list overflows, and the stick-to-bottom rule (4.22) - follow new
+  lines only when already at the bottom - is unchanged
+
+#### Demo
+
+- `story/jump-test.md`'s prose gains one line pointing at the search
+  field; every pinned string stays verbatim (4.20)
+- README: `## Rollback` gains the search and echo-chip line
+
+#### Ship shape
+
+- Checks unchanged: registry 75, warnings four, pytest 227
+- static: +presence checks for the search field and the echo class
+  (count at ship); jump-test's pins stay, the added line joins the dump
+- drivers: jump and rollback modes re-baseline only if they assert row
+  classes (at ship); no count change expected
+- ruff, deno, generator untouched; the screenshot pass can show the
+  filtered panel
+
+### 4.35 Keyboard affordances
+
+Two ways to see the keyboard: digit badges on the choices `1`-`9` would
+take, revealed by pressing Alt; and a shortcut overlay listing every
+binding the runtime owns. Presentation only - no IR, no config key, no
+settings row (Alt is a session toggle, nothing persisted): registry 75.
+
+#### Choice key hints
+
+- Pressing `Alt` alone toggles `body.hints-on` (`preventDefault` so the
+  browser's menu bar does not steal it); the state is session-only and
+  resets on reload
+- While on, each of the first nine `activeChoiceButtons()` carries a
+  small digit badge - a real `<span class="key-hint" aria-hidden="true">N</span>`
+  before the label, so screen readers keep hearing the label alone. The
+  numbering reads the same list the `1`-`9` handler reads (4.28), so a
+  badge can never disagree with its key; a tenth choice gets no badge and
+  no key
+- Badges refresh wherever the live set changes - render, pick freeze,
+  enable window - and their pill takes the accent-contrast rule (4.33).
+  `1`-`9` itself is unchanged (4.28)
+
+#### Shortcut overlay (feature)
+
+- `?` opens the overlay from anywhere the story has focus, and a
+  **Keyboard shortcuts** button in Settings opens the same one for
+  readers who never guess keys. It is a `.modal`, so `Esc` closes it and
+  4.28's input gate stands down the arrow ring behind it
+- The table is data, not markup: one `KEYS` array in the runtime - Space
+  / Enter (advance or take the ringed choice), `1`-`9` (pick that
+  choice), arrows (walk the choices), `Esc` (close), `Ctrl/Cmd+S`
+  (quicksave), `Ctrl/Cmd+Z` (rollback), `Alt` (choice key hints), `?`
+  (this overlay) - rendered into the panel, so a future binding adds one
+  line and cannot drift from the handler
+- Frosted-panel language like the rest; focus moves in and returns to the
+  page on close
+
+#### Demo
+
+- `story/keys-test.md` (4.28's page) gains prose pointing at Alt and
+  `?`; its pinned strings stay verbatim
+- README: `## Choice browsing` gains the Alt line, and a new
+  `## Keyboard shortcuts` section under 20 non-empty lines names the
+  overlay and its trigger
+
+#### Ship shape
+
+- Checks unchanged: registry 75, warnings four, pytest 227
+- static: +presence checks for the overlay markup and the Settings
+  button (count at ship); keys-test's pins unchanged
+- drivers: the keys mode gains the badge assertion (hints on: nine
+  badges whose digits match the live set; off: none) - count at ship
+- new UI strings (overlay title, row descriptions, the Settings button)
+  rise as untranslated in `fr.po`; `--check-translations` still fails
+  only on errors
+- ruff, deno, generator untouched; the screenshot pass shows the overlay
+  and the badges
+
+### 4.36 Previously picked choices
+
+A choice the run has already taken shows a mark when it is offered again:
+revisit loops and hub returns stop feeling like Groundhog Day.
+Presentation only - the mark derives from what the blob already records,
+so no field, no schema change, no Python change: registry 75.
+
+#### The mark
+
+- The derivation: for every step `i` where `state.picks[i]` is a number,
+  that pick entered step `i` from `(state.path[i-1],
+  state.variants[i-1], state.picks[i])` - the leaving node, its variant
+  and the choice's index in that variant, exactly `usedKey`'s triple
+  (2.2; 4.4's echo reads the same record). The renderer builds that key
+  set once per draw and stamps `.story-choice.picked` on any live choice
+  whose key is in it
+- The badge is a `✓` pill after the label: accent-tinted like the history
+  "you are here" pill, glyph `aria-hidden` so the label still reads
+  alone
+- Scope: node choices. A `return` pop records no pick (2.2: "the pop is
+  no pick"), so a return choice never wears the mark; inline picks carry
+  their own records and can join later without a blob change
+- The mark is not a consumption: `once` still hides, `menu:` copies
+  still hide on visit, and a mark can sit on a choice that is perfectly
+  live - it says "you took this before", it does not stop you taking it
+  again
+
+#### Demo
+
+- `story/marker-test.md`, `revisit: true`: two choices and a return edge;
+  the second visit shows the taken one badged while the other stays live.
+  Hub: "How do I show a choice I already took" under Story state. README:
+  a `## Previously picked choices` section under 20 non-empty lines
+
+#### Ship shape
+
+- Checks unchanged: registry 75, warnings four (the demo loop stays
+  escapable through the shared menu)
+- pytest stays at 227 - nothing on the Python side; static cannot see a
+  mark on a fresh load, so the assertion rides the driver: main gains the
+  marker walk (pick, return, assert the badge and the live sibling) -
+  count at ship
+- ruff, deno, generator untouched; the screenshot pass shows the badged
+  revisit
+
+### 4.37 Save slot previews
+
+The slot row previews where you were, not just what the stage looked
+like: an excerpt of the line you were reading, the chapter you were in,
+and a thumbnail that never comes out as a blank swatch. The payload
+fields are additive and slots written by older builds render as they
+always did; the payload and row bullets live at 4.4, this is the wave
+record. Registry 75, pytest 227.
+
+#### What a row shows
+
+- `slotPayload` gains `excerpt` (the newest history row's text, plain,
+  capped around 140 chars) and `chapter` (`chapterForState` at save
+  time); both ride the save envelope beside `thumb` and `title`
+- The row reads `Slot i - <title>`, then `<chapter> - <excerpt>`, then
+  the steps/playtime/saved line (4.4); a slot without the new fields
+  skips the middle line
+- `captureStage` gains a text fallback: with no scene image and no
+  sprites it draws the excerpt into the 160x90 swatch - wrapped, theme
+  text on the stage colour - instead of shipping a flat rectangle, so a
+  text-only page previews as itself
+- Restore ignores the new fields the way it ignores `thumb`:
+  `sanitizeState` rebuilds from what it knows
+
+#### Demo
+
+- `story/back-save-test.md` tells the reader to save and re-open the
+  panel; its pinned strings stay verbatim (4.20)
+- README: the saves line gains the excerpt and chapter promise
+
+#### Ship shape
+
+- Checks unchanged: registry 75, warnings four, pytest 227 (the payload
+  is runtime JS; `sanitizeState` already rebuilds past unknown fields)
+- static: the save-row text pins re-baseline against the new middle line
+  (count at ship)
+- drivers: modes asserting save-row contents re-baseline (at ship)
+- ruff, deno, generator untouched; the screenshot pass shows a filled
+  row and a text-fallback swatch
+
+### 4.38 Demo diet - fewer pages, shorter pages
+
+The demo hub had grown to 47 entries and some pages read as walls. This
+wave cuts what nothing points at and tightens what stays; every anchor
+the battery and the README lean on survives. 4.20's rules hold
+throughout - pinned strings verbatim, the prose around them is the free
+variable.
+
+#### Cuts (47 -> 43 entries, four files deleted)
+
+- `story/effect-test.md` ("How can I apply text effects") - the marker
+  gallery duplicates the README's `## Markers` documentation, and effects
+  already run live on `story/effects-test.md` (choice effects, `/set`,
+  `/if`)
+- `story/pov-test.md` ("How to make POV explicitly clear") - `/pov`,
+  `povColours` and `povStyle` stay documented in README and config; no
+  driver, static pin or README link touches the page
+- `story/background-effects.md` ("How can I add extra background
+  effects") - absorbed by `story/scene-atmosphere.md` and
+  `story/weather-test.md`
+- `story/flags-unlocked.md` ("Open the page only a flag can reach") - the
+  conditional menu-entry demo; `if:` on choices and `choices_from` are
+  both documented, the live example goes. This is the veto-able one: say
+  the word and it stays
+- Each target is linked from the menu only (checked against the inbound
+  graph), so entry and file go together - `unreachable_nodes` is an
+  error, no orphan lingers - and `not-done`, the deliberate
+  `invalid_links` warning, stays (README documents it at the Checks
+  section)
+
+#### Optional further cuts (your call; churn named)
+
+| entry | churn if cut |
+|---|---|
+| `weather-test` | static pins move; confirm `/weather` stays covered by the media fixtures |
+| `messages-test` | static pins move; confirm `/msg` stays covered by the msg fixtures |
+| `stats-test` | static pins move; the Stats panel itself keeps working from the bar |
+| `timed-demo`, `annotations-test`, `ambience-test`, `sprites-test`, `storylet-hub`, `voice-test` | one README pointer line each; the feature sections keep documenting the feature |
+| `jump-test`, `settings-test`, `back-save-test` | keep: 4.34, 4.32 and 4.37 lean on these pages |
+
+#### Shorter pages (the wall-of-text pass)
+
+- The rule: no demo node over about 18 non-empty body lines - a
+  three-line concept beat, one live demonstration, menu out. Every string
+  a driver or static pins stays verbatim (4.20)
+- Rewrite list, body lines today: `thread-test` 54, `conditions-test` 37,
+  `weave-test` 28, `unlock-test` 23, `weather-test` 21,
+  `line-effects-test` 21, `back-save-test` 20, `scene-atmosphere` 20,
+  `messages-test` 20, `divergence-test` 20, `settings-test` 19; chain
+  sub-pages follow their parent (`thread-after`, `weave-after`,
+  `expressions-gate`)
+- static pins that quote rewritten prose move with the text - the count
+  does not move, the strings do - and every `clickChoice` label the
+  battery uses is in the protected set, verbatim
+
+#### Ship shape
+
+- Baseline warnings stay four: no cut touches colour-test, the menu's
+  `not-done`, the hub's loop or divergence-test
+- README: none of the four Tier-1 cuts had a `story/` pointer line, so
+  no README text is lost; `fr.po` prunes the deleted pages' msgids if
+  `--check-translations` objects to the obsoletes
+- generator, pytest and the registry unchanged; node reachability
+  re-counted at ship (100/104 today); driver counts hold - no label the
+  battery clicks is cut
+- 4.20 stays true as written: its rules are about pinned labels and
+  prose, both preserved
+
+**Numbering:** this wave takes 1.12 and 4.32 through 4.38.
 
 ## 5. Feature phases
 
