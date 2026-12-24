@@ -1,7 +1,63 @@
 # vn-template
 a small template for web based choice engine stories
 
+# Contents
+
+- [Using the template](#using-the-template)
+- [Story files](#story-files)
+  - [Frontmatter keys](#frontmatter-keys)
+  - [Inline choices and anchors](#inline-choices-and-anchors)
+  - [Weave (threads and gathers)](#weave-threads-and-gathers)
+  - [Includes and macros](#includes-and-macros)
+  - [Forward pushing choices](#forward-pushing-choices)
+  - [Tunnels](#tunnels)
+  - [Automatic continuation](#automatic-continuation)
+  - [Conditional text](#conditional-text)
+  - [Line effects and /if visibility](#line-effects-and-if-visibility)
+  - [Alternate lines](#alternate-lines)
+  - [Variables](#variables)
+  - [HUD stat bars](#hud-stat-bars)
+  - [Fairmath](#fairmath)
+  - [Lists](#lists)
+  - [Storylets](#storylets)
+  - [Plot threads](#plot-threads)
+  - [Thread tracker](#thread-tracker)
+  - [Rollback](#rollback)
+  - [Previously picked choices](#previously-picked-choices)
+  - [Line-precise jumps](#line-precise-jumps)
+  - [Choice browsing](#choice-browsing)
+  - [Keyboard shortcuts](#keyboard-shortcuts)
+  - [Text input](#text-input)
+  - [Sprites](#sprites)
+  - [Sprite juice](#sprite-juice)
+  - [Scene atmosphere](#scene-atmosphere)
+  - [Delayed effects](#delayed-effects)
+  - [Expressions](#expressions)
+  - [Typewriter and voice](#typewriter-and-voice)
+  - [Ambience](#ambience)
+  - [Letters and handwriting](#letters-and-handwriting)
+  - [Notes, asides and the journal](#notes-asides-and-the-journal)
+  - [Chapter cards](#chapter-cards)
+  - [Node transitions](#node-transitions)
+  - [Presentation modes](#presentation-modes)
+  - [Translations](#translations)
+  - [Achievements and the endings gallery](#achievements-and-the-endings-gallery)
+  - [NG+ unlocks](#ng-unlocks)
+  - [Gating and prose UX](#gating-and-prose-ux)
+  - [Markers](#markers)
+- [Configuration](#configuration)
+- [Controls](#controls)
+  - [Defaults and resets](#defaults-and-resets)
+- [Media](#media)
+- [Checks](#checks)
+
 # Using the template
+
+Install the compiler's dependencies once:
+
+```
+pip install -r requirements.txt
+```
 
 Write your story as markdown files in `story/`, then generate and validate:
 
