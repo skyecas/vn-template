@@ -147,7 +147,9 @@ def front_door(text: str) -> bool:
     """parse_markdown -> expand_body -> lex_body, the path every file takes"""
     _, body = parse_markdown(text)
     body_lines = list(enumerate(body.splitlines(), 1))
-    expanded, origins, vias, _ = expand_body(body_lines, Path("story/fuzz.md"))
+    expanded, origins, vias, _ = expand_body(
+        body_lines, Path("story/fuzz.md"), story_dir=Path("story")
+    )
     lexed = lex_body(
         expanded, node_file=Path("story/fuzz.md"), origins=origins, vias=vias
     )

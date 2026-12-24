@@ -1548,28 +1548,30 @@ def _rebuild(cmd: list[str], hub: _ReloadHub) -> bool:
     return done.returncode == 0
 
 
-def _watched_files() -> dict[Path, float]:
+def _watched_files(story_dir: Path) -> dict[Path, float]:
     files: dict[Path, float] = {}
-    for pattern in ("story/**/*.md", "config.yaml", "site/named_colours"):
-        for path in Path(".").glob(pattern):
-            try:
-                files[path] = path.stat().st_mtime
-            except OSError:
-                continue
+    watched = list(story_dir.glob("**/*.md"))
+    for pattern in ("config.yaml", "site/named_colours"):
+        watched.extend(Path(".").glob(pattern))
+    for path in watched:
+        try:
+            files[path] = path.stat().st_mtime
+        except OSError:
+            continue
     return files
 
 
-def run_watch(port: int, cmd: list[str]) -> None:
+def run_watch(port: int, cmd: list[str], story_dir: Path) -> None:
     """serve site/ on :port, rebuilding on story/config/colour changes (4.2)"""
     hub = _ReloadHub()
     _rebuild(cmd, hub)  # serve a fresh artifact before the first edit
 
     def poll() -> None:
-        known = _watched_files()
+        known = _watched_files(story_dir)
         while True:
             time.sleep(0.5)
             try:
-                current = _watched_files()
+                current = _watched_files(story_dir)
             except OSError:
                 continue
             if current != known:
@@ -1582,7 +1584,7 @@ def run_watch(port: int, cmd: list[str]) -> None:
     server = ThreadingHTTPServer(
         ("", port), functools.partial(handler, directory=str(OUT_DIR))
     )
-    print("watching story/, config.yaml and site/named_colours", flush=True)
+    print(f"watching {story_dir}/, config.yaml and site/named_colours", flush=True)
     print(f"serving site/ on http://localhost:{port}/ (Ctrl+C to stop)", flush=True)
     try:
         server.serve_forever()

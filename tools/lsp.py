@@ -58,8 +58,11 @@ def uri_path(uri: str) -> Path | None:
 
 
 class Server:
-    def __init__(self, root: str | None = None) -> None:
+    def __init__(
+        self, root: str | None = None, story_dir: Path = Path("story")
+    ) -> None:
         self.root = Path(root).resolve() if root else None
+        self.story_dir = story_dir
         # uris the last build reported on, so a fixed file can be cleared
         self.published: set[str] = set()
 
@@ -123,9 +126,15 @@ class Server:
         except ValueError:
             return False
         parts = rel.parts
+        story = self.story_dir.parts
         return (
             (len(parts) == 1 and parts[0] == "config.yaml")
-            or (parts and parts[0] == "story" and path.suffix == ".md")
+            or (
+                # any depth under the story root, whatever --story-dir named it
+                path.suffix == ".md"
+                and len(parts) >= len(story)
+                and parts[: len(story)] == story
+            )
             or rel == Path("site/named_colours")
             or (parts[:2] == ("site", "translations"))
         )
@@ -136,7 +145,13 @@ class Server:
         root = self.root or Path.cwd()
         try:
             proc = subprocess.run(
-                [sys.executable, str(GENERATOR), "--diagnostics"],
+                [
+                    sys.executable,
+                    str(GENERATOR),
+                    "--diagnostics",
+                    "--story-dir",
+                    str(self.story_dir),
+                ],
                 cwd=root,
                 check=False,
                 capture_output=True,
@@ -217,8 +232,18 @@ class Server:
 
 
 def main() -> int:
-    root = sys.argv[1] if len(sys.argv) > 1 else None
-    return Server(root).run()
+    args = sys.argv[1:]
+    story_dir = Path("story")
+    if "--story-dir" in args:
+        position = args.index("--story-dir")
+        value = args[position + 1] if position + 1 < len(args) else ""
+        if not value or value.startswith("-"):
+            print("lsp: --story-dir needs a directory", file=sys.stderr)
+            return 2
+        story_dir = Path(value)
+        del args[position : position + 2]
+    root = args[0] if args else None
+    return Server(root, story_dir).run()
 
 
 if __name__ == "__main__":

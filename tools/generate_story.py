@@ -90,7 +90,7 @@ from compiler.checks import (
 )
 from compiler.emit import generate_json
 from compiler.ir import all_nodes
-from compiler.load import SUPPRESSIONS, find_parts
+from compiler.load import SUPPRESSIONS, find_parts, set_story_dir
 from compiler.report import (
     STAGE_FLAGS,
     WIDE_FLAGS,
@@ -148,6 +148,7 @@ USAGE = """usage: python3 tools/generate_story.py [flags]
 
 build:
   (none)                check story/ and write site/story.json
+  --story-dir DIR       read story markdown from DIR instead of story/
   --strict              warnings fail the build too
   --github              ::error/::warning annotations for CI
   --diagnostics         one JSON array of hits for editors
@@ -195,7 +196,7 @@ def _bad_token(argv: list[str]) -> str | None:
         index += 1
         if arg in _BOOL_FLAGS or arg in STAGE_FLAGS or arg in WIDE_FLAGS:
             continue
-        if arg in ("--sim", "--diff", "--preview"):
+        if arg in ("--sim", "--diff", "--preview", "--story-dir"):
             if index < len(argv) and not argv[index].startswith("-"):
                 index += 1
             if (
@@ -223,6 +224,20 @@ def main() -> int:
         failure(bad)
         print("run with --help for the flag list")
         return 1
+    # the story root every load resolves under (design 3.1); set before any
+    # read, and before --watch returns into its serve loop
+    story_dir = Path("story")
+    if "--story-dir" in sys.argv:
+        position = sys.argv.index("--story-dir")
+        after = sys.argv[position + 1] if position + 1 < len(sys.argv) else ""
+        if not after or after.startswith("-"):
+            failure("--story-dir needs a directory, e.g. --story-dir chapters")
+            return 1
+        story_dir = Path(after)
+        if not story_dir.is_dir():
+            failure(f"--story-dir: no such directory: {story_dir}")
+            return 1
+        set_story_dir(story_dir)
     sim_walks = 0
     github = "--github" in sys.argv
     dot = "--dot" in sys.argv
@@ -258,9 +273,14 @@ def main() -> int:
             run_watch(
                 int(after),
                 [sys.executable, sys.argv[0], *rest, *sys.argv[position + 2 :]],
+                story_dir,
             )
             return 0
-        run_watch(8000, [sys.executable, sys.argv[0], *rest, *sys.argv[position + 1 :]])
+        run_watch(
+            8000,
+            [sys.executable, sys.argv[0], *rest, *sys.argv[position + 1 :]],
+            story_dir,
+        )
         return 0
     if "--sim" in sys.argv:
         position = sys.argv.index("--sim")

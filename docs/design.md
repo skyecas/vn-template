@@ -1025,6 +1025,7 @@ Final count lands in the README at implementation time.
 | `--strict` | the same build with warnings failing too: exit non-zero on any ⚠️, so CI can hold a story to a clean baseline once the four accepted warnings are fixed |
 | `--diagnostics` | one JSON array on stdout and no other build output: a record per hit (`file`, `line`, `message`, `severity`, `check`) plus one `check: "build"` record for a fatal error, for editors and the LSP wrapper; same exit codes as a human build |
 | `--preview NODE [k=v,...]` | print a deep link that boots the player parked on `NODE` (a `?state=` blob from `empty_state()` with the node on `path` and the assignments in `vars`); pair with `--watch` so the link serves |
+| `--story-dir DIR` | read story markdown from `DIR` instead of `story/` (the default): loads, includes, macros, `choices_from`, push origins, suppressions and `--watch`'s rebuild glob all root there, so a second story tree builds from the same engine without touching `story/`; node files name `DIR/...` and the rest of the build is unchanged |
 | `tools/lsp.py` | a stdio Language Server over the same build: save-only sync, every save of a story/config/translation file runs `--diagnostics` and publishes one LSP diagnostic per record, so an editor underlines problems in place |
 | `tools/shots.py` | `site/images/endings/<id>.png` - one thumbnail per catalogue ending, rendered headless at 640x400 from a seeded `?state=` blob; the gallery shows it beside a reached title (4.3) |
 | `?debug` (runtime) | overlay: current node/variant, full state dump, per-choice condition results **with the reason a hidden choice failed**, and every locked (`lock`) choice with its reason |
@@ -1047,11 +1048,12 @@ Tool notes:
 - `--preview`'s blob is the shape `?state=` and the render battery already
   use, so the link is an ordinary player boot with `path` starting at that
   node; the node must exist in the built parts or the build fails
-- `tools/lsp.py [root]` speaks LSP framing on stdio (root defaults to the
-  client's `rootUri`, then cwd); a record with no file goes out as
+- `tools/lsp.py [root] [--story-dir DIR]` speaks LSP framing on stdio (root
+  defaults to the client's `rootUri`, then cwd); a record with no file goes out as
   `window/showMessage` instead of a diagnostic, range ends count UTF-16
   units so non-ASCII prose underlines to the end of its line, and a build
-  that stops reporting a file clears its previous diagnostics
+  that stops reporting a file clears its previous diagnostics. The story
+  dir is forwarded to the build and decides which `.md` saves trigger it
 - `--report` runs a `--sim` pass (walk count defaults to 200 unless `--sim` also
   given); asset weight = bytes of every referenced image/music/sfx file summed
   over each simulated route; reading time = story words / 200 wpm; for every
@@ -1072,6 +1074,12 @@ Tool notes:
   `site/named_colours`, serves `site/` (default port 8000), pushes a live-reload
   event over SSE, and shows build errors in a page overlay until a rebuild
   succeeds
+- `--story-dir DIR` moves the story root for one build: `load.STORY_DIR`
+  roots `find_parts`' glob, include/macro targets, `choices_from`, push
+  origins (1.12) and suppressions, `expand_body` takes the root as a
+  parameter rather than reading it back, and `--watch`'s poll pattern and
+  the LSP's save filter follow the same value. An absent or mistyped
+  directory fails before any file is read
 - `--diff PATH` runs after a successful build and compares the fresh JSON
   against `PATH` (any older `story.json`); one section per kind of change, a
   `no differences` line when nothing moved, exit 0 - a report, never a build

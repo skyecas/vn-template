@@ -325,6 +325,7 @@ def test_bad_token_walks_flag_values() -> None:
         ["--diff", "old.json", "--report"],
         ["--preview", "menu", "x=1", "--github"],
         ["--preview", "menu"],
+        ["--story-dir", "chapters", "--report"],
         ["--watch", "9000"],
         ["--watch", "--strict"],
         ["-lex", "-parse"],
@@ -334,3 +335,35 @@ def test_bad_token_walks_flag_values() -> None:
     assert _bad_token(["--reprot"]) == "unknown flag: --reprot"
     assert _bad_token(["--sim", "--strict"]) is None  # the flag's own error
     assert _bad_token(["stray"]) == "unexpected argument: stray"
+
+
+def test_story_dir_builds_the_same_story_from_another_directory(
+    tmp_path: Path,
+) -> None:
+    # design 4.2: --story-dir roots every read at DIR; same tree, same build
+    box = make_sandbox(tmp_path)
+
+    default = run(box)
+    assert default.returncode == 0, default.stdout[-2000:]
+
+    # only chapters/ is left, so a successful build proves the flag rooted
+    # every read there
+    shutil.move(str(box / "story"), str(box / "chapters"))
+    other = run(box, "--story-dir", "chapters")
+    assert other.returncode == 0, other.stdout[-2000:]
+
+    def count(proc: subprocess.CompletedProcess[str]) -> str:
+        match = re.search(r"Story contains (\d+) distinct parts", proc.stdout)
+        assert match, proc.stdout[-2000:]
+        return match.group(1)
+
+    assert count(other) == count(default)
+
+    missing = run(box, "--story-dir", "nope")
+    assert missing.returncode == 1
+    assert "no such directory: nope" in missing.stdout
+    assert "Searching for story parts" not in missing.stdout
+
+    novalue = run(box, "--story-dir")
+    assert novalue.returncode == 1
+    assert "--story-dir needs a directory" in novalue.stdout

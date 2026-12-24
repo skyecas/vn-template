@@ -10,7 +10,8 @@ python3 tools/generate_story.py
 ```
 
 This checks the whole story for broken links, missing starts/ends, unknown markers and the like,
-then writes `site/story.json`. It must be run from the repo root (it reads `story/` and `site/named_colours`).
+then writes `site/story.json`. It must be run from the repo root (it reads `story/` and `site/named_colours`);
+`--story-dir DIR` reads the markdown from `DIR` instead of `story/`.
 
 Analysis tools run on the same compiled artifact:
 
@@ -27,6 +28,7 @@ python3 tools/generate_story.py --strict             # warnings fail the build t
 python3 tools/generate_story.py --diagnostics        # one JSON array of hits for editors
 python3 tools/generate_story.py --preview include-test  # print a deep link that boots at a node
 python3 tools/generate_story.py --graph              # interactive story graph (site/graph.html)
+python3 tools/generate_story.py --story-dir DIR      # read story markdown from DIR instead of story/
 python3 tools/generate_story.py --help               # list every flag
 python3 tools/shots.py                     # re-screenshot the endings gallery
 python3 tools/play.py                       # play it in the terminal

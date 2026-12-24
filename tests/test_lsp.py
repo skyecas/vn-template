@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import select
+import shutil
 import subprocess
 import sys
 import threading
@@ -30,9 +31,9 @@ class Client:
     thread so the server can never block writing to a full pipe.
     """
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *extra: str) -> None:
         self.proc = subprocess.Popen(
-            [sys.executable, str(ROOT / "tools/lsp.py"), str(root)],
+            [sys.executable, str(ROOT / "tools/lsp.py"), str(root), *extra],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -190,6 +191,26 @@ def test_opening_a_story_file_publishes_the_baseline(tmp_path: Path) -> None:
             "escapable_looping_nodes",
             "line_effect_divergence",
         }
+
+
+def test_the_lsp_builds_whatever_tree_the_flag_roots(tmp_path: Path) -> None:
+    # design 4.2: --story-dir reaches the LSP's own build and save filter
+    box = make_sandbox(tmp_path / "box")
+    shutil.move(str(box / "story"), str(box / "chapters"))
+    with Client(box, "--story-dir", "chapters") as client:
+        client.request("initialize", {"rootUri": box.as_uri()}, 1)
+        open_document(client, box / "chapters/colour-test.md")
+        published: list[dict] = []
+        while len(published) < 70 and not any(
+            message["params"]["uri"].endswith("colour-test.md") for message in published
+        ):
+            published.append(client.next_publish())
+        assert any(
+            message["params"]["uri"].endswith("colour-test.md") for message in published
+        ), "the story-dir tree's own contrast hit has to be published"
+        uris = {message["params"]["uri"] for message in published}
+        assert any("chapters/" in uri for uri in uris), uris
+        assert not any("/story/" in uri for uri in uris), uris
 
 
 def test_saving_an_unwatched_file_does_not_build(tmp_path: Path) -> None:

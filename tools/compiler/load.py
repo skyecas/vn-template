@@ -27,6 +27,15 @@ LINT_IGNORE = re.compile(r"^//\s*lint:\s*ignore\s+(\w+)\s*:\s*(\S.*?)\s*$")
 # every suppression the last find_parts() saw, node files and macros alike
 SUPPRESSIONS: list[Suppression] = []
 
+# the story root every load resolves under; `--story-dir` moves it (design 3.1)
+STORY_DIR = Path("story")
+
+
+def set_story_dir(directory: Path) -> None:
+    """root every story read at `directory` instead of story/ (--story-dir)"""
+    global STORY_DIR
+    STORY_DIR = directory
+
 
 def collect_suppressions(base: Path) -> None:
     """all `// lint: ignore` lines in the story tree, with their own file:line (4.1)"""
@@ -100,9 +109,9 @@ CHOICE_KEYS = {
 
 
 def push_origin(filepath: Path) -> str:
-    """the push key's origin: the path under story/ minus .md (1.12)"""
+    """the push key's origin: the path under the story root minus .md (1.12)"""
     try:
-        rel = filepath.relative_to(Path("story"))
+        rel = filepath.relative_to(STORY_DIR)
     except ValueError:
         rel = Path(filepath.name)
     return str(rel.with_suffix("")).replace("\\", "/")
@@ -252,7 +261,7 @@ def load_choices_from(
         raise ValueError(
             f"{filepath}: choices_from must point at a '_' file, got {ref!r}"
         )
-    target = Path("story") / f"{ref}.md"
+    target = STORY_DIR / f"{ref}.md"
     if not target.is_file():
         raise ValueError(f"{filepath}: choices_from file not found: {ref}")
 
@@ -383,7 +392,7 @@ def expand_pushes(
     origins = list(node_origins)
     # '_' shared files are not nodes: they were never parsed, so the
     # natural home for a push declares itself here
-    base = Path("story")
+    base = STORY_DIR
     for f in sorted(base.glob("**/*.md")):
         rel = f.relative_to(base)
         if not any(name.startswith("_") for name in rel.parts):
@@ -579,12 +588,12 @@ def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
 
 
 def find_parts() -> dict[str, NodeIR]:
-    collect_suppressions(Path("story"))
+    collect_suppressions(STORY_DIR)
     parts: dict[str, NodeIR] = {}
     # every push origin found while loading: (node id to skip, file, the
     # file's own choices) - '_' shared files join from expand_pushes (1.12)
     push_origins: list[tuple[str | None, Path, list[ChoiceIR]]] = []
-    base = Path("story")
+    base = STORY_DIR
     for f in base.glob("**/*.md"):
         rel = f.relative_to(base)
         if any(name.startswith("_") for name in rel.parts):
@@ -625,14 +634,16 @@ def find_parts() -> dict[str, NodeIR]:
             push_origins.append((pathname, f, own))
 
         body_lines = list(enumerate(body.splitlines(), body_start_line(content)))
-        expanded, origins, vias, expand_errors = expand_body(body_lines, f)
+        expanded, origins, vias, expand_errors = expand_body(
+            body_lines, f, story_dir=STORY_DIR
+        )
         try:
             lexed = lex_body(expanded, node_file=f, origins=origins, vias=vias)
         except (ValueError, TypeError) as e:
             message = str(e)
             if match := LINE_DIAGNOSTIC.match(message):
                 message = f"{f}:{match.group(1)}: {match.group(2)}"
-            elif not message.startswith("story/"):
+            elif not message.startswith(f"{STORY_DIR}/"):
                 message = f"{f}: {message}"
             raise ValueError(message) from e
         unknown.extend(lexed.unknown or [])
