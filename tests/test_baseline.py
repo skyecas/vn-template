@@ -32,7 +32,7 @@ BASELINE = [
 @pytest.fixture(scope="module")
 def build_output() -> str:
     proc = subprocess.run(
-        [sys.executable, "src/generate_story.py"],
+        [sys.executable, "tools/generate_story.py"],
         cwd=ROOT,
         capture_output=True,
         text=True,

@@ -1,6 +1,6 @@
 """Shared runtime simulator for story.json v2 (docs/design.md 4.2).
 
-Mirrors src/script.js line for line: same seeded rng stream, same condition
+Mirrors site/script.js line for line: same seeded rng stream, same condition
 and effect semantics, same transition order, so `--sim N` and `play.py`
 reproduce exactly what the browser does. The purity rule holds here too:
 apply_transition is the only writer of state.
@@ -56,7 +56,7 @@ EXCLUSIVE_MARKERS = {
 }
 
 
-def load_artifact(story_path: str | Path = "src/story.json") -> None:
+def load_artifact(story_path: str | Path = "site/story.json") -> None:
     """load story.json + config.yaml + named_colours; run from the repo root.
 
     Updates the module dicts in place: `from simulator import story` stays
@@ -69,7 +69,7 @@ def load_artifact(story_path: str | Path = "src/story.json") -> None:
     config.update(safe_load(Path("config.yaml").read_text()) or {})
     colours[:] = [
         line
-        for line in Path("src/named_colours").read_text().lower().splitlines()
+        for line in Path("site/named_colours").read_text().lower().splitlines()
         if line
     ]
 

@@ -9,7 +9,7 @@ This page declares `music: demo-loop.wav` in its front matter, so a quiet pad is
 
 /sfx blip.wav
 
-That was a `/sfx` marker on its own line: one-shot sound effects can sit anywhere in the story, and the file lives in `src/audio/`
+That was a `/sfx` marker on its own line: one-shot sound effects can sit anywhere in the story, and the file lives in `site/audio/`
 
 Both music and sound effects obey the volume slider and mute in Settings, and both are remembered between visits
 

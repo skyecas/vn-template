@@ -8,10 +8,10 @@ and macro chains use it and it stops there. The machine-readable shape
 of the artifact side is `schema/story.schema.json` (design 2.5); the
 authoring syntax behind each field is `docs/design.md` section 1.
 
-Code lives in `src/compiler/ir.py` (the dataclasses), `lexer.py` (token
+Code lives in `tools/compiler/ir.py` (the dataclasses), `lexer.py` (token
 dicts), `load.py` (frontmatter -> IR) and `emit.py` (IR -> JSON).
 Serialization is mechanical: `emit.py` makes no decisions, so what is
-listed here is exactly what `src/story.json` contains.
+listed here is exactly what `site/story.json` contains.
 
 ## `Suppression` (NamedTuple)
 

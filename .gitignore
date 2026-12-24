@@ -154,8 +154,6 @@ venv.bak/
 # Rope project settings
 .ropeproject
 
-# mkdocs documentation
-/site
 
 # mypy
 .mypy_cache/
@@ -210,10 +208,10 @@ marimo/_lsp/
 __marimo__/
 
 # Compiler tool outputs (design 4.2)
-src/story.dot
-src/story.mmd
-src/report.html
-src/graph.html
+site/story.dot
+site/story.mmd
+site/report.html
+site/graph.html
 
 # Render battery scratch build (design 4.12)
 tests/render/_build/

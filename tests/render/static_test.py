@@ -127,9 +127,9 @@ def main() -> int:
         "hudbar": f"?state={state(['hud-test'])}",
     }
     with served(BUILD) as base:
-        BASE = f"{base}/src/index.html"
+        BASE = f"{base}/site/index.html"
         docs = {name: dump(browser, name, query) for name, query in cases.items()}
-        graph_doc = dump(browser, "graph", target=f"{base}/src/graph.html")
+        graph_doc = dump(browser, "graph", target=f"{base}/site/graph.html")
 
     for name, doc in docs.items():
         errs = errors(doc)
@@ -591,7 +591,7 @@ def main() -> int:
     ck("effect overlay hidden from AT", 'id="effect-overlay" aria-hidden="true"' in doc)
     # the three render libraries ship in the repo at their pinned versions
     # (§7 never waits on a CDN round trip, the way the fonts already don't)
-    vendor = BUILD / "src/vendor"
+    vendor = BUILD / "site/vendor"
     ck(
         "marked vendored at the pin",
         'src="vendor/marked.min.js"' in doc
@@ -614,7 +614,7 @@ def main() -> int:
 
     # persistent meta artifacts (design 4.3)
     repo = BUILD
-    meta_story = json.loads((repo / "src/story.json").read_text())
+    meta_story = json.loads((repo / "site/story.json").read_text())
     catalogued = [e["id"] for e in meta_story["meta"]["endings"]]
     ck("meta.endings catalogues the real ending", "end" in catalogued, str(catalogued))
     ck(
@@ -635,7 +635,7 @@ def main() -> int:
     )
     # bundled Literata (design 4.25): both @font-face rules point at files
     # that ship next to the stylesheet's parent directory
-    css = (repo / "src/css/style.css").read_text()
+    css = (repo / "site/css/style.css").read_text()
     ck(
         "Literata font-face rules present",
         css.count('font-family: "Literata"') == 2
@@ -644,11 +644,11 @@ def main() -> int:
     )
     ck(
         "Literata woff2 files and licence ship",
-        (repo / "src/fonts/literata-latin.woff2").is_file()
-        and (repo / "src/fonts/literata-italic-latin.woff2").is_file()
-        and (repo / "src/fonts/OFL.txt").is_file(),
+        (repo / "site/fonts/literata-latin.woff2").is_file()
+        and (repo / "site/fonts/literata-italic-latin.woff2").is_file()
+        and (repo / "site/fonts/OFL.txt").is_file(),
     )
-    idx = (repo / "src/index.html").read_text()
+    idx = (repo / "site/index.html").read_text()
     ck(
         "extras panel + title button present",
         'id="extras-panel"' in idx and 'id="title-extras"' in idx,
@@ -710,11 +710,11 @@ def main() -> int:
     ck("stats: button present", 'id="btn-stats"' in idx)
     # the template's own catalogue, not the harness's driver-only endings:
     # a fresh clone must ship a thumbnail for every ending it advertises
-    template_story = json.loads((ROOT / "src/story.json").read_text())
+    template_story = json.loads((ROOT / "site/story.json").read_text())
     for entry in template_story["meta"]["endings"]:
         ck(
             f"thumbnail committed for {entry['id']}",
-            (ROOT / "src/images/endings" / f"{entry['id']}.png").exists(),
+            (ROOT / "site/images/endings" / f"{entry['id']}.png").exists(),
         )
 
     # pacing, sharing and the HUD (design 4.5)
@@ -746,7 +746,7 @@ def main() -> int:
     )
     ck(
         "history echo class present",
-        "history-echo" in (repo / "src/script.js").read_text(),
+        "history-echo" in (repo / "site/script.js").read_text(),
     )
 
     # keyboard affordances (4.35): the overlay markup and its Settings reach

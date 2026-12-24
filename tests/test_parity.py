@@ -109,7 +109,7 @@ def test_apply_transition_matches_script_js(
     colors_path = tmp_path / "colors.json"
     color_names = [
         line.lower()
-        for line in (ROOT / "src/named_colours")
+        for line in (ROOT / "site/named_colours")
         .read_text(encoding="utf-8")
         .splitlines()
         if line.strip()
@@ -128,8 +128,8 @@ def test_apply_transition_matches_script_js(
         [
             *runner,
             str(ROOT / "tests/js/parity_run.mjs"),
-            str(ROOT / "src/script.js"),
-            str(ROOT / "src/story.json"),
+            str(ROOT / "site/script.js"),
+            str(ROOT / "site/story.json"),
             str(config_path),
             str(colors_path),
             str(actions_path),

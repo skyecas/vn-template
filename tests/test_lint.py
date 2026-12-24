@@ -146,7 +146,7 @@ def test_suppression_clears_the_hit_from_build_diagnostics_and_report(
         fh.write("\n// lint: ignore contrast: nothing here to fail\n")
     report = run(box, "--report")
     assert report.returncode == 0, report.stdout[-2000:]
-    page = (box / "src" / "report.html").read_text(encoding="utf-8")
+    page = (box / "site" / "report.html").read_text(encoding="utf-8")
     assert "<h2>Suppressions</h2>" in page
     assert "demo flip" in page
     assert "nothing here to fail" in page

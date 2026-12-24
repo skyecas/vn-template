@@ -1,7 +1,7 @@
 """The documented generator flags, run in a sandbox (design 4.2, 4.12).
 
 Every flag in the README's command list gets one real invocation, but the
-build runs against a copy of `story/`, `config.yaml` and `src/` so the
+build runs against a copy of `story/`, `config.yaml` and `site/` so the
 repo's own `story.json` and report artefacts are never touched. `--watch`
 is a server and `--strict`/`--diagnostics` change the exit code or own
 stdout, so those three (plus `--preview`'s deep link) get dedicated tests.
@@ -37,7 +37,7 @@ ALL_FLAGS = [
 
 def make_sandbox(target: Path) -> Path:
     """the three inputs the generator reads, nothing else"""
-    for name in ("story", "src", "config.yaml"):
+    for name in ("story", "site", "config.yaml"):
         source = ROOT / name
         if source.is_dir():
             shutil.copytree(source, target / name)
@@ -50,7 +50,7 @@ def make_sandbox(target: Path) -> Path:
 
 def run(box: Path, *flags: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "src/generate_story.py", *flags],
+        [sys.executable, str(ROOT / "tools/generate_story.py"), *flags],
         cwd=box,
         capture_output=True,
         text=True,
@@ -74,10 +74,10 @@ def test_sim_reports_its_walk_count_and_unreached_nodes(build) -> None:
 
 def test_dot_writes_both_graph_forms(build) -> None:
     box, out = build
-    assert "Wrote src/story.dot" in out
-    assert "Wrote src/story.mmd" in out
+    assert "Wrote site/story.dot" in out
+    assert "Wrote site/story.mmd" in out
 
-    dot = (box / "src/story.dot").read_text(encoding="utf-8")
+    dot = (box / "site/story.dot").read_text(encoding="utf-8")
     assert dot.startswith("digraph story {")
     assert "return to caller" in dot  # shared return node
     assert "style=dashed" in dot  # next edges
@@ -85,14 +85,14 @@ def test_dot_writes_both_graph_forms(build) -> None:
     assert "style=dotted" in dot  # returns
     assert "[shape=box]" in dot  # endings
 
-    mmd = (box / "src/story.mmd").read_text(encoding="utf-8")
+    mmd = (box / "site/story.mmd").read_text(encoding="utf-8")
     assert mmd.startswith("flowchart LR")
 
 
 def test_report_covers_every_section_it_advertises(build) -> None:
     box, out = build
-    assert "Wrote src/report.html" in out
-    page = (box / "src/report.html").read_text(encoding="utf-8")
+    assert "Wrote site/report.html" in out
+    page = (box / "site/report.html").read_text(encoding="utf-8")
     for heading in (
         "Simulation",
         "Branch heat",
@@ -210,9 +210,9 @@ def test_graph_writes_an_interactive_html(build) -> None:
     box, _ = build
     proc = run(box, "--graph")
     assert proc.returncode == 0, proc.stdout[-2000:]
-    assert "Wrote src/graph.html" in proc.stdout
+    assert "Wrote site/graph.html" in proc.stdout
 
-    page = (box / "src" / "graph.html").read_text(encoding="utf-8")
+    page = (box / "site" / "graph.html").read_text(encoding="utf-8")
     # self-contained: the page may not depend on a CDN (design 4.2)
     assert "<script src" not in page and "cdn" not in page
 
@@ -232,10 +232,10 @@ def test_graph_writes_an_interactive_html(build) -> None:
 
 def test_translations_write_a_pot_and_report_clean(build) -> None:
     box, out = build
-    assert re.search(r"Wrote src/translations/messages\.pot \(\d+ messages\)", out)
+    assert re.search(r"Wrote site/translations/messages\.pot \(\d+ messages\)", out)
     assert "No translation errors" in out
 
-    pot = (box / "src/translations/messages.pot").read_text(encoding="utf-8")
+    pot = (box / "site/translations/messages.pot").read_text(encoding="utf-8")
     assert 'msgid "' in pot
     assert pot.count("msgid") > 100  # the whole story, not an empty pot
 
@@ -243,7 +243,7 @@ def test_translations_write_a_pot_and_report_clean(build) -> None:
 def test_diff_names_the_part_that_changed(build, tmp_path: Path) -> None:
     box, _ = build
     baseline = tmp_path / "old.json"
-    shutil.copy(box / "src/story.json", baseline)
+    shutil.copy(box / "site/story.json", baseline)
 
     # a sandbox of its own, so the shared build keeps its pristine story
     other = make_sandbox(tmp_path / "box")

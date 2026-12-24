@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(scope="module")
 def session(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
     """a full run: pick, back, state, save, load, two bad inputs, quit"""
-    if not (ROOT / "src/story.json").exists():
+    if not (ROOT / "site/story.json").exists():
         built = subprocess.run(
-            [sys.executable, "src/generate_story.py"],
+            [sys.executable, "tools/generate_story.py"],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -43,7 +43,7 @@ def session(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
         "quit",
     ]
     proc = subprocess.run(
-        [sys.executable, "src/play.py", "--seed", "1"],
+        [sys.executable, "tools/play.py", "--seed", "1"],
         cwd=ROOT,
         input="\n".join(commands) + "\n",
         capture_output=True,

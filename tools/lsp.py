@@ -126,8 +126,8 @@ class Server:
         return (
             (len(parts) == 1 and parts[0] == "config.yaml")
             or (parts and parts[0] == "story" and path.suffix == ".md")
-            or rel == Path("src/named_colours")
-            or (parts[:2] == ("src", "translations"))
+            or rel == Path("site/named_colours")
+            or (parts[:2] == ("site", "translations"))
         )
 
     # -- the build as diagnostics -----------------------------------------

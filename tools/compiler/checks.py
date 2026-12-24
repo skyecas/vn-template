@@ -2063,7 +2063,7 @@ def _asset_missing(value: str | None, folder: str) -> bool:
     # refuse anything that escapes the site folder
     if "/" in value or "\\" in value or ".." in value:
         return True
-    return not (Path("src") / folder / value).is_file()
+    return not (Path("site") / folder / value).is_file()
 
 
 def missing_images(parts: dict[str, NodeIR]) -> list[VariantIR]:

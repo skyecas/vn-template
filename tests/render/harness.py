@@ -50,7 +50,7 @@ def served(directory: Path) -> Iterator[str]:
 
 
 def require_build() -> None:
-    if not (BUILD / "src" / "index.html").exists():
+    if not (BUILD / "site" / "index.html").exists():
         raise SystemExit(
             f"{BUILD} is not built - run python3 tests/render/setup_build.py"
         )

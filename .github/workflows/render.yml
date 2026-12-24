@@ -47,7 +47,7 @@ jobs:
         run: python tests/render/setup_build.py
 
       - name: Build story (thumbnail check reads the checkout)
-        run: python src/generate_story.py
+        run: python tools/generate_story.py
 
       - name: Static assertions
         run: python tests/render/static_test.py

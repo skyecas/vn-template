@@ -2258,12 +2258,12 @@ await clickChoice("What about when I end the story");
             // the just-read page is off the menu now, so the french proof is
             // another unread entry (1.2)
             await waitFor(
-                () => storyText().includes("écrit src/translations/messages.pot")
+                () => storyText().includes("écrit site/translations/messages.pot")
                     && activeLabels().includes("Comment garder des objets dans une liste"),
                 400
             );
             ck("i18n: the story opens in the linked language",
-               storyText().includes("écrit src/translations/messages.pot")
+               storyText().includes("écrit site/translations/messages.pot")
                   && activeLabels().includes("Comment garder des objets dans une liste"),
                activeLabels().slice(0, 3).join(" | "));
         }
@@ -2328,13 +2328,13 @@ await clickChoice("What about when I end the story");
             // the switch repaints the run in place, so the demo page under
             // the panel is already french; no state moves (4.9)
             await waitFor(
-                () => storyText().includes("écrit src/translations/messages.pot"),
+                () => storyText().includes("écrit site/translations/messages.pot"),
                 400
             );
             await wait(300);
 
             ck("i18n: the demo page arrives in french",
-               storyText().includes("écrit src/translations/messages.pot"),
+               storyText().includes("écrit site/translations/messages.pot"),
                storyText().replace(/\s+/g, " ").slice(0, 90));
             ck("i18n: {name} is substituted after the lookup",
                storyText().includes("Ton nom est Skye"),
@@ -2358,13 +2358,13 @@ await clickChoice("What about when I end the story");
             $("set-lang").value = "";
             $("set-lang").dispatchEvent(new Event("change"));
             await waitFor(
-                () => lang === null && storyText().includes("--translations writes src"),
+                () => lang === null && storyText().includes("--translations writes site"),
                 400
             );
             await wait(300);
             ck("i18n: the original language comes back",
-               lang === null && storyText().includes("--translations writes src")
-                  && !storyText().includes("écrit src"),
+               lang === null && storyText().includes("--translations writes site")
+                  && !storyText().includes("écrit site"),
                storyText().replace(/\s+/g, " ").slice(0, 90));
             ck("i18n: the link drops the code again",
                !new URLSearchParams(window.location.search).has("lang"),

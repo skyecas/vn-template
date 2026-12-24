@@ -6,29 +6,29 @@ a small template for web based choice engine stories
 Write your story as markdown files in `story/`, then generate and validate:
 
 ```
-python3 src/generate_story.py
+python3 tools/generate_story.py
 ```
 
 This checks the whole story for broken links, missing starts/ends, unknown markers and the like,
-then writes `src/story.json`. It must be run from the repo root (it reads `story/` and `src/named_colours`).
+then writes `site/story.json`. It must be run from the repo root (it reads `story/` and `site/named_colours`).
 
 Analysis tools run on the same compiled artifact:
 
 ```
-python3 src/generate_story.py --sim 200   # seeded random walks over the story
-python3 src/generate_story.py --dot       # write src/story.dot and src/story.mmd
-python3 src/generate_story.py --report    # write src/report.html (runs a 200-walk sim)
-python3 src/generate_story.py --github    # emit ::error/::warning annotations for CI
-python3 src/generate_story.py --watch     # rebuild + live-reload dev server
-python3 src/generate_story.py --translations       # write src/translations/messages.pot
-python3 src/generate_story.py --check-translations # per-language report, non-zero on error
-python3 src/generate_story.py --diff old.json      # report changes since an older story.json
-python3 src/generate_story.py --strict             # warnings fail the build too
-python3 src/generate_story.py --diagnostics        # one JSON array of hits for editors
-python3 src/generate_story.py --preview include-test  # print a deep link that boots at a node
-python3 src/generate_story.py --graph              # interactive story graph (src/graph.html)
-python3 src/shots.py                     # re-screenshot the endings gallery
-python3 src/play.py                       # play it in the terminal
+python3 tools/generate_story.py --sim 200   # seeded random walks over the story
+python3 tools/generate_story.py --dot       # write site/story.dot and site/story.mmd
+python3 tools/generate_story.py --report    # write site/report.html (runs a 200-walk sim)
+python3 tools/generate_story.py --github    # emit ::error/::warning annotations for CI
+python3 tools/generate_story.py --watch     # rebuild + live-reload dev server
+python3 tools/generate_story.py --translations       # write site/translations/messages.pot
+python3 tools/generate_story.py --check-translations # per-language report, non-zero on error
+python3 tools/generate_story.py --diff old.json      # report changes since an older story.json
+python3 tools/generate_story.py --strict             # warnings fail the build too
+python3 tools/generate_story.py --diagnostics        # one JSON array of hits for editors
+python3 tools/generate_story.py --preview include-test  # print a deep link that boots at a node
+python3 tools/generate_story.py --graph              # interactive story graph (site/graph.html)
+python3 tools/shots.py                     # re-screenshot the endings gallery
+python3 tools/play.py                       # play it in the terminal
 ```
 
 `--sim N` walks the story N times (walk `i` uses story seed `i`) and reports which nodes no walk
@@ -38,31 +38,31 @@ plays interactively: a number picks a choice, `back` undoes, `state` dumps the s
 shared link. Both run on the same simulator as the browser, so a roll that comes up 15 in the
 terminal comes up 15 in the browser.
 
-Editors get the same build live: `python3 src/lsp.py` speaks the Language Server protocol on
+Editors get the same build live: `python3 tools/lsp.py` speaks the Language Server protocol on
 stdio with save-only sync, so any generic LSP client underlines story problems in place -
 it runs `--diagnostics` on every save of a story, config or translation file and publishes
 the records as diagnostics.
 
 `--dot` writes the story graph in Graphviz (`story.dot`) and Mermaid (`story.mmd`) form: choice
 edges carry their labels, `next` edges are dashed, calls are bold, returns dotted into a shared
-"return to caller" node, and end nodes are boxed. `--graph` writes `src/graph.html`: the same
+"return to caller" node, and end nodes are boxed. `--graph` writes `site/graph.html`: the same
 graph as one self-contained interactive page - wheel zoom, drag to pan or to rearrange a node, a
 filter box that dims everything but a match, click a node for its source `file:line` and first
-lines, and a warning badge on every node a check hit. `--report` writes `src/report.html`, a static
+lines, and a warning badge on every node a check hit. `--report` writes `site/report.html`, a static
 page with the simulation outcome shares, branch heat (how often each choice was picked), reading
 time at 200 wpm, asset weight per simulated route, variables set but never read, contrast
 failures, every condition that is locked at the start with an example state that unlocks it, and
 every `lock:`-ed choice with the reason it shows; combine with `--sim N` to change the walk count. `--github` prints one annotation per failing
 part or located line, keyed to the source file and line, so CI (and the GitHub files view) shows exactly where
-each failure lives. `--watch [port]` (default 8000) serves `src/` with automatic rebuilds on
-changes to `story/`, `config.yaml` or `src/named_colours`, pushes a live reload over SSE when
+each failure lives. `--watch [port]` (default 8000) serves `site/` with automatic rebuilds on
+changes to `story/`, `config.yaml` or `site/named_colours`, pushes a live reload over SSE when
 the build finishes, and shows the build errors in an overlay until the next build succeeds.
 
 `--diff old.json` compares the build it just wrote against any older `story.json` and prints what
 moved: nodes added, removed or changed - with the aspect that changed, such as text, choices or
 markers - plus endings added, removed or retitled; a clean comparison says `no differences`, and a
 bad path fails before the build runs. `shots.py` renders every catalogue ending headless at
-640x400 into `src/images/endings/<id>.png` (`CHROME` overrides the browser); the gallery shows
+640x400 into `site/images/endings/<id>.png` (`CHROME` overrides the browser); the gallery shows
 that picture next to a reached ending's title and drops it, title intact, when the file is
 missing. Two testing hooks ride along: `?meta=<base64 json>` seeds the stored badges and
 `?extras=1` opens the Extras panel, both for headless checks and screenshots.
@@ -73,7 +73,7 @@ Serve the site over HTTP - browsers block `fetch()` on `file://`:
 python3 -m http.server
 ```
 
-Then open `http://localhost:8000/src/`.
+Then open `http://localhost:8000/site/`.
 
 Pass `-lex`, `-parse` or `-check` to the generator to trace one stage of the build - the lines
 and tokens each part lexes to, how the parts were assembled, each check as it runs - or `-DEBUG`
@@ -139,8 +139,8 @@ among every node that marks it.
 | `message-pov:` | default speaker for `/message` lines |
 | `message-title:` | default chat-window title |
 | `background:` | background colour on entry, same values as `/background` |
-| `image:` | background image file under `src/images/` on entry; `none` clears it |
-| `music:` | looping track file under `src/audio/` on entry; `none` stops it |
+| `image:` | background image file under `site/images/` on entry; `none` clears it |
+| `music:` | looping track file under `site/audio/` on entry; `none` stops it |
 | `weather:` | weather effect on entry, same values as the weather markers |
 | `atmosphere:` | lighting wash on entry, same values as `/atmosphere`; absent keeps the current wash |
 | `atmosphere-mood:` | wash strength on entry, same term grammar as `/atmosphere-mood` |
@@ -713,7 +713,7 @@ point; the field also holds a running choice countdown until it is answered. See
 
 ## Sprites
 
-`/show name@left` puts a picture from `src/sprites/` on the stage, bottom-aligned in one of three
+`/show name@left` puts a picture from `site/sprites/` on the stage, bottom-aligned in one of three
 slots (`left`, `center` or `right`, `center` by default). `/expr name@happy` swaps that sprite's
 picture for `name-happy.ext` - a name resolves to `name.ext` and an expression to
 `name-happy.ext`, taking the first of `png`, `webp`, `svg`, `gif`, `jpg`, `jpeg`, `avif` that
@@ -799,7 +799,7 @@ never shifts, and the line is plain text again the moment it finishes. Reduced m
 Settings toggle or the OS setting) does no wrapping and keeps the pacing, and
 `typewriter: false` returns to the line fade.
 
-`/voice <file>` names the blip - `src/audio/`, the same rules as `/sfx` - that lines tap while
+`/voice <file>` names the blip - `site/audio/`, the same rules as `/sfx` - that lines tap while
 they type, at most once per `blipInterval` (60 ms by default). `/voice none` turns it off.
 It is display state like `/weather`: nothing enters the state blob, nothing joins the graph,
 `clearView` wipes it so a reload or a shared link rebuilds it from step zero, while a live run
@@ -813,7 +813,7 @@ render fixtures (`tests/render/fixtures.py`) keep the live demo.
 ## Ambience
 
 `/ambience <file>` starts a second looping layer under the node's music: the marker sits alone on
-its line, names a file in `src/audio/` (the same rules as `/sfx`), and the bed keeps playing
+its line, names a file in `site/audio/` (the same rules as `/sfx`), and the bed keeps playing
 across nodes until another `/ambience` changes it. `/ambience none` stops it; `reset` and `clear`
 are the same stop words `/voice` uses. It shares the music volume slider and mute, crossfades on
 a swap the way the two music tracks do, and dies with the view: `clearView` silences it, so a
@@ -917,7 +917,7 @@ textbox" entry.
 
 ## Translations
 
-`python3 src/generate_story.py --translations` writes `src/translations/messages.pot`: one
+`python3 tools/generate_story.py --translations` writes `site/translations/messages.pot`: one
 entry for every string a reader sees - body lines, choice labels, node titles, `chapter:`,
 `/message-title` and the gallery - each carrying the `#:` reference of the line it came from.
 Line-wide markers are stripped, `{name}` stays literal, and every branch of an inline construct
@@ -925,7 +925,7 @@ becomes its own entry, so a translator never has to guess which branch a string 
 line that multiplies past 64 renderings fails the build until you split it. Only the template
 is ever written, never a `.po`, so re-extracting cannot lose a translation.
 
-Copy it to `src/translations/<lang>.po` - Poedit, Weblate or a text editor - and fill in the
+Copy it to `site/translations/<lang>.po` - Poedit, Weblate or a text editor - and fill in the
 `msgstr` values; an empty one falls back to the source language, which is what an unfinished
 translation should do. Every build folds the finished files into `story.json.i18n` and runs
 `translation_errors` (check 61): a file that will not parse, a duplicated msgid, a msgid the
@@ -1018,7 +1018,7 @@ with no response yet it draws nothing - no text, no history entry, no rollback t
 
 ## Markers
 
-Colours are either a name from `src/named_colours` or a hex value like `#ef0`.
+Colours are either a name from `site/named_colours` or a hex value like `#ef0`.
 
 Line-wide markers must be the only thing on their line: `/pause`, `/background`, `/focus`,
 `/effect reset`, `/weather`, `/sfx`, `/ambience`, `/voice`, `/message-title`, `/letter`,
@@ -1042,9 +1042,9 @@ in the text, with the marker itself stripped out.
 | `/pace 200ms` | absolute ms per character |
 | `/bounce` `/blink` `/glow` `/wave` | animation applied to the line; several can be combined |
 | `/rain` `/snow` `/fog` `/fireflies` `/sunny` | weather effect; `/clear` or `/none` stops it |
-| `/sfx name` | plays `src/audio/name` once; line must contain nothing else |
-| `/ambience name` | loops `src/audio/name` as a sound bed under the music; `/ambience none` stops it |
-| `/show name@left` | puts a sprite from `src/sprites/` on the stage; slot is `left`, `center` or `right` |
+| `/sfx name` | plays `site/audio/name` once; line must contain nothing else |
+| `/ambience name` | loops `site/audio/name` as a sound bed under the music; `/ambience none` stops it |
+| `/show name@left` | puts a sprite from `site/sprites/` on the stage; slot is `left`, `center` or `right` |
 | `/expr name@happy` | changes that sprite's picture to `name-happy.ext`; no `@expr` returns to `name.ext` |
 | `/hide name` / `/hide all` | takes a sprite, or the whole stage, off screen |
 | `/move left/right/off` | entry style for later `/show`s: slide in from that side, or fade in place (`off`, the default) |
@@ -1071,7 +1071,7 @@ come from `paceMultipliers` in `config.yaml`.
 
 `config.yaml` holds the tuning values: text/choice/fade speeds, colours, text width, pace
 multipliers and the default POV colours. The site loads it directly, so edits take effect on
-reload; the deploy workflow copies it next to `src/` before generating.
+reload; the deploy workflow copies it next to `site/` before generating.
 
 `autoAdvance` (ms) makes a linear story read hands-off: after a node's text finishes, its only
 choice is followed automatically once the delay elapses. It only ever fires when a node has
@@ -1178,9 +1178,9 @@ While reading you can also:
 
 Fresh readers land on sensible defaults: text at 15ms a character, `autoAdvance` at 800ms,
 Auto reading on, music at half volume, a pale lilac accent and the bundled Literata face for
-the story text (SIL OFL, `src/fonts/`, so the page never waits on a font CDN). The three
+the story text (SIL OFL, `site/fonts/`, so the page never waits on a font CDN). The three
 libraries the renderer cannot run without - `marked` 15.0.12, `js-yaml` 4.1.0 and `DOMPurify`
-3.5.0 - ship pinned in `src/vendor/` for the same reason: a dropped CDN request used to leave
+3.5.0 - ship pinned in `site/vendor/` for the same reason: a dropped CDN request used to leave
 the story with no text at all.
 
 The title screen greets every visit, even with a `?state=` link in the address bar: Continue
@@ -1202,8 +1202,8 @@ title.
 
 # Media
 
-Drop files into `src/images/` (backgrounds), `src/audio/` (music and sound effects) and
-`src/sprites/` (character pictures), then reference them by filename from frontmatter
+Drop files into `site/images/` (backgrounds), `site/audio/` (music and sound effects) and
+`site/sprites/` (character pictures), then reference them by filename from frontmatter
 (`image:`, `music:`) or a `/sfx`, `/voice`, `/show` or `/expr` marker. The
 validator fails generation if a referenced file is missing. Music loops and crossfades between
 nodes; the volume and mute controls in Settings apply to music and sfx alike.
@@ -1214,13 +1214,13 @@ once your own media goes in.
 
 # Checks
 
-`python3 src/generate_story.py` runs 75 checks over the story. Failures (❌) stop generation and
+`python3 tools/generate_story.py` runs 75 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages
 from `main`.
 
-The emitted `src/story.json` has a second, machine-readable contract: `schema/story.schema.json`
+The emitted `site/story.json` has a second, machine-readable contract: `schema/story.schema.json`
 (JSON Schema draft 2020-12) describes every key the compiler can write, and `tests/test_schema.py`
 validates the built artifact against it on every pytest run - a token or effect op the renderer
 does not know fails the test instead of rendering as nothing. `docs/ir.md` is the field-by-field

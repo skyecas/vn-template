@@ -32,7 +32,7 @@ class Client:
 
     def __init__(self, root: Path) -> None:
         self.proc = subprocess.Popen(
-            [sys.executable, str(ROOT / "src/lsp.py"), str(root)],
+            [sys.executable, str(ROOT / "tools/lsp.py"), str(root)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

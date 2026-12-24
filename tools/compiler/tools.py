@@ -29,7 +29,7 @@ from .checks import (
 from .ir import NodeIR, Suppression
 from .patterns import CLEAR_VALUES, SFX_PATTERN
 
-OUT_DIR = Path("src")
+OUT_DIR = Path("site")
 
 # the synthetic node every return choice points at; the caller is only
 # known at runtime, so the graph shows the pop itself
@@ -1443,7 +1443,7 @@ def diff_stories(old: dict[str, Any], new: dict[str, Any], source: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# --watch: serve src/ with rebuild + live reload (design 4.2)
+# --watch: serve site/ with rebuild + live reload (design 4.2)
 # ---------------------------------------------------------------------------
 
 RELOAD_SCRIPT = (
@@ -1550,7 +1550,7 @@ def _rebuild(cmd: list[str], hub: _ReloadHub) -> bool:
 
 def _watched_files() -> dict[Path, float]:
     files: dict[Path, float] = {}
-    for pattern in ("story/**/*.md", "config.yaml", "src/named_colours"):
+    for pattern in ("story/**/*.md", "config.yaml", "site/named_colours"):
         for path in Path(".").glob(pattern):
             try:
                 files[path] = path.stat().st_mtime
@@ -1560,7 +1560,7 @@ def _watched_files() -> dict[Path, float]:
 
 
 def run_watch(port: int, cmd: list[str]) -> None:
-    """serve src/ on :port, rebuilding on story/config/colour changes (4.2)"""
+    """serve site/ on :port, rebuilding on story/config/colour changes (4.2)"""
     hub = _ReloadHub()
     _rebuild(cmd, hub)  # serve a fresh artifact before the first edit
 
@@ -1582,8 +1582,8 @@ def run_watch(port: int, cmd: list[str]) -> None:
     server = ThreadingHTTPServer(
         ("", port), functools.partial(handler, directory=str(OUT_DIR))
     )
-    print("watching story/, config.yaml and src/named_colours", flush=True)
-    print(f"serving src/ on http://localhost:{port}/ (Ctrl+C to stop)", flush=True)
+    print("watching story/, config.yaml and site/named_colours", flush=True)
+    print(f"serving site/ on http://localhost:{port}/ (Ctrl+C to stop)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

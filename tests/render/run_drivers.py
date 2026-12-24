@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
 
     bad = 0
     with served(BUILD) as base:
-        page = f"{base}/src/index.html"
+        page = f"{base}/site/index.html"
         for mode in modes:
             passed, total, failed = run_driver(mode, browser, page, profile)
             status = "OK" if not failed and total == DRIVERS[mode] else "MISMATCH"

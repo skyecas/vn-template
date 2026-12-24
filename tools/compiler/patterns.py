@@ -10,7 +10,7 @@ PACE_PATTERN = re.compile(rf"/({SPEEDS}|pace \d+\s?(ms|s))", re.IGNORECASE)
 META_PACE_PATTERN = re.compile(rf"^({SPEEDS}|\d+\s?(ms|s))$", re.IGNORECASE)
 
 
-NAMED_COLOURS = Path("src/named_colours").read_text().lower().splitlines()
+NAMED_COLOURS = Path("site/named_colours").read_text().lower().splitlines()
 
 # CSS3 name -> RGB, generated once and vendored so the contrast check can
 # compute WCAG luminance without PIL (design 4.1)
@@ -265,7 +265,7 @@ def sprite_file(name: str, expr: str | None = None) -> str | None:
     """
     stem = f"{name}-{expr}" if expr else name
     if stem not in _sprite_files:
-        folder = Path("src/sprites")
+        folder = Path("site/sprites")
         _sprite_files[stem] = next(
             (
                 f"{stem}.{ext}"

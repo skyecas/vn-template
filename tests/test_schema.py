@@ -2,7 +2,7 @@
 
 `schema/story.schema.json` describes every key the emitter can write;
 these tests keep both halves honest: the schema must be a valid schema
-itself, the built `src/story.json` must satisfy it, and mutations the
+itself, the built `site/story.json` must satisfy it, and mutations the
 runtime would choke on (a wrong `version`, an unknown token `t`, a
 stray node key) must be rejected - a schema that validates everything
 is decoration.
@@ -26,16 +26,16 @@ SCHEMA = json.loads((ROOT / "schema" / "story.schema.json").read_text(encoding="
 
 @pytest.fixture(scope="module")
 def artifact() -> dict[str, Any]:
-    if not (ROOT / "src/story.json").exists():
+    if not (ROOT / "site/story.json").exists():
         proc = subprocess.run(
-            [sys.executable, "src/generate_story.py"],
+            [sys.executable, "tools/generate_story.py"],
             cwd=ROOT,
             capture_output=True,
             text=True,
             check=False,
         )
         assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr
-    return json.loads((ROOT / "src/story.json").read_text(encoding="utf-8"))
+    return json.loads((ROOT / "site/story.json").read_text(encoding="utf-8"))
 
 
 def first_line(data: dict[str, Any]) -> list[dict[str, Any]]:

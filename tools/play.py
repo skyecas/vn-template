@@ -156,7 +156,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="play a compiled story in the terminal"
     )
-    parser.add_argument("--story", default="src/story.json", help="compiled artifact")
+    parser.add_argument("--story", default="site/story.json", help="compiled artifact")
     parser.add_argument("--seed", type=int, default=None, help="story rng seed")
     parser.add_argument("--start", default=None, help="start node id")
     args = parser.parse_args()

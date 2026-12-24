@@ -385,7 +385,7 @@ number is needed later fails `expression`.
 | `/note <text>` | a sticky note in the flow; consecutive lines share one card (4.26) |
 | `/aside <text>` | an out-of-character aside; consecutive lines share one block (4.26) |
 | `/journal <text>` | files the line into the reader's journal panel; draws nothing (4.26) |
-| `/ambience <file>` / `/ambience none` | loop `src/audio/<file>` as a sound bed under the music until changed or cleared (4.24) |
+| `/ambience <file>` / `/ambience none` | loop `site/audio/<file>` as a sound bed under the music until changed or cleared (4.24) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
 | `[...]` | echo the choice-response in brackets (4.4); only as the whole line - anywhere else it is literal text |
@@ -791,7 +791,7 @@ the 75-check registry (4.1) - those own markdown-level problems - and
 the generator stays stage-5 serialization only (3.1): nothing in the
 build imports the schema. Verification is `tests/test_schema.py`: it
 checks the schema is itself a valid schema, that the built
-`src/story.json` validates against it, and that mutated artifacts (a
+`site/story.json` validates against it, and that mutated artifacts (a
 wrong `version`, an unknown token `t`) are rejected, so both halves of
 the contract have teeth. `jsonschema` is the one dependency it adds
 (requirements.txt). The prose side of the same contract is
@@ -812,11 +812,17 @@ story/*.md
   optional: --sim N | --dot | --report | --watch | --github | --translations | --check-translations
 ```
 
-Code layout mirrors the stages: `src/generate_story.py` is the thin entry (argv, check registry,
-runner); `src/compiler/` holds one module per stage or concept - `patterns`, `conditions`,
+Code layout mirrors the stages: `tools/generate_story.py` is the thin entry (argv, check registry,
+runner); `tools/compiler/` holds one module per stage or concept - `patterns`, `conditions`,
 `effects`, `frontmatter`, `lexer`, `expand`, `ir`, `load`, `checks`, `emit`, `report`, `tools`
 (graph/HTML/watch outputs for the 4.2 analysis tools), `translate` (message extract, `.po`
 parse and the translation check, 4.9).
+
+The split is by what ships: `tools/` holds the whole Python toolchain (entry, compiler,
+simulator, player, LSP, screenshots) and never deploys; `site/` is the Pages root, served
+verbatim, so no `.py` or `__pycache__` can reach a deployed copy. `site/story.json` and the
+4.2 artefacts (`story.dot`, `story.mmd`, `report.html`, `graph.html`) are build output
+regenerated beside it, never committed.
 
 ### 3.2 IR sketch
 
@@ -897,7 +903,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `unlocked_unknown` | error | `unlocked(id)` condition ids not declared in `config.yaml` `unlocks:` (4.3) |
 | `anchor_unknown` | error | choice `at:` naming a `/anchor` the target node lacks, or `at:` without `to:` |
 | `anchor_duplicate` | error | two `/anchor <name>` markers with the same name in one node |
-| `missing_sprites` | error | `/show` or `/expr` naming a sprite with no file in `src/sprites/`, or a value that tries to leave the folder (4.7) |
+| `missing_sprites` | error | `/show` or `/expr` naming a sprite with no file in `site/sprites/`, or a value that tries to leave the folder (4.7) |
 | `choices_from_clash` (extended) | error | duplicate labels after merging, now across frontmatter, `choices_from`, and every inline block in the node |
 | `juice_config` | error | `config.yaml` `flip` outside `mirror`/`scale`/`none`, or `shakeScale` that is not a number >= 0 (4.13) |
 | `scene_values` | error | a bad atmosphere/accent mood term, a frontmatter scene colour outside the named/hex vocabulary, or a `bars:` that is not a bool (4.14) |
@@ -1002,19 +1008,19 @@ Final count lands in the README at implementation time.
 |---|---|
 | `--sim N` | seeded random walks over the compiled artifact: unreached nodes, ending distribution, dead-end walks, choice pick heat |
 | `--dot` | `story.dot` (Graphviz) + `story.mmd` (Mermaid): node graph with choice edges, `next` edges dashed, end nodes boxed |
-| `--graph` | `src/graph.html`: the `--dot` graph as one self-contained page - force layout, wheel zoom, drag to pan the canvas and to rearrange a node, a filter box that dims everything but a match, click a node for its source `file:line`, its first lines and its warnings, and a warning badge on every node a check hit (records from the same mapping `--diagnostics` emits) |
+| `--graph` | `site/graph.html`: the `--dot` graph as one self-contained page - force layout, wheel zoom, drag to pan the canvas and to rearrange a node, a filter box that dims everything but a match, click a node for its source `file:line`, its first lines and its warnings, and a warning badge on every node a check hit (records from the same mapping `--diagnostics` emits) |
 | `--report` | `report.html`: sim stats, branch heat, **asset weight per route**, reading time, set-but-never-read, contrast failures, for every unsatisfiable/locked condition an **example state that would unlock it**, and every `lock:`-ed choice with the reason it shows (4.4); with any `// lint: ignore` present it also carries a Suppressions table (file, line, check, reason, fired) |
-| `play.py` | interactive terminal player over the same artifact: numbered choices, `back`, `state`, `save`/`load`; shares the simulator with `--sim` |
-| `--watch` | file watcher -> rebuild -> live-reload: a small built-in server serves `src/` with an injected reload socket, so the open browser refreshes on every change |
+| `tools/play.py` | interactive terminal player over the same artifact: numbered choices, `back`, `state`, `save`/`load`; shares the simulator with `--sim` |
+| `--watch` | file watcher -> rebuild -> live-reload: a small built-in server serves `site/` with an injected reload socket, so the open browser refreshes on every change |
 | `--github` | `::error file=...,line=...::` / `::warning ...::` annotations for inline PR display (one per failing part, or per line for a located message) |
-| `--translations` | `src/translations/messages.pot`: every translatable string with a `#:` reference to its source line (4.9) |
-| `--check-translations` | per-language report over `src/translations/*.po`: entries, translated, untranslated, and every error with file and line (4.9) |
+| `--translations` | `site/translations/messages.pot`: every translatable string with a `#:` reference to its source line (4.9) |
+| `--check-translations` | per-language report over `site/translations/*.po`: entries, translated, untranslated, and every error with file and line (4.9) |
 | `--diff PATH` | stdout report of what changed between the build just run and an older `story.json`: nodes added / removed / changed (which aspects moved: text, choices, effects, conditions, next, markers, flags) and endings added / removed / retitled |
 | `--strict` | the same build with warnings failing too: exit non-zero on any ⚠️, so CI can hold a story to a clean baseline once the four accepted warnings are fixed |
 | `--diagnostics` | one JSON array on stdout and no other build output: a record per hit (`file`, `line`, `message`, `severity`, `check`) plus one `check: "build"` record for a fatal error, for editors and the LSP wrapper; same exit codes as a human build |
 | `--preview NODE [k=v,...]` | print a deep link that boots the player parked on `NODE` (a `?state=` blob from `empty_state()` with the node on `path` and the assignments in `vars`); pair with `--watch` so the link serves |
-| `src/lsp.py` | a stdio Language Server over the same build: save-only sync, every save of a story/config/translation file runs `--diagnostics` and publishes one LSP diagnostic per record, so an editor underlines problems in place |
-| `shots.py` | `src/images/endings/<id>.png` - one thumbnail per catalogue ending, rendered headless at 640x400 from a seeded `?state=` blob; the gallery shows it beside a reached title (4.3) |
+| `tools/lsp.py` | a stdio Language Server over the same build: save-only sync, every save of a story/config/translation file runs `--diagnostics` and publishes one LSP diagnostic per record, so an editor underlines problems in place |
+| `tools/shots.py` | `site/images/endings/<id>.png` - one thumbnail per catalogue ending, rendered headless at 640x400 from a seeded `?state=` blob; the gallery shows it beside a reached title (4.3) |
 | `?debug` (runtime) | overlay: current node/variant, full state dump, per-choice condition results **with the reason a hidden choice failed**, and every locked (`lock`) choice with its reason |
 | `?meta=` (testing) | base64 JSON meta override, decoded once at boot; a test hook in the `?debug` family for headless gallery checks and screenshots, never emitted into a shared link |
 | `?extras=` (testing) | `1` opens the Extras panel as soon as the title screen is up, so one headless capture shows the gallery |
@@ -1023,8 +1029,8 @@ Final count lands in the README at implementation time.
 Tool notes:
 
 - `--dot`, `--report`, `--graph` run after a successful build and write
-  `src/story.dot`, `src/story.mmd`, `src/report.html` and `src/graph.html`
-  beside `story.json`, so a served `src/` exposes them; none are generated
+  `site/story.dot`, `site/story.mmd`, `site/report.html` and `site/graph.html`
+  beside `story.json`, so a served `site/` exposes them; none are generated
   by default. `--graph`'s page carries the check records as badges on the
   node whose file and line they name, so it stays in step with
   `--diagnostics` without re-running anything
@@ -1035,7 +1041,7 @@ Tool notes:
 - `--preview`'s blob is the shape `?state=` and the render battery already
   use, so the link is an ordinary player boot with `path` starting at that
   node; the node must exist in the built parts or the build fails
-- `src/lsp.py [root]` speaks LSP framing on stdio (root defaults to the
+- `tools/lsp.py [root]` speaks LSP framing on stdio (root defaults to the
   client's `rootUri`, then cwd); a record with no file goes out as
   `window/showMessage` instead of a diagnostic, range ends count UTF-16
   units so non-ASCII prose underlines to the end of its line, and a build
@@ -1057,7 +1063,7 @@ Tool notes:
   extract rather than the stored `.pot`, so a stale template cannot hide an
   error. Both run over the parts a normal build already loaded
 - `--watch` rebuilds on changes to `story/`, `config.yaml` or
-  `src/named_colours`, serves `src/` (default port 8000), pushes a live-reload
+  `site/named_colours`, serves `site/` (default port 8000), pushes a live-reload
   event over SSE, and shows build errors in a page overlay until a rebuild
   succeeds
 - `--diff PATH` runs after a successful build and compares the fresh JSON
@@ -1113,7 +1119,7 @@ grants meta, so a shared link cannot hand over the sharer's badges:
 
 - endings gallery ("3/7" on the title screen behind an Extras button;
   unreached endings show as `???`, reached ones by their title plus their
-  `shots.py` thumbnail when `src/images/endings/<id>.png` exists - no file,
+  `shots.py` thumbnail when `site/images/endings/<id>.png` exists - no file,
   no picture, the title stands alone)
 - achievement toasts (bottom-right, ~4 s, first grant only; they pop in
   with a shine sweep, 4.13)
@@ -1539,7 +1545,7 @@ the exact run to someone else, and what the screen always tells you.
 
 #### Assets
 
-- Sprites live in `src/sprites/` and are addressed by **name only** - no path,
+- Sprites live in `site/sprites/` and are addressed by **name only** - no path,
   no extension: `/show guide@left` looks for `guide` in that folder
 - A name resolves to `<name>.<ext>` and an expression to `<name>-<expr>.<ext>`,
   trying these extensions in order: `png`, `webp`, `svg`, `gif`, `jpg`, `jpeg`,
@@ -1547,7 +1553,7 @@ the exact run to someone else, and what the screen always tells you.
   compiled into the token** (`"file": "guide-happy.svg"`), so the runtime never
   probes for files and a rename fails the build instead of blanking the stage
 - Names and expressions match `[\w-]+`; a value containing `/`, `\` or `..` is
-  refused, so the layer never escapes `src/sprites/`
+  refused, so the layer never escapes `site/sprites/`
 
 #### Markers (whole line, exclusive - the 1.6 family)
 
@@ -1595,7 +1601,7 @@ the exact run to someone else, and what the screen always tells you.
 
 | check | severity | catches |
 |---|---|---|
-| `missing_sprites` | error | a name or expression with no matching file in `src/sprites/`, and any value that tries to leave the folder |
+| `missing_sprites` | error | a name or expression with no matching file in `site/sprites/`, and any value that tries to leave the folder |
 
 - The three sprite patterns join `STRIPPABLE_MARKERS`, which is what keeps a
   *valid* sprite line out of `unknown_markers`; the patterns themselves are
@@ -1670,7 +1676,7 @@ the exact run to someone else, and what the screen always tells you.
 
 | marker | effect |
 |---|---|
-| `/voice <file>` | set the blip that later lines tap while they type: `src/audio/<file>`, exact name like `/sfx` |
+| `/voice <file>` | set the blip that later lines tap while they type: `site/audio/<file>`, exact name like `/sfx` |
 | `/voice none` | stop the blip (`reset` and `clear` clear it too) |
 
 - The voice is **display state**, the same family as `/weather`: a
@@ -1709,7 +1715,7 @@ the exact run to someone else, and what the screen always tells you.
 
 | check | severity | catches |
 |---|---|---|
-| `missing_voice` | error | a `/voice` naming no file in `src/audio/`, and any value that tries to leave the folder |
+| `missing_voice` | error | a `/voice` naming no file in `site/audio/`, and any value that tries to leave the folder |
 
 - `VOICE_PATTERN` joins `STRIPPABLE_MARKERS`, which keeps a *valid* voice
   line out of `unknown_markers`; the pattern is strict, so a malformed line
@@ -1745,8 +1751,8 @@ the exact run to someone else, and what the screen always tells you.
 
 | file | written by |
 |---|---|
-| `src/translations/messages.pot` | `--translations`, regenerated whenever the story changes |
-| `src/translations/<lang>.po` | the translator: Poedit, Weblate or a text editor |
+| `site/translations/messages.pot` | `--translations`, regenerated whenever the story changes |
+| `site/translations/<lang>.po` | the translator: Poedit, Weblate or a text editor |
 
 - gettext `.pot`/`.po`, the format every translation tool already speaks. The
   file's stem is the language's code everywhere (`?lang=fr`), and every
@@ -1763,7 +1769,7 @@ the exact run to someone else, and what the screen always tells you.
 | not checked | a message with no translation - it falls back to the source language, which is what an unfinished translation should do |
 
 - `translation_errors` joins the registry as check 61 and reads
-  `src/translations/*.po` the way `missing_sfx` reads `src/audio/`: no folder,
+  `site/translations/*.po` the way `missing_sfx` reads `site/audio/`: no folder,
   nothing to report, so a story that ships no translations builds exactly as
   before. A broken `.po` stops the build the way a missing image does, so CI
   needs no extra step
@@ -1788,7 +1794,7 @@ the exact run to someone else, and what the screen always tells you.
   and writes the code into the query string with `replaceState`
 - The Settings row lists the languages the story ships and is hidden when it
   ships none
-- Demo: `story/translations-test.md` with `src/translations/fr.po`
+- Demo: `story/translations-test.md` with `site/translations/fr.po`
 
 ### 4.10 Fairmath (P6)
 
@@ -1921,7 +1927,7 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
 
 #### Unit suite (`tests/`)
 
-- `pyproject.toml` points pytest at `src` (`pythonpath`) and `tests`
+- `pyproject.toml` points pytest at `tools` (`pythonpath`) and `tests`
   (`testpaths`); `python3 -m pytest` runs it, and CI's `test` job builds
   `story.json` first
 - `conftest.py::build_parts` writes a temp `story/` and returns the parsed
@@ -1935,14 +1941,14 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   only `contrast`, `invalid_links`, `escapable_looping_nodes` and
   `line_effect_divergence` may fire (design 7)
 - the documented flags run in a sandboxed copy of `story/`, `config.yaml`
-  and `src/` so the repo's own artefacts stay untouched
+  and `site/` so the repo's own artefacts stay untouched
   (`tests/test_cli.py`): one build carrying `--sim`, `--dot`, `--report`,
   `--github`, `--translations` and `--check-translations` asserts each
   stdout marker and artefact, a second pairs a saved `story.json` with
   `--diff`, a third runs `-lex` against `-d` to prove the stage flags
   (3.3) narrow the trace, `--strict` fails a warnings-only build,
   `--diagnostics`/`--preview` assert the JSON array and the decoded deep
-  link, and `--graph` asserts `src/graph.html` carries the sandbox's node
+  link, and `--graph` asserts `site/graph.html` carries the sandbox's node
   ids and its baseline warning messages; `--watch` (a port and a rebuild
   loop) is the one flag left out
 - `prose_lint`'s demo lives in a `build_parts` fixture - an error check
@@ -1957,7 +1963,7 @@ Three layers over the compiler and the two runtimes; every layer runs in CI.
   `<img>` in its save row, and that the Stats button opens counts in the
   `x/y` shape with play time as `h:mm:ss`; `static_test`'s `?stats=1`
   dump shows the same numbers on a fresh profile
-- `tests/test_lsp.py` speaks LSP framing to `src/lsp.py` (4.2) as a
+- `tests/test_lsp.py` speaks LSP framing to `tools/lsp.py` (4.2) as a
   scripted client: initialize advertises save-only sync, opening a story
   file publishes the baseline warnings as diagnostics, an unwatched file
   triggers no build, and a record with no file arrives as
@@ -2691,7 +2697,7 @@ new check takes the registry from 74 to 75.
 #### Syntax and semantics
 
 - `/ambience <file>` - exclusive line, the whole 1.6 family rule: alone on
-  its line, one per line, must start it; loops `src/audio/<file>` as the
+  its line, one per line, must start it; loops `site/audio/<file>` as the
   ambience layer
 - `/ambience none` stops it; `reset` and `clear` are the same stop words
   (`CLEAR_VALUES`, the family `/voice` and frontmatter `music:` already
@@ -2716,7 +2722,7 @@ new check takes the registry from 74 to 75.
   `{"t":"mk","k":"ambience","v":<file>}` - a plain `tokMk`, so
   `schema/story.schema.json` needs no edit (the 4.23 arm already requires
   `v` for every non-sheet marker)
-- One check: `missing_ambience` (`src/audio/<file>` must exist, folder
+- One check: `missing_ambience` (`site/audio/<file>` must exist, folder
   escapes refused, stop words skip), the `missing_voice` shape; registry
   74 -> 75, so the 4.1 sentence and the README's Checks line both say 75.
   Placement rides `unknown_markers` exactly as `/voice`'s does - the
@@ -2759,7 +2765,7 @@ new check takes the registry from 74 to 75.
 
 - Registry 75 (the 4.1 sentence and the README Checks line move with it),
   baseline warnings four; pytest 222 -> 223 (one missing-file test that
-  creates its `src/audio` file in the test's tmp dir, with the stop word
+  creates its `site/audio` file in the test's tmp dir, with the stop word
   and a present file passing in the same test)
 - static unchanged at 157 (audio has no DOM to assert); the media driver
   moves 10 -> 14: bed started, bed persists while music clears, bed
@@ -2805,7 +2811,7 @@ Reader-settings defaults in `script.js`:
 
 #### Typography: bundled Literata
 
-- Two woff2 files in `src/fonts/`: Literata normal (variable, wght
+- Two woff2 files in `site/fonts/`: Literata normal (variable, wght
   400-900, so one file covers regular and bold) and Literata italic (400i);
   the OFL licence file ships alongside
 - `@font-face` rules at the top of `style.css` with `font-display: swap`
@@ -2927,7 +2933,7 @@ to save - matching the 4.22 title scope. 4.32 generalises that hide: the
   asserted); `id="btn-share"`, `id="btn-title"` and `id="btn-threads"`
   still appear in `index.html` (now inside the `⋯` menu), so the
   presence checks pass; a new check may assert the Literata `@font-face`
-  rules and the `src/fonts/*.woff2` files
+  rules and the `site/fonts/*.woff2` files
 - main driver: the toolbar-scope assertions (title bar hides run-only
   buttons, run bar restores them, `⋯` menu opens/closes, Threads from the
   menu) re-baseline against the single-copy layout; the "threads opens
@@ -3899,7 +3905,7 @@ All nine optional entries went, plus what the inbound graph forced:
 
 ### P4 - presentation
 
-- Sprites (`src/sprites/`, `/show name@left`, `/expr`, `/hide`, `missing_sprites` check) - specified in 4.7
+- Sprites (`site/sprites/`, `/show name@left`, `/expr`, `/hide`, `missing_sprites` check) - specified in 4.7
 - Typewriter reveal, node transitions, `/voice <file>` blips - specified in 4.8 (P4-B/C)
 
 ### P5 - translations
@@ -3924,7 +3930,7 @@ All nine optional entries went, plus what the inbound graph forced:
 
 - `--diff PATH`: what changed in `story.json` since an older build - nodes
   added / removed / changed, endings delta - specified in 4.2
-- `shots.py`: auto-screenshot gallery thumbnails (`src/images/endings/<id>.png`,
+- `shots.py`: auto-screenshot gallery thumbnails (`site/images/endings/<id>.png`,
   headless, 640x400) with the gallery rendering them - specified in 4.2 / 4.3
 - `?meta=` testing hook so headless checks can see a reached gallery
 
@@ -3993,7 +3999,7 @@ All nine optional entries went, plus what the inbound graph forced:
 
 ## 7. Verification (every wave)
 
-1. `ruff check src/ tests/ && ruff format --check src/ tests/`
+1. `ruff check tools/ tests/ && ruff format --check tools/ tests/`
 2. Unit suite: `python3 -m pytest tests/` - checks, conditions, effects, the
    baseline and registry-size locks, the sandboxed CLI flags, the terminal
    player, the gallery screenshot helper and the mirror parity run
@@ -4004,7 +4010,7 @@ All nine optional entries went, plus what the inbound graph forced:
    `line_effect_divergence` (divergence-test's `/set` below its `/if`)
 4. Render battery: `setup_build.py`, `static_test.py` and every mode in
    `run_drivers.py`'s `DRIVERS` (CI runs the matrix per mode)
-5. `deno check src/script.js`; CI loads that same file through the parity
+5. `deno check site/script.js`; CI loads that same file through the parity
    runner's `node:vm` sandbox, so a syntax break cannot reach `main`
 6. Headless Chromium screenshots for every new demo effect
 7. Commit (one sentence, no prefix) + push; watch Lint + Render + Deploy CI; verify live site

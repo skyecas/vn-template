@@ -80,7 +80,7 @@ def test_valid_markers_report_nothing(build_parts) -> None:
 
 
 def test_missing_ambience_names_the_file(build_parts, tmp_path) -> None:
-    audio = tmp_path / "src" / "audio"
+    audio = tmp_path / "site" / "audio"
     audio.mkdir(parents=True)
     (audio / "here.wav").write_bytes(b"")
     parts = build_parts(

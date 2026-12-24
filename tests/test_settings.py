@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _settings_defaults() -> dict[str, str]:
-    src = (ROOT / "src/script.js").read_text(encoding="utf-8")
+    src = (ROOT / "site/script.js").read_text(encoding="utf-8")
     block = re.search(r"const settings = \{(.*?)\n\};", src, re.DOTALL)
     assert block, "settings object not found in script.js"
     # value up to the first comma or comment, whatever sits after it

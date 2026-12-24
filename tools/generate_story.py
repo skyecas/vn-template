@@ -1,7 +1,7 @@
 """v2 compiler: story/*.md -> IR -> validated story.json (version 2).
 
 Thin entry: argv, the check registry, and the runner. The pipeline itself
-lives in src/compiler/, one module per docs/design.md section.
+lives in tools/compiler/, one module per docs/design.md section.
 """
 
 from __future__ import annotations
@@ -447,7 +447,7 @@ def main() -> int:
         print("\nStory has passed all required steps")
 
     json = generate_json(parts, build_i18n(parts))
-    story_path = Path("src/story.json")
+    story_path = Path("site/story.json")
     story_path.write_text(dumps(json, indent=2))
     if preview_node is not None and not diagnostics:
         # the blob is what ?state= already accepts (design 4.2), so the link

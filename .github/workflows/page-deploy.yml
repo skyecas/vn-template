@@ -38,14 +38,14 @@ jobs:
           cache: 'pip' # caching pip dependencies
       - run: pip install -r requirements.txt
       - name: Copy config into the site
-        run: cp config.yaml src/config.yaml
-      - run: python src/generate_story.py -DEBUG
+        run: cp config.yaml site/config.yaml
+      - run: python tools/generate_story.py -DEBUG
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: 'src'
+          path: 'site'
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

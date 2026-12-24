@@ -3,7 +3,7 @@
 
 Serves the repo root on a loopback port, loads each meta.endings id with a
 seeded ?state= blob and captures it headless at 640x400 into
-src/images/endings/<id>.png. CHROME overrides the browser binary.
+site/images/endings/<id>.png. CHROME overrides the browser binary.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from pathlib import Path
 from simulator import empty_state
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "src"
+SRC = ROOT / "site"
 OUT_DIR = SRC / "images" / "endings"
 WIDTH, HEIGHT = 640, 400
 BUDGET_MS = 15000
@@ -78,7 +78,7 @@ def main() -> int:
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     # serve the repo root, like the dev server: the page falls back to
-    # `../config.yaml`, which only resolves when src/ is not the root
+    # `../config.yaml`, which only resolves when site/ is not the root
     server = ThreadingHTTPServer(
         ("127.0.0.1", 0), partial(_QuietHandler, directory=str(ROOT))
     )
@@ -93,7 +93,7 @@ def main() -> int:
             # absolute: a snap-confined browser resolves relative paths in its
             # own mount namespace and the file never appears here
             out = (OUT_DIR / f"{node_id}.png").resolve()
-            url = f"http://127.0.0.1:{port}/src/index.html?state={state_blob(node_id)}"
+            url = f"http://127.0.0.1:{port}/site/index.html?state={state_blob(node_id)}"
             cmd = [
                 browser,
                 "--headless",

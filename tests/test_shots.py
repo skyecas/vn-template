@@ -24,10 +24,10 @@ def decode(blob: str) -> dict:
     return json.loads(base64.b64decode(urllib.parse.unquote(blob)))
 
 
-def fake_story(src: Path, endings: list[dict] | None) -> None:
-    """a minimal story.json under a scratch src/, for main()'s early exits"""
-    src.mkdir(parents=True, exist_ok=True)
-    (src / "story.json").write_text(
+def fake_story(site: Path, endings: list[dict] | None) -> None:
+    """a minimal story.json under a scratch site/, for main()'s early exits"""
+    site.mkdir(parents=True, exist_ok=True)
+    (site / "story.json").write_text(
         json.dumps({"meta": {"endings": endings or []}}), encoding="utf-8"
     )
 
@@ -75,8 +75,8 @@ def test_main_says_run_the_generator_first(
 def test_main_reports_an_empty_endings_catalogue(
     tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake_story(tmp_path / "src", [])
-    monkeypatch.setattr(shots, "SRC", tmp_path / "src")
+    fake_story(tmp_path / "site", [])
+    monkeypatch.setattr(shots, "SRC", tmp_path / "site")
     assert shots.main() == 1
     assert "no catalogue endings" in capsys.readouterr().out
 
@@ -84,8 +84,8 @@ def test_main_reports_an_empty_endings_catalogue(
 def test_main_refuses_without_a_browser(
     tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake_story(tmp_path / "src", [{"id": "end"}])
-    monkeypatch.setattr(shots, "SRC", tmp_path / "src")
+    fake_story(tmp_path / "site", [{"id": "end"}])
+    monkeypatch.setattr(shots, "SRC", tmp_path / "site")
     monkeypatch.setenv("CHROME", "/definitely/not/a/browser")
     assert shots.main() == 1
     assert "set CHROME=" in capsys.readouterr().out

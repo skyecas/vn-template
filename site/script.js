@@ -5719,11 +5719,11 @@ async function initStory() {
 
         const res = await fetch("story.json");
         if (!res.ok) {
-            throw new Error(`story.json returned ${res.status} - run python3 src/generate_story.py first`);
+            throw new Error(`story.json returned ${res.status} - run python3 tools/generate_story.py first`);
         }
         storyData = await res.json();
         if (storyData.version !== 2 || !storyData.nodes) {
-            throw new Error("story.json is not version 2 - run python3 src/generate_story.py first");
+            throw new Error("story.json is not version 2 - run python3 tools/generate_story.py first");
         }
 
         const state = loadStateFromURL();

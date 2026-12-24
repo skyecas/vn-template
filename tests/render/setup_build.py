@@ -60,10 +60,10 @@ def main() -> int:
         (BUILD / rel).write_text(text, encoding="utf-8")
 
     # media assets the fixtures reference
-    images = BUILD / "src/images"
+    images = BUILD / "site/images"
     images.mkdir(exist_ok=True)
     (images / "room.png").write_bytes(PNG_1PX)
-    audio = BUILD / "src/audio"
+    audio = BUILD / "site/audio"
     audio.mkdir(exist_ok=True)
     (audio / "theme.wav").write_bytes(silent_wav())
     (audio / "door.wav").write_bytes(silent_wav())
@@ -73,7 +73,7 @@ def main() -> int:
     for name in ("intro.md", "intro-about.md"):
         (BUILD / "story" / name).unlink()
 
-    page = BUILD / "src/index.html"
+    page = BUILD / "site/index.html"
     html = page.read_text(encoding="utf-8")
     html = html.replace(
         "<body>\n",
@@ -83,7 +83,7 @@ def main() -> int:
     page.write_text(html, encoding="utf-8")
 
     subprocess.run(
-        [sys.executable, "src/generate_story.py", "--graph"], cwd=BUILD, check=True
+        [sys.executable, "tools/generate_story.py", "--graph"], cwd=BUILD, check=True
     )
     print(f"built {BUILD}")
     return 0

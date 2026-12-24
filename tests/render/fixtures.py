@@ -130,7 +130,7 @@ choices:
 
 # Who is on stage
 
-A sprite is a named picture in `src/sprites/`; `/show` drops one into a slot and the stage holds it while the prose talks
+A sprite is a named picture in `site/sprites/`; `/show` drops one into a slot and the stage holds it while the prose talks
 
 /show guide@left
 
