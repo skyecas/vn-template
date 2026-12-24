@@ -512,8 +512,9 @@ def main() -> int:
                 failures += 1
             else:
                 warnings += 1
-            if diagnostics or graph:
-                # records feed --diagnostics' JSON and --graph's badges
+            if diagnostics or graph or report:
+                # records feed --diagnostics' JSON, --graph's badges and
+                # --report's Problems table
                 if value:
                     records.extend(diagnostic_records(check, value, parts))
                 else:
@@ -581,6 +582,8 @@ def main() -> int:
             written = write_report(
                 parts,
                 result,
+                records,
+                check_count,
                 suppressions=[
                     (suppression, index in fired)
                     for index, suppression in enumerate(SUPPRESSIONS)

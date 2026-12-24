@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import re
+from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -1536,6 +1537,42 @@ def unreachable_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:
         if path.next and path.next in parts:
             stack.extend(parts[path.next].variants)
     return [node for node in every_node if node.pathname not in visited]
+
+
+def shortest_paths(parts: dict[str, NodeIR]) -> dict[str, int]:
+    """choice-hops from a start to every statically reachable node (4.2)
+
+    The same edge set as `unreachable_nodes` (choices plus `next`,
+    conditions ignored, ends never expanded), but breadth-first so each
+    node's value is its shortest path; `--report` reads it as ending
+    difficulty and for the reachability table's static column.
+    """
+    starts = starting_nodes(parts)
+    if not starts:
+        return {}
+
+    distance: dict[str, int] = {}
+    queue: deque[VariantIR] = deque()
+    for variant in starts:
+        if variant.pathname not in distance:
+            distance[variant.pathname] = 0
+            queue.append(variant)
+    while queue:
+        node = queue.popleft()
+        path = parts[node.pathname]
+        if path.is_end:
+            continue
+        step = distance[node.pathname] + 1
+        targets = [
+            target for choice in all_choices(node) for target in choice_edges(choice)
+        ]
+        if path.next:
+            targets.append(path.next)
+        for target in targets:
+            if target in parts and target not in distance:
+                distance[target] = step
+                queue.extend(parts[target].variants)
+    return distance
 
 
 def looping_nodes(parts: dict[str, NodeIR]) -> list[list[VariantIR]]:

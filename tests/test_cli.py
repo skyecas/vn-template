@@ -94,7 +94,10 @@ def test_report_covers_every_section_it_advertises(build) -> None:
     assert "Wrote site/report.html" in out
     page = (box / "site/report.html").read_text(encoding="utf-8")
     for heading in (
+        "Problems",
         "Simulation",
+        "Reachability",
+        "Ending difficulty",
         "Branch heat",
         "Reading time",
         "Asset weight per route",
@@ -102,6 +105,11 @@ def test_report_covers_every_section_it_advertises(build) -> None:
         "Locked choices",
     ):
         assert heading in page, heading
+    # the verdict leads: checks pass, warning hits, walk outcomes
+    assert re.search(r"\d+/75 checks pass", page), "the verdict line is missing"
+    assert "warning hits" in page and "hit a dead end" in page
+    # every baseline check hit lands in Problems, contrast included
+    assert "contrast" in page and "story/colour-test.md" in page
     # the example-state solver never gives up on a lockable condition (4.2)
     assert "(no static example)" not in page
 

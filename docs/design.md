@@ -1015,7 +1015,7 @@ Final count lands in the README at implementation time.
 | `--sim N` | seeded random walks over the compiled artifact: unreached nodes, ending distribution, dead-end walks, choice pick heat |
 | `--dot` | `story.dot` (Graphviz) + `story.mmd` (Mermaid): node graph with choice edges, `next` edges dashed, end nodes boxed |
 | `--graph` | `site/graph.html`: the `--dot` graph as one self-contained page - force layout, wheel zoom, drag to pan the canvas and to rearrange a node, a filter box that dims everything but a match, click a node for its source `file:line`, its first lines and its warnings, and a warning badge on every node a check hit (records from the same mapping `--diagnostics` emits) |
-| `--report` | `report.html`: sim stats, branch heat, **asset weight per route**, reading time, set-but-never-read, contrast failures, for every unsatisfiable/locked condition an **example state that would unlock it**, and every `lock:`-ed choice with the reason it shows (4.4); with any `// lint: ignore` present it also carries a Suppressions table (file, line, check, reason, fired) |
+| `--report` | `report.html`, the author's diagnostic dashboard: a **verdict line** first (checks passing, warning and error hits, walk outcomes), then **Problems** - every check hit with its check, severity, `file:line` and message, the same records `--diagnostics` serialises and `--graph` badges - **Simulation** (ending shares, dead-end walks carrying their cause, the last pick and the path that entered them, capped walks that hit the step limit, funnels taking 20%+ of walks), **Reachability** (the static `unreachable_nodes` verdict beside the sim's sample for every node no walk found), **Ending difficulty** (shortest choice-path from a start beside each ending's share), then branch heat, reading time, **asset weight per route**, set-but-never-read, for every unsatisfiable/locked condition an **example state that would unlock it**, and every `lock:`-ed choice with the reason it shows (4.4); with any `// lint: ignore` present it also carries a Suppressions table (file, line, check, reason, fired) |
 | `tools/play.py` | interactive terminal player over the same artifact: numbered choices, `back`, `state`, `save`/`load`; shares the simulator with `--sim` |
 | `--watch` | file watcher -> rebuild -> live-reload: a small built-in server serves `site/` with an injected reload socket, so the open browser refreshes on every change |
 | `--github` | `::error file=...,line=...::` / `::warning ...::` annotations for inline PR display (one per failing part, or per line for a located message) |
@@ -1062,6 +1062,14 @@ Tool notes:
   membership and length, thread progress, the `unlocks` a gate reads, and
   linear arithmetic solved to its boundary value (4.16) - while never-true
   conditions are the `satisfiability` errors, not examples
+- The report's diagnostics reuse the build's own data: Problems is the
+  `records` list `--diagnostics` serialises (so the page, an editor and a
+  CI annotation cannot disagree), the static Reachability column is
+  `unreachable_nodes` and Ending difficulty is a breadth-first
+  `shortest_paths` over the same edges (conditions ignored, ends never
+  expanded); dead-end rows carry the simulator's first walk per stuck node
+  (cause, last pick, path tail) and capped walks count the walks that hit
+  `max_steps`, loop evidence beside `escapable_looping_nodes`
 - `--github` runs with the checks and prints one annotation per failing part
   or located line, `::error` for required checks and `::warning` otherwise,
   keyed to the IR `(file, line)` (a located message carries its own); results

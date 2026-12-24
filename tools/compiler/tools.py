@@ -8,6 +8,7 @@ import math
 import subprocess
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,10 +21,11 @@ from .checks import (
     _part_writes,
     _settable_names,
     all_choices,
-    contrast,
     iter_conds,
     label_reads,
     part_var_names,
+    shortest_paths,
+    unreachable_nodes,
     variant_conds,
 )
 from .ir import NodeIR, Suppression
@@ -633,20 +635,59 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
 def write_report(
     parts: dict[str, NodeIR],
     result: dict[str, Any],
+    records: list[dict[str, Any]],
+    total_checks: int,
     suppressions: list[tuple[Suppression, bool]] | None = None,
 ) -> Path:
-    """report.html: sim, heat, assets, reading time, dead names, contrast,
-    unlock examples, suppressions (design 4.2)"""
+    """report.html: verdict, problems, sim flow, reachability, ending
+    difficulty, heat, assets, reading time, dead names, unlock examples,
+    suppressions (design 4.2)"""
     from simulator import story
 
     walks = result["walks"]
     endings = result["endings"]
     stuck = result["stuck"]
+    stuck_detail: dict[str, tuple[str, str | None, list[str]]] = result["stuck_detail"]
+    capped_at: Counter[str] = result["capped_at"]
     heat = result["heat"]
     reached: set[str] = result["reached"]
     routes: dict[str, list[str]] = result["routes"]
 
     sections: list[str] = []
+
+    # -- verdict: the answer before the data ------------------------------
+    failing = len({record["check"] for record in records})
+    warn_hits = sum(1 for record in records if record["severity"] == "warning")
+    dead = sum(stuck.values())
+    done = sum(endings.values())
+    verdict = (
+        f"{total_checks - failing}/{total_checks} checks pass - "
+        f"{failing} failing ({warn_hits} warning hits, "
+        f"{len(records) - warn_hits} error hits); "
+        f"{walks} walks: {done} reached an ending ({len(endings)} distinct), "
+        f"{dead} hit a dead end, {sum(capped_at.values())} capped"
+    )
+    sections.append(f'<p class="verdict">{html.escape(verdict)}</p>')
+
+    # -- problems: every hit the checks produced, one row each ------------
+    sections.append("<h2>Problems</h2>")
+    problem_rows = [
+        [
+            record["check"],
+            record["severity"],
+            (
+                f"{record['file']}:{record['line']}"
+                if record["file"] and record["line"]
+                else record["file"] or "-"
+            ),
+            record["message"].removeprefix(f"{record['check']}: "),
+        ]
+        for record in sorted(
+            records,
+            key=lambda r: (r["check"], r["file"], r["line"] or 0),
+        )
+    ]
+    sections.append(_table(["check", "severity", "where", "problem"], problem_rows))
 
     # -- simulation --------------------------------------------------------
     sim_rows = [
@@ -656,16 +697,93 @@ def write_report(
     sections.append(f"<h2>Simulation ({walks} walks)</h2>")
     sections.append(_table(["ending", "walks", "share"], sim_rows))
     if stuck:
+        detail_rows = []
+        for node_id, count in stuck.most_common():
+            cause, pick, tail = stuck_detail.get(node_id, ("", None, []))
+            detail_rows.append([node_id, count, cause, pick or "-", " -> ".join(tail)])
         sections.append(
             "<h3>Dead-end walks</h3>"
             + _table(
-                ["node", "walks"],
-                [[node_id, count] for node_id, count in stuck.most_common()],
+                ["node", "walks", "cause", "last pick", "entered via"],
+                detail_rows,
             )
         )
-    unreached = [node_id for node_id in story["nodes"] if node_id not in reached]
+    if capped_at:
+        sections.append(
+            "<h3>Capped walks</h3>"
+            + _table(
+                ["node", "walks"],
+                [[node_id, count] for node_id, count in capped_at.most_common()],
+            )
+        )
+    funnels = [
+        (node_id, count, "ending")
+        for node_id, count in endings.most_common()
+        if count / walks >= 0.2
+    ] + [
+        (node_id, count, "dead end")
+        for node_id, count in stuck.most_common()
+        if count / walks >= 0.2
+    ]
+    if funnels:
+        sections.append(
+            "<h3>Funnels (20%+ of walks)</h3>"
+            + _table(
+                ["node", "kind", "walks", "share"],
+                [
+                    [node_id, kind, count, f"{count / walks:.1%}"]
+                    for node_id, count, kind in funnels
+                ],
+            )
+        )
+
+    # -- reachability: the static verdict beside the sim's sample ----------
+    sections.append("<h2>Reachability</h2>")
+    unreach = {node.pathname for node in unreachable_nodes(parts)}
+    reach_rows = []
+    for node_id in sorted(story["nodes"]):
+        if node_id in reached:
+            continue
+        if node_id in unreach:
+            verdict = "never reachable from a start"
+            static = "unreachable"
+        elif story["nodes"][node_id].get("end"):
+            verdict = f"ending, not found in {walks} walks"
+            static = "reachable"
+        else:
+            verdict = f"reachable, rare in {walks} walks"
+            static = "reachable"
+        reach_rows.append([node_id, static, 0, verdict])
+    sections.append(_table(["node", "static", "walks", "verdict"], reach_rows))
+
+    # -- ending difficulty: how far each ending sits from a start ----------
+    distances = shortest_paths(parts)
+    diff_rows = []
+    for node_id, node in sorted(parts.items()):
+        if not node.is_end:
+            continue
+        distance = distances.get(node_id)
+        count = endings.get(node_id, 0)
+        diff_rows.append(
+            [
+                node_id,
+                "unreachable" if distance is None else distance,
+                count,
+                f"{count / walks:.1%}",
+            ]
+        )
+    diff_rows.sort(
+        key=lambda row: (
+            row[1] == "unreachable",
+            row[1] if isinstance(row[1], int) else 0,
+        )
+    )
+    sections.append("<h2>Ending difficulty</h2>")
     sections.append(
-        "<h3>Unreached nodes</h3>" + _table(["node"], [[node] for node in unreached])
+        _table(
+            ["ending", "choices from a start", "walks", "share"],
+            diff_rows,
+        )
     )
 
     # -- branch heat -------------------------------------------------------
@@ -731,11 +849,6 @@ def write_report(
     sections.append("<h2>Set but never read</h2>")
     sections.append(_table(["part", "names"], _dead_name_rows(parts)))
 
-    # -- contrast ----------------------------------------------------------
-    failures = contrast(parts)
-    sections.append("<h2>Contrast failures (WCAG AA)</h2>")
-    sections.append(_table(["failure"], [[hit] for hit in failures]))
-
     # -- unlock examples ---------------------------------------------------
     sections.append("<h2>Locked conditions and example states</h2>")
     sections.append(
@@ -778,6 +891,9 @@ def write_report(
          padding: 0 1rem; color: #222; background: #fafafa; }}
   h1 {{ border-bottom: 2px solid #444; }}
   h2 {{ margin-top: 2rem; border-bottom: 1px solid #ccc; }}
+  .verdict {{ font-size: 16px; font-weight: 600; color: #234;
+              background: #eef3f8; border: 1px solid #ccd;
+              border-radius: 4px; padding: .6rem .8rem; }}
   table {{ border-collapse: collapse; width: 100%; margin: .5rem 0; }}
   th, td {{ border: 1px solid #ddd; padding: .35rem .6rem; text-align: left;
            vertical-align: top; font-size: 14px; }}

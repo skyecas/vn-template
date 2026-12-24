@@ -107,11 +107,14 @@ edges carry their labels, `next` edges are dashed, calls are bold, returns dotte
 "return to caller" node, and end nodes are boxed. `--graph` writes `site/graph.html`: the same
 graph as one self-contained interactive page - wheel zoom, drag to pan or to rearrange a node, a
 filter box that dims everything but a match, click a node for its source `file:line` and first
-lines, and a warning badge on every node a check hit. `--report` writes `site/report.html`, a static
-page with the simulation outcome shares, branch heat (how often each choice was picked), reading
-time at 200 wpm, asset weight per simulated route, variables set but never read, contrast
-failures, every condition that is locked at the start with an example state that unlocks it, and
-every `lock:`-ed choice with the reason it shows; combine with `--sim N` to change the walk count. `--github` prints one annotation per failing
+lines, and a warning badge on every node a check hit. `--report` writes `site/report.html`, the
+author's diagnostic dashboard: a verdict line (checks passing, warning hits, walk outcomes),
+every check hit with its `file:line` under Problems, simulation shares with dead-end causes and
+funnels, a static-versus-sim reachability table, each ending's shortest path from a start beside
+its share, branch heat (how often each choice was picked), reading time at 200 wpm, asset weight
+per simulated route, variables set but never read, every condition that is locked at the start
+with an example state that unlocks it, and every `lock:`-ed choice with the reason it shows;
+combine with `--sim N` to change the walk count. `--github` prints one annotation per failing
 part or located line, keyed to the source file and line, so CI (and the GitHub files view) shows exactly where
 each failure lives. `--watch [port]` (default 8000) serves `site/` with automatic rebuilds on
 changes to `story/`, `config.yaml` or `site/named_colours`, pushes a live reload over SSE when

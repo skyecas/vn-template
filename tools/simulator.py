@@ -1621,12 +1621,16 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
     heat: Counter[tuple[str, str]] = Counter()
     reached: set[str] = set()
     routes: dict[str, list[str]] = {}
+    # first walk per stuck node: (cause, the pick that got it there, path tail)
+    stuck_detail: dict[str, tuple[str, str | None, list[str]]] = {}
+    capped_at: Counter[str] = Counter()
     log: list[list[dict[str, Any]]] = []
     capped = 0
 
     for walk in range(walks):
         rng = random.Random(walk)  # the walker's own dice, not the story's
         actions: list[dict[str, Any]] = []
+        last_pick: str | None = None
         start_action: dict[str, Any] = {
             "type": "start",
             "node": starts[int(rng.random() * len(starts))],
@@ -1636,14 +1640,14 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
             actions.append(start_action)
         state, _ = apply_transition(empty_state(), start_action)
         reached.add(state["path"][-1])
-        outcome: tuple[str, str] | None = None
+        outcome: tuple[str, str, str] | None = None
         passed: set[int] = set()  # blocks passed with nothing visible (1.3)
         passed_step = len(state["path"])
         for _ in range(max_steps):
             node_id = state["path"][-1]
             node = story["nodes"].get(node_id)
             if node is None:
-                outcome = ("stuck", node_id)
+                outcome = ("stuck", node_id, "the link points at a missing node")
                 break
             variant = node_variant(node, state["variants"][-1])
 
@@ -1656,18 +1660,19 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
             if inline_pick is not None:
                 b, c = inline_pick
                 inline_action: dict[str, Any] = {"type": "inline", "b": b, "c": c}
+                last_pick = block_label(variant, b, c)
                 if record:
                     actions.append(inline_action)
                 state, steps = apply_transition(state, inline_action)
                 if not steps:
-                    outcome = ("stuck", node_id)
+                    outcome = ("stuck", node_id, "the inline pick went nowhere")
                     break
                 heat[(node_id, block_label(variant, b, c))] += 1
                 reached.add(state["path"][-1])
                 continue
 
             if node.get("end") and not state["call"]:
-                outcome = ("end", node_id)
+                outcome = ("end", node_id, "")
                 break
 
             visible = visible_choices(
@@ -1678,10 +1683,12 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
             ]
             if live_next(state, node):
                 action: dict[str, Any] = {"type": "advance"}
+                last_pick = None
             elif node.get("end") and state["call"]:
                 action = {"type": "advance"}  # the pop (design 1.9)
+                last_pick = None
             elif not visible:
-                outcome = ("stuck", node_id)
+                outcome = ("stuck", node_id, "no visible choices")
                 break
             elif real:
                 # buttons: every visible choice (fallbacks show while any
@@ -1691,27 +1698,33 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
                 _, choice = visible[index]
                 heat[(node_id, choice["label"])] += 1
                 action = {"type": "choice", "index": index}
+                last_pick = choice["label"]
                 if choice.get("timeoutTo") and rng.random() < 0.5:
                     action["timeout"] = True
             else:
                 action = {"type": "advance"}  # only fallbacks: first is taken
+                last_pick = None
             if record:
                 actions.append(action)
             state, steps = apply_transition(state, action)
             if not steps:
-                outcome = ("stuck", node_id)
+                outcome = ("stuck", node_id, "the transition went nowhere")
                 break
             reached.add(state["path"][-1])
         else:
             capped += 1
+            capped_at[state["path"][-1]] += 1
         if outcome:
-            kind, node_id = outcome
+            kind, node_id, cause = outcome
             if kind == "end":
                 endings[node_id] += 1
                 routes.setdefault(node_id, list(state["path"]))
             else:
                 stuck[node_id] += 1
                 routes.setdefault(f"stuck:{node_id}", list(state["path"]))
+                stuck_detail.setdefault(
+                    node_id, (cause, last_pick, list(state["path"][-4:]))
+                )
         if record:
             log.append(actions)
 
@@ -1720,6 +1733,8 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
         "max_steps": max_steps,
         "endings": endings,
         "stuck": stuck,
+        "stuck_detail": stuck_detail,
+        "capped_at": capped_at,
         "heat": heat,
         "reached": reached,
         "capped": capped,
