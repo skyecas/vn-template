@@ -874,6 +874,12 @@ field emits as (2.1, 2.5).
   assembled from their files (includes and storylets), every check as it
   runs - each line tagged with its stage; `-d`, `-debug` and `-DEBUG`
   still trace all three
+- Argv: `--help` / `-h` prints the flag list and exits 0; any other
+  unrecognised token fails before the build with `unknown flag: <token>`
+  (or `unexpected argument:` for a bare word), so a typo never builds
+  without its flag. The walk is sequential and consumes each value flag's
+  argument as it goes, so stage flags and `--sim 200 --strict` still read
+  clean; a missing value keeps its own per-flag message
 - `--github`: emit `::error file=...,line=...::` annotations for PR inline display
 
 ## 4. Validation and tooling

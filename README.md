@@ -27,6 +27,7 @@ python3 tools/generate_story.py --strict             # warnings fail the build t
 python3 tools/generate_story.py --diagnostics        # one JSON array of hits for editors
 python3 tools/generate_story.py --preview include-test  # print a deep link that boots at a node
 python3 tools/generate_story.py --graph              # interactive story graph (site/graph.html)
+python3 tools/generate_story.py --help               # list every flag
 python3 tools/shots.py                     # re-screenshot the endings gallery
 python3 tools/play.py                       # play it in the terminal
 ```

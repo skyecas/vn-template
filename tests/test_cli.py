@@ -282,3 +282,55 @@ def test_stage_flags_narrow_the_trace_to_one_stage(build) -> None:
     assert wide.returncode == 0, wide.stdout[-2000:] + wide.stderr
     for stage in ("lex", "parse", "check"):
         assert f" - [{stage}] " in wide.stdout, f"-d missed the {stage} trace"
+
+
+def test_help_lists_every_flag(tmp_path: Path) -> None:
+    # design 3.3: --help and -h print the flag list and exit 0
+    box = make_sandbox(tmp_path)
+    for flag in ("--help", "-h"):
+        proc = run(box, flag)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "usage: python3 tools/generate_story.py" in proc.stdout
+        for known in ("--sim", "--report", "--watch", "--strict", "-lex"):
+            assert known in proc.stdout, f"{flag} omitted {known}"
+
+
+def test_an_unknown_flag_fails_before_the_build(tmp_path: Path) -> None:
+    # design 3.3: a typo never silently builds without its flag
+    box = make_sandbox(tmp_path)
+
+    typo = run(box, "--reprot")
+    assert typo.returncode == 1
+    assert "unknown flag: --reprot" in typo.stdout
+    assert "Searching for story parts" not in typo.stdout, "the build ran anyway"
+
+    stray = run(box, "story.md")
+    assert stray.returncode == 1
+    assert "unexpected argument: story.md" in stray.stdout
+
+    # a value flag's argument is not a flag: these still parse clean
+    for ok in (["--sim", "5"], ["-lex"]):
+        proc = run(box, *ok)
+        assert proc.returncode == 0, f"{ok}: {proc.stdout[-2000:]}"
+        assert "unknown flag" not in proc.stdout
+
+
+def test_bad_token_walks_flag_values() -> None:
+    # the sequential walk (--watch is a server, so its parse is unit-tested)
+    from generate_story import _bad_token
+
+    for ok in (
+        [],
+        ["--sim", "200", "--strict"],
+        ["--diff", "old.json", "--report"],
+        ["--preview", "menu", "x=1", "--github"],
+        ["--preview", "menu"],
+        ["--watch", "9000"],
+        ["--watch", "--strict"],
+        ["-lex", "-parse"],
+        ["-d", "--diagnostics"],
+    ):
+        assert _bad_token(ok) is None, ok
+    assert _bad_token(["--reprot"]) == "unknown flag: --reprot"
+    assert _bad_token(["--sim", "--strict"]) is None  # the flag's own error
+    assert _bad_token(["stray"]) == "unexpected argument: stray"

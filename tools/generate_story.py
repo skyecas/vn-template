@@ -92,6 +92,8 @@ from compiler.emit import generate_json
 from compiler.ir import all_nodes
 from compiler.load import SUPPRESSIONS, find_parts
 from compiler.report import (
+    STAGE_FLAGS,
+    WIDE_FLAGS,
     StoryCheck,
     annotate_github,
     apply_suppressions,
@@ -140,7 +142,87 @@ def _parse_assignments(text: str) -> dict[str, object]:
     return vars
 
 
+# --help and unknown flags (design 3.3): one sequential pass over argv so a
+# typo fails before the build instead of silently building without its flag
+USAGE = """usage: python3 tools/generate_story.py [flags]
+
+build:
+  (none)                check story/ and write site/story.json
+  --strict              warnings fail the build too
+  --github              ::error/::warning annotations for CI
+  --diagnostics         one JSON array of hits for editors
+  --translations        write site/translations/messages.pot
+  --check-translations  per-language report over site/translations/*.po
+
+analysis:
+  --sim N               seeded random walks over the story
+  --report              write site/report.html (runs a 200-walk sim)
+  --dot                 write site/story.dot and site/story.mmd
+  --graph               interactive story graph (site/graph.html)
+  --diff PATH           report changes since an older story.json
+  --preview NODE [k=v]  print a deep link that boots at NODE
+  --watch [PORT]        rebuild + live-reload dev server (default 8000)
+
+trace:
+  -lex -parse -check    narrow the trace to one build stage
+  -d -debug -DEBUG      wide trace
+"""
+
+_BOOL_FLAGS = {
+    "--github",
+    "--dot",
+    "--graph",
+    "--report",
+    "--translations",
+    "--check-translations",
+    "--strict",
+    "--diagnostics",
+}
+
+
+def _bad_token(argv: list[str]) -> str | None:
+    """the first token argv cannot parse, or None when it parses clean
+
+    Sequential, because a value flag's argument is not a flag: the walk
+    consumes values as it goes, so `--sim 200 --strict` reads clean while
+    `--reprot` and a bare stray word both fail fast. A value that starts
+    with `-` is left for the flag's own handler, which reports the missing
+    value with its own message.
+    """
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        index += 1
+        if arg in _BOOL_FLAGS or arg in STAGE_FLAGS or arg in WIDE_FLAGS:
+            continue
+        if arg in ("--sim", "--diff", "--preview"):
+            if index < len(argv) and not argv[index].startswith("-"):
+                index += 1
+            if (
+                arg == "--preview"
+                and index < len(argv)
+                and not argv[index].startswith("-")
+            ):
+                index += 1  # optional k=v assignments
+            continue
+        if arg == "--watch":
+            if index < len(argv) and argv[index].isdigit():
+                index += 1  # optional port
+            continue
+        if arg.startswith("-"):
+            return f"unknown flag: {arg}"
+        return f"unexpected argument: {arg}"
+    return None
+
+
 def main() -> int:
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print(USAGE)
+        return 0
+    if bad := _bad_token(sys.argv[1:]):
+        failure(bad)
+        print("run with --help for the flag list")
+        return 1
     sim_walks = 0
     github = "--github" in sys.argv
     dot = "--dot" in sys.argv
