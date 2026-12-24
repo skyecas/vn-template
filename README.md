@@ -6,6 +6,8 @@ a small template for web based choice engine stories
 - [Using the template](#using-the-template)
 - [Story files](#story-files)
   - [Frontmatter keys](#frontmatter-keys)
+    - [Choices](#choices)
+    - [Shared menus](#shared-menus)
   - [Inline choices and anchors](#inline-choices-and-anchors)
   - [Weave (threads and gathers)](#weave-threads-and-gathers)
   - [Includes and macros](#includes-and-macros)
