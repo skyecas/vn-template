@@ -387,6 +387,13 @@ number is needed later fails `expression`.
 | `/journal <text>` | files the line into the reader's journal panel; draws nothing (4.26) |
 | `/ambience <file>` / `/ambience none` | loop `site/audio/<file>` as a sound bed under the music until changed or cleared (4.24) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
+| `/send [text]` | resolve the typing indicator above into a sent message (4.39) |
+| `/edit <text>` | replace the nearest sent message's text, tagged `(edited)` (4.39) |
+| `/delete [text]` | tombstone the nearest message; no text is the fixed chrome line (4.39) |
+| `/react [<name>]<emoji>` | reaction chip on the nearest sent message (4.39) |
+| `/reply [<anchor>]` | make the nearest message a reply quoting the named message (4.39) |
+| `/target <anchor>` | point later events at that anchored message instead of the nearest (4.39) |
+| `/message-deleted <name> [text]` | draw a tombstone bubble directly, with no message above it (4.39) |
 | `/choices` ... `/endchoices` | inline choice block (1.3); YAML choice list between the markers, with an optional `then` thread per continue choice |
 | `[...]` | echo the choice-response in brackets (4.4); only as the whole line - anywhere else it is literal text |
 
@@ -916,9 +923,10 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `delayed_effects` | error | a `/after` or frontmatter `after:` delay of 0 turns, or an `in:` that is not an integer (4.15) |
 | `expression` | error | a name used in arithmetic that the story writes as a string, a bool or a list, at a condition site or inside an effect's expression (4.16) |
 | `prose_lint` | error | a repeated word ("many many") or a double space inside a prose line; marker, blank and comment lines are not prose |
+| `message_events` | error | message events out of order: a `/send` over a sent message, an `/edit`, `/edited` or `/react` on anything but a sent one, a `/delete` with nothing to delete, a `/reply` with nothing earlier to quote, a `/target` naming no message (4.39) |
 
-The registry holds **75 checks** today - the generator prints each one as
-`index/75` against that list, and the README's Checks line says the same.
+The registry holds **76 checks** today - the generator prints each one as
+`index/76` against that list, and the README's Checks line says the same.
 Every per-wave count written elsewhere here (`64` at P7, `66` through P11)
 is that wave's total, not today's.
 
@@ -3889,6 +3897,189 @@ All nine optional entries went, plus what the inbound graph forced:
   prose, both preserved
 
 **Numbering:** this wave takes 1.12 and 4.32 through 4.38.
+
+### 4.39 Messaging lifecycle - edits, deletes, replies and reactions
+
+`/message` draws a bubble and `/message-unsent` draws a faded one, but a
+bubble is immutable once it lands: nothing ever sends, edits, deletes,
+quotes or reacts to it. This wave gives the thread the verbs a real
+messaging app has, as markers that act on a message in the thread - the
+nearest one by default, a named older one under `/target` - plus a
+picture in a bubble. Presentation and validation only - no frontmatter,
+no config keys, no CLI flags, and no new IR token kinds: everything
+rides the existing `mk` records and literal tokens.
+
+**Numbering:** this wave takes 4.39.
+
+#### Syntax
+
+Line markers, alone on their line, acting on the nearest preceding
+message the same node drew (or the one a `/target` names):
+
+| Marker | Meaning |
+|---|---|
+| `/send [text]` | resolve the typing indicator above into a sent message; `text` fills an indicator that had nothing to show |
+| `/edit <text>` | replace the nearest sent message's text and tag it `(edited)` |
+| `/delete [text]` | tombstone the nearest message; `text` is the tombstone the reader sees in place of the fixed line. An unsent message never went out, so it vanishes instead (text with it is an error) |
+| `/react [<name>]<emoji>` | reaction chip on the nearest sent message: the emoji plus the reactor's name. `name` defaults to the part's pov |
+| `/reply [<anchor>]` | the nearest message becomes a reply: a quote of the anchored message sits at the top of its bubble, or of the message before it when no anchor is named |
+| `/target <anchor>` | point every later event at the message that `/anchor` named instead of the nearest one, until the next line draws a message |
+| `/message-deleted <name> [text]` | draw a tombstone attributed to `name` directly, no message above it needed - the flashback form |
+
+Inline, on the message line itself:
+
+- `/image <file>` attaches `site/images/<file>` to the bubble and the
+  rest of the line is its caption; it rides a `/message` line to pick the
+  sender, or speaks as the part's pov (or the line's `/pov`) alone
+- `/edited` tags the line `(edited)` without touching its text; alone on
+  its line it tags the nearest message instead
+
+Everything after `/send`, `/edit` and `/delete`, everything after a
+`/message-deleted` name, and everything after an `/image` file, is
+ordinary prose: inline markup, `{subs}` and the translation table work
+on it exactly as on a `/note` line - the payload rides literal tokens
+beside the marker (4.26). The two chrome strings are engine constants
+rather than msgids: `(edited)` and `This message was deleted`; only an
+author's own `/delete <text>` or `/message-deleted <name> <text>` reaches
+`messages.pot`.
+
+A reaction takes one or two fields - a lone emoji, or a `[\w-]+` reactor
+then the emoji: `/react 👍` and `/react Alice 👍` parse, and anything
+else (a lone name, a name after the emoji, a third field) fails the
+build at lex with its line, the way a malformed effect does.
+
+#### State machine and targeting
+
+One life per message, walked by the new `message_events` check over the
+source lines of each variant:
+
+```
+(none) --/message, /image--> sent --/edit--> sent (edited)
+(none) --/message-unsent--> unsent --/send--> sent
+(none) --/message-deleted--> deleted        (terminal)
+unsent, sent --/delete--> deleted, or vanish when unsent
+```
+
+- Events address the nearest preceding message of the same node's draw;
+  prose, notes and sheets in between never move the target. An `/anchor`
+  right after a message names it, and a `/target <anchor>` line points
+  every later event at that named message until the next line draws a
+  message, which re-centres events on itself; a `/reply`'s own anchor
+  picks what its quote shows, not what the reply acts on
+- `message_events` (error) rejects: a `/send` with no indicator above it
+  or one that already sent, an indicator with neither draft text nor
+  `/send` text, `/edit`, `/edited` or `/react` on anything but a sent
+  message (`/edited` riding its own message line is that message's
+  property, not an event), a `/delete` with no message, on a tombstone,
+  or carrying text for an unsent one, a `/reply` with nothing earlier to
+  quote, and a `/target` whose anchor drew no message. While a target
+  stands every event resolves against the message it names rather than
+  the nearest, so the check tracks that message's state beside the
+  nearest one's. It walks `/if` branches and `/choices` threads from the
+  state at their entry and merges at their end, so branches that
+  disagree - on a state, or on which message a target names - leave it
+  unknown and later events stay unflagged until a fresh message
+  re-establishes it
+- `anchor_unknown` grows with it: the `at` a `/reply` or `/target` names
+  is a choice's `at` as far as it is concerned - checked against the same
+  variant rather than a jump's target - so a typo'd anchor still fails
+  the build
+- At runtime an event whose message never drew (display landed past it, a
+  branch hid it) does nothing, and a `/target` or `/reply` whose anchor
+  named no message leaves the default target in place
+
+#### Rendering
+
+- Every bubble carries its author in a `data-pov` attribute, so events
+  can restyle and quote without re-deriving it; the nearest message and
+  the one before it live on the render context (they survive prose lines,
+  which only end the merge run), each `/anchor` records the message drawn
+  immediately before it, and a `/target` parks what its anchor named on
+  the context as the event target until a message line clears it
+- `/send` resolves in place: the `unsent` class and its faded
+  background go, the pov colour and the readability check come back (the
+  CSS transition carries the swap), the draft text stays or the payload
+  fills a bare indicator, and the dots end with the class
+- `/edit` rewrites the bubble's caption, drops any old tag and appends
+  the fixed `(edited)` line - small, muted, right-aligned under the text;
+  an image bubble edited gains the caption under its picture
+- `/delete` on a sent message replaces the bubble's content with the
+  tombstone (payload or the fixed line) behind a `deleted` class that
+  drops the pov colour to a neutral surface; on an unsent one the bubble
+  leaves the flow entirely - the author line it introduced goes with it
+  and grouping falls back to the message above, so the next message
+  joins the run the indicator interrupted
+- `/reply` prepends a quote block: the quoted author's name in their pov
+  colour over the quoted text, snapshotted at reply time, so a later edit
+  or delete of the original never rewrites the quote
+- `/react` appends a chip row - emoji plus the reactor's name in their
+  pov colour - and the same emoji from the same reactor twice is one chip
+- `/image` puts an `<img>` above the caption inside the same bubble, so a
+  picture bubbles, merges and records like any other message
+- A message line stashes the history entry it pushed; every event
+  rewrites that entry's html from the live bubble, and a vanished
+  indicator empties its row (the row stays - the rollback snapshot under
+  it is what a jump restores). An open transcript re-renders after an
+  event
+- Events write no state, so rollback, saves, shared links and the parity
+  walks need nothing new: replay redraws the message and re-runs its
+  events, landing on the same html
+
+#### Compiler and tooling
+
+- `patterns.py` gains `SEND`, `EDIT`, `EDITED`, `DELETE`, `REPLY`,
+  `REACT`, `TARGET`, `MESSAGE_DELETED` and `IMAGE` patterns; all nine
+  join `STRIPPABLE_MARKERS`, so `unknown_markers` stays quiet. The lexer
+  gets whole-line branches beside `messageTitle` for the seven line
+  markers (payload as literal tokens beside the mk, the `/note` rule) and
+  two spans beside `/message` for `/image` and `/edited`; `/react`'s
+  fields parse in the lexer, so a malformed one fails there with its
+  line, the way a malformed effect does
+- The schema's `tokMk` learns `who` (reaction reactor) and `at` (the
+  anchor a `/reply` or `/target` names) and adds `send`, `edit`,
+  `delete`, `reply` and `target` to the no-`v` list - their payloads are
+  literal tokens - and `docs/ir.md`'s `mk` row names both keys
+- `message_events` joins the registry beside the message checks: the
+  registry holds **76 checks**, and 4.1's sentence, the README's Checks
+  line and `test_cli`'s verdict regex move with it. `missing_images`
+  learns to scan lines for `/image` the way `missing_sfx` scans for
+  `/sfx`, so a missing picture fails the build naming its line
+- The simulator draws what the browser draws: a marker that only acts on
+  a message already drawn adds no line of its own to a walk, a tombstone
+  line speaks as its `name` where pov colours are assigned, and no event
+  writes state, so the parity test gains no new asymmetry
+- `--translations` needs no edit: payloads already ride literal tokens
+  and `Messages.body` drops the empty key a payload-less marker makes
+
+#### Demo and docs
+
+- `story/messages-test.md` opens from the hub under Visuals and audio
+  ("How do I write a chat with edits and reactions") - the first page in
+  `story/` to use `/message` at all: an indicator that four incoming
+  messages pass before a `/target` and `/send` resolve it, a bare draft
+  resolved by a bare `/send`, a message edited into its `(edited)` tag,
+  a `/target` reaching back past replies to edit an older message, one
+  delete to the fixed tombstone and one to its own text, a `/reply`
+  quote, two reaction chips (named and default), a picture with a
+  caption, a pure indicator vanished by `/delete`, and two
+  `/message-deleted` flashback tombstones (fixed and custom)
+- README: `## Messaging` section under 20 non-empty lines, nine marker
+  table rows, the line-wide list grows by the seven line markers, TOC
+  regenerates at 50 entries
+- design 1.6's line-only table gains the seven rows; the inline pair is
+  documented here and in the README's table
+
+#### Ship shape
+
+- Baseline warnings stay four: no colour pair, no bad link, no `/set`
+  under an `/if` on the new page; a `choices_from` page joins the
+  escapable-loop set as one more of that same warning type
+- registry 76 in all three places (4.1, README, `test_cli`)
+- pytest green with new `message_events` cases, generator exit 0 with
+  the four baseline warnings, `static_test` and every driver mode
+  unchanged, `deno check site/script.js`
+- screenshot of the thread showing a quote, chips, an `(edited)` tag and
+  both tombstones
 
 ## 5. Feature phases
 
