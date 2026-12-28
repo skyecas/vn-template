@@ -4020,8 +4020,9 @@ drawn:   (none) --/message, /image--> sent --/edit--> sent (edited)
   re-establishes it
 - `/recap` samples from outside the walk - the session's saved thread -
   so it leaves the nearest-message state unknown exactly like a branch
-  merge, and its `n` parses at lex (`[1-9]\d*`, default 2): later
-  events stay unflagged until a fresh message re-establishes the target
+  merge, and its `n` parses at lex into `v` (`[1-9]\d*`, defaulting to
+  2 when bare): later events stay unflagged until a fresh message
+  re-establishes the target
 - `anchor_unknown` grows with it: the `at` a `/reply` or `/target` names
   is a choice's `at` as far as it is concerned - checked against the same
   variant rather than a jump's target - so a typo'd anchor still fails
@@ -4108,9 +4109,10 @@ drawn:   (none) --/message, /image--> sent --/edit--> sent (edited)
 - The schema's `tokMk` learns `who` (reaction reactor) and `at` (the
   anchor a `/reply` or `/target` names) and its no-`v` list becomes
   `letter`, `handwriting`, `note`, `aside`, `journal`, `edit`, `delete`,
-  `reply`, `target`, `day`, `time`, `read` and `recap` - their payloads
-  are literal tokens, or nothing at all, and a `/recap` count rides `v`
-  when given - while `docs/ir.md`'s `mk` row names both keys
+  `reply`, `target`, `day`, `time` and `read` - their payloads are
+  literal tokens, or nothing at all - while a `/recap` always rides `v`,
+  defaulted to 2 at lex when bare, and `docs/ir.md`'s `mk` row names
+  both keys
 - `message_events` joins the registry beside the message checks: the
   registry holds **76 checks**, and 4.1's sentence, the README's Checks
   line and `test_cli`'s verdict regex move with it. `missing_images`

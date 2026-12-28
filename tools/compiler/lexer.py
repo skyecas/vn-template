@@ -26,6 +26,10 @@ from .patterns import (
     BARS_PATTERN,
     CHOICES_PATTERN,
     COLOUR_PATTERN,
+    DAY_PATTERN,
+    DELETE_PATTERN,
+    EDIT_PATTERN,
+    EDITED_PATTERN,
     EFFECT_LINE_PREFIXES,
     EFFECT_PATTERN,
     ELSE_PATTERN,
@@ -37,9 +41,11 @@ from .patterns import (
     HANDWRITING_PATTERN,
     HIDE_PATTERN,
     IF_PATTERN,
+    IMAGE_PATTERN,
     INPUT_PATTERN,
     JOURNAL_PATTERN,
     LETTER_PATTERN,
+    MESSAGE_DELETED_PATTERN,
     MESSAGE_LINE_PATTERN,
     MESSAGE_TITLE_PATTERN,
     MESSAGE_UNSENT_PATTERN,
@@ -48,9 +54,14 @@ from .patterns import (
     PACE_PATTERN,
     PAUSE_PATTERN,
     POV_PATTERN,
+    READ_PATTERN,
+    RECAP_PATTERN,
+    REPLY_PATTERN,
     SFX_PATTERN,
     SHAKE_PATTERN,
     SHOW_PATTERN,
+    TARGET_PATTERN,
+    TIME_PATTERN,
     VOICE_PATTERN,
     WEATHER_PATTERN,
     sprite_file,
@@ -159,6 +170,22 @@ def _lex_brace(inner: str) -> dict | None:
     return None
 
 
+def _parse_reaction(line: str) -> dict:
+    """`/react [<name>]<emoji>` -> the react token (design 4.39)
+
+    One field is the emoji and the reactor defaults to the part's pov at
+    runtime; two fields are a `[\\w-]+` reactor then the emoji. Anything
+    else - a lone name, a name after the emoji, a third field - fails at
+    lex with its line, the way a malformed effect does.
+    """
+    fields = line.split()[1:]
+    if len(fields) == 1 and not re.fullmatch(r"[\w-]+", fields[0]):
+        return {"t": "mk", "k": "react", "v": fields[0]}
+    if len(fields) == 2 and re.fullmatch(r"[\w-]+", fields[0]):
+        return {"t": "mk", "k": "react", "v": fields[1], "who": fields[0]}
+    raise ValueError("a reaction is /react <emoji> or /react <name> <emoji>")
+
+
 def lex_line(text: str) -> list[dict] | None:
     """one source line -> tokens; None for an empty line"""
     stripped = text.strip()
@@ -197,6 +224,58 @@ def lex_line(text: str) -> list[dict] | None:
         return [_mk("ambience", match.group(1))]
     if match := MESSAGE_TITLE_PATTERN.match(stripped):
         return [_mk("messageTitle", match.group(1))]
+    # messaging lifecycle (design 4.39): a prose payload rides beside the mk
+    # as literal tokens (the /note rule), and a malformed react or a missing
+    # required field fails here at lex, the way a malformed effect does
+    if match := DAY_PATTERN.match(stripped):
+        payload = stripped[match.end() :].strip()
+        if not payload:
+            raise ValueError("a /day needs a label")
+        return [{"t": "mk", "k": "day"}, *lex_content(payload)]
+    if match := TIME_PATTERN.match(stripped):
+        payload = stripped[match.end() :].strip()
+        if not payload:
+            raise ValueError("a /time needs a label")
+        return [{"t": "mk", "k": "time"}, *lex_content(payload)]
+    if match := EDIT_PATTERN.match(stripped):
+        payload = stripped[match.end() :].strip()
+        if not payload:
+            raise ValueError("an /edit needs text")
+        return [{"t": "mk", "k": "edit"}, *lex_content(payload)]
+    if match := DELETE_PATTERN.match(stripped):
+        return [
+            {"t": "mk", "k": "delete"},
+            *lex_content(stripped[match.end() :].strip()),
+        ]
+    if match := MESSAGE_DELETED_PATTERN.match(stripped):
+        return [
+            {"t": "mk", "k": "messageDeleted", "v": match.group(1)},
+            *lex_content(stripped[match.end() :].strip()),
+        ]
+    if re.match(r"^/message-deleted\b", stripped, re.IGNORECASE):
+        raise ValueError("a /message-deleted needs a name")
+    if re.match(r"^/react\b", stripped, re.IGNORECASE):
+        return [_parse_reaction(stripped)]
+    if match := REPLY_PATTERN.match(stripped):
+        token: dict = {"t": "mk", "k": "reply"}
+        if match.group(1):
+            token["at"] = match.group(1)
+        return [token]
+    if re.match(r"^/reply\b", stripped, re.IGNORECASE):
+        raise ValueError("a /reply takes at most one anchor")
+    if match := TARGET_PATTERN.match(stripped):
+        return [{"t": "mk", "k": "target", "at": match.group(1)}]
+    if re.match(r"^/target\b", stripped, re.IGNORECASE):
+        raise ValueError("a /target needs an anchor")
+    if match := RECAP_PATTERN.match(stripped):
+        # the count always rides v, defaulted here so the schema can require it
+        return [{"t": "mk", "k": "recap", "v": int(match.group(1) or 2)}]
+    if re.match(r"^/recap\b", stripped, re.IGNORECASE):
+        raise ValueError("a /recap takes a count")
+    if READ_PATTERN.match(stripped):
+        return [{"t": "mk", "k": "read"}]
+    if re.match(r"^/read\b", stripped, re.IGNORECASE):
+        raise ValueError("a /read takes no text")
     # letters, handwriting and the annotations (design 4.23 / 4.26): the
     # marker opens the block and the rest of the line lexes as the prose
     if match := LETTER_PATTERN.match(stripped):
@@ -295,6 +374,8 @@ def lex_line(text: str) -> list[dict] | None:
     spans += _find_spans(stripped, POV_PATTERN, "pov", group=1)
     spans += _find_spans(stripped, MESSAGE_UNSENT_PATTERN, "messageUnsent", group=0)
     spans += _find_spans(stripped, MESSAGE_LINE_PATTERN, "message", group=0)
+    spans += _find_spans(stripped, IMAGE_PATTERN, "image", group=1)
+    spans += _find_spans(stripped, EDITED_PATTERN, "edited")
     spans.sort(key=lambda span: span[0])
 
     # drop overlapping spans (later categories win only if they start later

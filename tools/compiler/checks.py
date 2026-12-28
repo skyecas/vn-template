@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from yaml import safe_load
+from yaml import YAMLError, safe_load
 
 from .conditions import math_names, thread_reads, unlock_reads, walk_cond
 from .ir import NodeIR, VariantIR, all_nodes
@@ -31,20 +31,31 @@ from .patterns import (
     CLEAR_VALUES,
     COLOUR_PATTERN,
     COLOUR_RGB,
+    DAY_PATTERN,
+    DELETE_PATTERN,
+    EDIT_PATTERN,
+    EDITED_PATTERN,
     EFFECT_LINE_STRIP,
     EFFECT_PATTERN,
+    ELSE_PATTERN,
     ENDCHOICES_PATTERN,
+    ENDIF_PATTERN,
     EXPR_PATTERN,
     FLASH_PATTERN,
     FLIP_PATTERN,
     HANDWRITING_PATTERN,
     HEX_COLOURS,
     HIDE_PATTERN,
+    IF_PATTERN,
+    IMAGE_PATTERN,
     INPUT_PATTERN,
     JOURNAL_PATTERN,
     LETTER_PATTERN,
+    MESSAGE_DELETED_PATTERN,
+    MESSAGE_LINE_PATTERN,
     MESSAGE_PATTERN,
     MESSAGE_TITLE_PATTERN,
+    MESSAGE_UNSENT_PATTERN,
     META_COLOUR_PATTERN,
     META_EFFECT_PATTERN,
     META_MESSAGE_PATTERN,
@@ -58,10 +69,16 @@ from .patterns import (
     PACE_PATTERN,
     PAUSE_PATTERN,
     POV_PATTERN,
+    REACT_PATTERN,
+    READ_PATTERN,
+    RECAP_PATTERN,
+    REPLY_PATTERN,
     SCENE_CLEAR_WORDS,
     SFX_PATTERN,
     SHAKE_PATTERN,
     SHOW_PATTERN,
+    TARGET_PATTERN,
+    TIME_PATTERN,
     VOICE_PATTERN,
     WEATHER_PATTERN,
     sprite_file,
@@ -357,6 +374,18 @@ STRIPPABLE_MARKERS = [
     POV_PATTERN,
     MESSAGE_PATTERN,
     MESSAGE_TITLE_PATTERN,
+    EDIT_PATTERN,
+    DELETE_PATTERN,
+    MESSAGE_DELETED_PATTERN,
+    REACT_PATTERN,
+    REPLY_PATTERN,
+    TARGET_PATTERN,
+    RECAP_PATTERN,
+    DAY_PATTERN,
+    TIME_PATTERN,
+    READ_PATTERN,
+    IMAGE_PATTERN,
+    EDITED_PATTERN,
     LETTER_PATTERN,
     HANDWRITING_PATTERN,
     NOTE_PATTERN,
@@ -2103,13 +2132,24 @@ def _asset_missing(value: str | None, folder: str) -> bool:
     return not (Path("site") / folder / value).is_file()
 
 
-def missing_images(parts: dict[str, NodeIR]) -> list[VariantIR]:
-    return [
+def missing_images(parts: dict[str, NodeIR]) -> list[VariantIR | str]:
+    """a frontmatter image, or an /image line, naming no file (design 4.39)"""
+    hits: list[VariantIR | str] = [
         part
         for path in parts.values()
         for part in path.variants
         if _asset_missing(part.image, "images")
     ]
+    for path in parts.values():
+        for part in path.variants:
+            for index, (line_no, raw) in enumerate(part.src):
+                for name in IMAGE_PATTERN.findall(raw):
+                    if _asset_missing(name, "images"):
+                        where = _located(part, index, line_no)
+                        hits.append(f"{where}: image {name!r} is not in site/images")
+                        debug(f"{where}: image {name!r} is not in site/images")
+                        break  # one row per line, at its first bad name
+    return hits
 
 
 def missing_music(parts: dict[str, NodeIR]) -> list[VariantIR]:
@@ -2540,6 +2580,7 @@ def anchor_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
             for name, node in parts.items()
         }
         for part in path.variants:
+            bad = False
             for choice in all_choices(part):
                 if not choice.at:
                     continue
@@ -2556,7 +2597,21 @@ def anchor_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 if problem:
                     nodes.append(part)
                     debug(f"{part.pathname}: {problem}")
+                    bad = True
                     break
+            # the at a /reply or /target names is a choice's at as far as
+            # this check is concerned, against the same variant rather
+            # than a jump's target (4.39), so a typo still fails the build
+            if not bad:
+                local = {token["v"] for token in iter_anchor_tokens(part.lines)}
+                for token in _iter_event_tokens(part.lines):
+                    if token["at"] not in local:
+                        nodes.append(part)
+                        debug(
+                            f"{part.pathname}: {token['k']} at: "
+                            f"{token['at']!r} not in this variant"
+                        )
+                        break
     return nodes
 
 
@@ -2571,6 +2626,528 @@ def anchor_duplicate(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 nodes.append(part)
                 debug(f"{part.pathname}: duplicate /anchor: {', '.join(dupes)}")
     return nodes
+
+
+# ---------------------------------------------------------------------------
+# the messaging lifecycle (design 4.39)
+# ---------------------------------------------------------------------------
+
+# a branch merge or /recap leaves an answer out of reach: events resolve
+# against it but stay unflagged until a fresh message re-establishes it
+_UNKNOWN = "unknown"
+
+
+class _MsgState:
+    """the thread one variant's walk carries (design 4.39)
+
+    `msgs` is the chain of drawn bubbles as (state, author, has-draft);
+    `nearest` and `target` address it by index, or hold None (nothing)
+    or `_UNKNOWN`. `indicators` indexes outstanding typing indicators by
+    case-folded name to (msg index, src index, line), `anchors` maps an
+    `/anchor` to the message it named (None = it drew none) with
+    `distrust` holding the names a branch split made unresolvable, and
+    `maybe` holds indicator names a split might or might not have drawn.
+    """
+
+    def __init__(self) -> None:
+        self.msgs: list[tuple[str, str, bool]] = []
+        self.nearest: int | None | str = None
+        self.target: int | None | str = None
+        self.anchors: dict[str, int | None] = {}
+        self.distrust: set[str] = set()
+        self.indicators: dict[str, tuple[int, int, int]] = {}
+        self.maybe: set[str] = set()
+        self.read: bool | str = False
+
+    def copy(self) -> _MsgState:
+        other = _MsgState()
+        other.msgs = list(self.msgs)
+        other.nearest = self.nearest
+        other.target = self.target
+        other.anchors = dict(self.anchors)
+        other.distrust = set(self.distrust)
+        other.indicators = dict(self.indicators)
+        other.maybe = set(self.maybe)
+        other.read = self.read
+        return other
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _MsgState):
+            return NotImplemented
+        return (
+            self.msgs == other.msgs
+            and self.nearest == other.nearest
+            and self.target == other.target
+            and self.anchors == other.anchors
+            and self.distrust == other.distrust
+            and self.indicators == other.indicators
+            and self.maybe == other.maybe
+            and self.read == other.read
+        )
+
+
+def _pointer_agrees(
+    x: int | None | str, y: int | None | str, a: _MsgState, b: _MsgState
+) -> bool:
+    """both branches point at the same message, in the same state"""
+    if x != y:
+        return False
+    if isinstance(x, int):
+        return x < len(a.msgs) and x < len(b.msgs) and a.msgs[x] == b.msgs[x]
+    return True  # None or _UNKNOWN, agreed by equality
+
+
+def _anchor_agrees(name: str, a: _MsgState, b: _MsgState) -> bool:
+    """both branches had the anchor draw the same message in the same state"""
+    if name not in a.anchors or name not in b.anchors:
+        return False
+    x, y = a.anchors[name], b.anchors[name]
+    if x is None or y is None:
+        return x is None and y is None
+    return _pointer_agrees(x, y, a, b)
+
+
+def _merge_states(a: _MsgState, b: _MsgState) -> _MsgState:
+    """what both branches guarantee (design 4.39)
+
+    Anything they disagree on - a message's state, which message a target
+    or an anchor names - turns unknown or distrusted, so later events
+    stay unflagged until a fresh message re-establishes the target.
+    """
+    if a == b:
+        return a.copy()
+    m = a.copy()
+    if len(b.msgs) > len(a.msgs):
+        m.msgs = list(b.msgs)  # keep the longer chain; the extra entries
+        # sit past both branches' shared prefix and only a fresh message
+        # puts the walk back on top of them
+    for name in set(a.anchors) | set(b.anchors):
+        if not _anchor_agrees(name, a, b):
+            m.anchors.pop(name, None)
+            m.distrust.add(name)
+    if not _pointer_agrees(a.nearest, b.nearest, a, b):
+        m.nearest = _UNKNOWN
+    if not _pointer_agrees(a.target, b.target, a, b):
+        m.target = _UNKNOWN
+    if a.read != b.read:
+        m.read = _UNKNOWN
+    agreed: dict[str, tuple[int, int, int]] = {}
+    for key, (index, *rest) in a.indicators.items():
+        other = b.indicators.get(key)
+        if (
+            other is not None
+            and other[0] == index
+            and index < len(a.msgs)
+            and index < len(b.msgs)
+            and a.msgs[index] == b.msgs[index]
+        ):
+            agreed[key] = (index, *rest)
+        else:
+            m.maybe.add(key)
+    for key in b.indicators:
+        if key not in a.indicators:
+            m.maybe.add(key)
+    m.indicators = agreed
+    m.maybe |= b.maybe
+    m.distrust |= b.distrust
+    return m
+
+
+def _merge_all(states: list[_MsgState]) -> _MsgState:
+    merged = states[0].copy()
+    for other in states[1:]:
+        merged = _merge_states(merged, other)
+    return merged
+
+
+def _event_idx(state: _MsgState) -> int | None | str:
+    """the message an event acts on: the standing target, else the nearest"""
+    idx = state.target if state.target is not None else state.nearest
+    if idx == _UNKNOWN:
+        return _UNKNOWN
+    if isinstance(idx, int) and 0 <= idx < len(state.msgs):
+        return idx
+    return None
+
+
+def _draw(state: _MsgState, msg: tuple[str, str, bool], prove: bool) -> None:
+    """a fresh bubble re-centres every later event on itself (4.39)"""
+    state.msgs.append(msg)
+    state.nearest = len(state.msgs) - 1
+    state.target = None
+    if prove:
+        state.read = True
+
+
+def _vanish(state: _MsgState, index: int) -> None:
+    """an unsent bubble deleted leaves the thread, taking its index with it"""
+    state.msgs.pop(index)
+    state.indicators = {
+        key: (i - 1 if i > index else i, src, line)
+        for key, (i, src, line) in state.indicators.items()
+        if i != index
+    }
+    anchors: dict[str, int | None] = {}
+    for name, value in state.anchors.items():
+        if value is None:
+            anchors[name] = None
+        elif value == index:
+            anchors[name] = None  # its message left the thread
+        elif value > index:
+            anchors[name] = value - 1
+        else:
+            anchors[name] = value
+    state.anchors = anchors
+    if state.nearest == index:
+        state.nearest = index - 1 if index > 0 else None
+    elif isinstance(state.nearest, int) and state.nearest > index:
+        state.nearest -= 1
+    if state.target == index:
+        state.target = _UNKNOWN  # events on a bubble that left do nothing
+    elif isinstance(state.target, int) and state.target > index:
+        state.target -= 1
+
+
+def _sent_event(state: _MsgState, where: str, hits: list[str], marker: str) -> None:
+    """an /edit, /edited or /react takes only a sent message (4.39)"""
+    idx = _event_idx(state)
+    if idx == _UNKNOWN:
+        return
+    if idx is None:
+        hits.append(f"{where}: {marker} with no message on screen")
+        return
+    kind = state.msgs[idx][0]
+    if kind == "unsent":
+        hits.append(f"{where}: {marker} on an unsent message")
+    elif kind == "deleted":
+        hits.append(f"{where}: {marker} on a deleted message")
+
+
+def _span_leads(stripped: str) -> bool:
+    """whether a line's first marker is a span, so a mid-line /image draws
+
+    A whole-line marker (note, sfx, show ...) owns its line and keeps an
+    /image in its payload as text, exactly as the lexer decides it.
+    """
+    first = stripped.split(" ", 1)[0]
+    if not first.startswith("/"):
+        return True
+    return first[1:].lower() in {
+        "pov",
+        "colour",
+        "pace",
+        "bounce",
+        "blink",
+        "glow",
+        "wave",
+        "image",
+        "edited",
+    }
+
+
+def _choice_thread_entries(
+    block: list[tuple[int, int, str]], fallback: tuple[int, int]
+) -> list[list[tuple[int, int, str]]]:
+    """each `then` body of a /choices block, located in its source lines
+
+    The block re-parses the YAML the lexer already accepted; a body line
+    is found by sequential match inside the block, and a line a folded
+    scalar rejoined falls back to the /choices line rather than dropping
+    the events it carries.
+    """
+    text = "\n".join(raw for _, _, raw in block)
+    try:
+        loaded = safe_load(text)
+    except YAMLError:  # the lexer parsed this same text first
+        return []
+    if not isinstance(loaded, list):
+        return []
+    bodies: list[list[tuple[int, int, str]]] = []
+    cursor = 0
+    for entry in loaded:
+        if not isinstance(entry, dict) or entry.get("then") is None:
+            continue
+        then_raw = entry["then"]
+        if isinstance(then_raw, list):
+            then_text = "\n".join(str(item) for item in then_raw)
+        else:
+            then_text = str(then_raw)
+        body: list[tuple[int, int, str]] = []
+        for raw in then_text.splitlines():
+            want = raw.strip()
+            if not want:
+                continue
+            for probe in range(cursor, len(block)):
+                if block[probe][2].strip() == want:
+                    body.append(block[probe])
+                    cursor = probe + 1
+                    break
+            else:
+                body.append((fallback[0], fallback[1], raw))
+        bodies.append(body)
+    return bodies
+
+
+def _walk_messages(
+    entries: list[tuple[int, int, str]],
+    state: _MsgState,
+    part: VariantIR,
+    hits: list[str],
+    part_anchors: set[str],
+    mine: str,
+    top: bool,
+) -> None:
+    """one line list's messages in source order (design 4.39)
+
+    `entries` are (src index, line no, raw) so every hit locates through
+    `_located`; `top` marks the part's own body, where a bare indicator
+    still outstanding fails the build. /if branches and /choices threads
+    walk from their entry state and merge at their end.
+    """
+    frames: list[dict] = []
+    cursor = 0
+    while cursor < len(entries):
+        src_index, line_no, raw = entries[cursor]
+        cursor += 1
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        where = _located(part, src_index, line_no)
+        if IF_PATTERN.match(stripped):
+            frames.append({"entry": state.copy(), "then": None, "seen_else": False})
+            continue
+        if ELSE_PATTERN.match(stripped):
+            if frames and not frames[-1]["seen_else"]:
+                frames[-1]["then"] = state
+                state = frames[-1]["entry"].copy()
+                frames[-1]["seen_else"] = True
+            continue
+        if ENDIF_PATTERN.match(stripped):
+            if frames:
+                frame = frames.pop()
+                branches = (
+                    [frame["then"], state]
+                    if frame["seen_else"]
+                    else [state, frame["entry"]]
+                )
+                state = _merge_all(branches)
+            continue
+        if CHOICES_PATTERN.match(stripped):
+            block: list[tuple[int, int, str]] = []
+            depth = 0
+            while cursor < len(entries):
+                nested = entries[cursor][2].strip()
+                if CHOICES_PATTERN.match(nested):
+                    depth += 1
+                elif ENDCHOICES_PATTERN.match(nested):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                block.append(entries[cursor])
+                cursor += 1
+            if cursor >= len(entries):
+                break  # never closed: the lexer already failed the build
+            cursor += 1  # step past /endchoices
+            branches = [state.copy()]  # a pick with no thread carries the entry on
+            for body in _choice_thread_entries(block, (src_index, line_no)):
+                branch = state.copy()
+                _walk_messages(body, branch, part, hits, part_anchors, mine, top=False)
+                branches.append(branch)
+            state = _merge_all(branches)
+            continue
+
+        # messaging events (design 4.39): the line markers in the order
+        # the lexer meets them, then the two spans
+        if EDIT_PATTERN.match(stripped):
+            _sent_event(state, where, hits, "an /edit")
+            continue
+        if match := DELETE_PATTERN.match(stripped):
+            text = stripped[match.end() :].strip()
+            idx = _event_idx(state)
+            if idx == _UNKNOWN:
+                continue
+            if idx is None:
+                hits.append(f"{where}: a /delete with nothing to delete")
+            elif state.msgs[idx][0] == "deleted":
+                hits.append(f"{where}: a /delete on a deleted message")
+            elif state.msgs[idx][0] == "unsent":
+                if text:
+                    hits.append(f"{where}: a /delete with text on an unsent message")
+                else:
+                    _vanish(state, idx)
+            else:
+                state.msgs[idx] = ("deleted", state.msgs[idx][1], False)
+            continue
+        if match := MESSAGE_DELETED_PATTERN.match(stripped):
+            _draw(state, ("deleted", match.group(1), False), False)
+            continue
+        if REACT_PATTERN.match(stripped):
+            _sent_event(state, where, hits, "a /react")
+            continue
+        if match := REPLY_PATTERN.match(stripped):
+            at = match.group(1)
+            idx = _event_idx(state)
+            if idx == _UNKNOWN:
+                continue
+            if idx is None:
+                hits.append(f"{where}: a /reply with nothing earlier to quote")
+                continue
+            if at and at in state.distrust:
+                continue  # the branch split owns the quote: unflagged
+            quoted = bool(at) and state.anchors.get(at) is not None
+            if not quoted and not (idx > 0):
+                # no anchor drew a message, so the quote is the message
+                # before this one - or there is nothing earlier at all
+                hits.append(f"{where}: a /reply with nothing earlier to quote")
+            continue
+        if match := TARGET_PATTERN.match(stripped):
+            at = match.group(1)
+            if at in state.distrust:
+                state.target = _UNKNOWN
+            elif at in state.anchors:
+                if state.anchors[at] is None:
+                    hits.append(
+                        f"{where}: a /target whose anchor {at!r} names no message"
+                    )
+                else:
+                    state.target = state.anchors[at]
+            elif at in part_anchors:
+                # defined later in the walk: at this line it drew nothing
+                hits.append(f"{where}: a /target whose anchor {at!r} names no message")
+            # a name no variant carries is anchor_unknown's row
+            continue
+        if RECAP_PATTERN.match(stripped):
+            # the session's saved thread samples from outside the walk
+            state.nearest = _UNKNOWN
+            state.target = _UNKNOWN
+            state.read = _UNKNOWN
+            continue
+        if READ_PATTERN.match(stripped):
+            if state.read is False:
+                hits.append(f"{where}: a /read with nothing of yours on screen")
+            continue
+        if match := MESSAGE_UNSENT_PATTERN.match(stripped):
+            name = match.group(0).split(" ", 1)[1]
+            key = name.casefold()
+            if key in state.indicators:
+                hits.append(
+                    f"{where}: a /message-unsent for {name!r} who is already typing"
+                )
+                continue
+            state.maybe.discard(key)  # it draws either way now
+            draft = bool(stripped[match.end() :].strip())
+            _draw(state, ("unsent", name, draft), False)
+            state.indicators[key] = (len(state.msgs) - 1, src_index, line_no)
+            continue
+        if match := MESSAGE_LINE_PATTERN.match(stripped):
+            name = match.group(0).split(" ", 1)[1]
+            key = name.casefold()
+            text = stripped[match.end() :].strip()
+            if key in state.indicators:
+                # a send resolves its own indicator in place, wherever it
+                # sits: the nearest pointer and a standing target stay put
+                index = state.indicators.pop(key)[0]
+                state.msgs[index] = ("sent", state.msgs[index][1], False)
+                if key == mine:
+                    state.read = True
+            elif key in state.maybe:
+                if not text:
+                    continue  # it might have an indicator: unflagged
+                state.maybe.discard(key)
+                _draw(state, ("sent", name, False), key == mine)
+            elif text:
+                _draw(state, ("sent", name, False), key == mine)
+            else:
+                hits.append(f"{where}: a bare /message {name!r} with no draft to send")
+            continue
+        if match := ANCHOR_PATTERN.match(stripped):
+            name = match.group(1)
+            state.distrust.discard(name)
+            if state.nearest == _UNKNOWN:
+                state.anchors.pop(name, None)
+                state.distrust.add(name)
+            else:
+                state.anchors[name] = state.nearest
+            continue
+        if IMAGE_PATTERN.search(stripped) and _span_leads(stripped):
+            line_pov = POV_PATTERN.search(stripped)
+            sender = (
+                line_pov.group(1) if line_pov else (part.messagepov or part.pov or "")
+            )
+            _draw(
+                state,
+                ("sent", sender, False),
+                bool(sender) and sender.casefold() == mine,
+            )
+            continue
+        if (
+            EDITED_PATTERN.search(stripped)
+            and not EDITED_PATTERN.sub("", stripped).strip()
+        ):
+            _sent_event(state, where, hits, "an /edited")
+            continue
+
+    if top:
+        # a draft may dangle - the scene cuts away mid-typing - but a
+        # bare indicator outstanding at the end would never be sent
+        for index, src_index, line_no in state.indicators.values():
+            if index < len(state.msgs) and not state.msgs[index][2]:
+                hits.append(
+                    f"{_located(part, src_index, line_no)}: the typing indicator "
+                    f"for {state.msgs[index][1]!r} has no draft and is never sent"
+                )
+
+
+def _iter_event_tokens(lines: list[list[dict]]) -> Iterator[dict]:
+    """every /reply and /target token in a token line-list (design 4.39)
+
+    descends through /if, alt and inline choice `then` blocks, the same
+    sweep iter_anchor_tokens makes for /anchor
+    """
+    for line in lines:
+        for token in line:
+            if (
+                token["t"] == "mk"
+                and token.get("k") in {"reply", "target"}
+                and token.get("at")
+            ):
+                yield token
+            elif token["t"] == "if":
+                yield from _iter_event_tokens(token["then"])
+                yield from _iter_event_tokens(token["else"])
+            elif token["t"] == "alt":
+                for branch in token["branches"]:
+                    yield from _iter_event_tokens(branch)
+            elif token["t"] == "choices":
+                for choice in token["choices"]:
+                    if block := choice.get("then"):
+                        yield from _iter_event_tokens(block)
+
+
+def message_events(parts: dict[str, NodeIR]) -> list[str]:
+    """every message event finds the message it acts on (design 4.39)
+
+    One walk per variant over the source lines, keeping the chain of
+    drawn bubbles beside the outstanding typing indicators and the
+    standing /target; a name-keyed send resolves its own indicator
+    wherever it sits, and an answer a branch split or /recap left
+    unknown keeps later events unflagged until a fresh message lands.
+    """
+    hits: list[str] = []
+    for path in parts.values():
+        for part in path.variants:
+            part_anchors = {token["v"] for token in iter_anchor_tokens(part.lines)}
+            mine = (part.messagepov or part.pov or "").casefold()
+            entries = [
+                (index, line_no, raw) for index, (line_no, raw) in enumerate(part.src)
+            ]
+            before = len(hits)
+            _walk_messages(
+                entries, _MsgState(), part, hits, part_anchors, mine, top=True
+            )
+            for hit in hits[before:]:
+                debug(hit)
+    return hits
 
 
 def storylet_pool(parts: dict[str, NodeIR]) -> list[VariantIR]:

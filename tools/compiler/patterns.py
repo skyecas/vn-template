@@ -191,6 +191,26 @@ META_MESSAGE_PATTERN = re.compile(r"^\w+$")
 MESSAGE_TITLE_PATTERN = re.compile(r"^/message-title ([^/]+)$", re.IGNORECASE)
 META_MESSAGE_TITLE_PATTERN = re.compile(r"^.+$")
 
+# messaging lifecycle (design 4.39): a prose payload rides beside the marker and
+# counts like a message body, so edit/delete/day/time strip only the marker
+# word; react/reply/target/recap/read are structural and take their whole line
+# out of the walk. The bare required-payload forms never reach here - they fail
+# at lex first.
+EDIT_PATTERN = re.compile(r"^/edit\b", re.IGNORECASE)
+DELETE_PATTERN = re.compile(r"^/delete\b", re.IGNORECASE)
+MESSAGE_DELETED_PATTERN = re.compile(r"^/message-deleted ([\w-]+)", re.IGNORECASE)
+REACT_PATTERN = re.compile(r"^/react .+$", re.IGNORECASE)
+REPLY_PATTERN = re.compile(r"^/reply(?: ([\w-]+))?$", re.IGNORECASE)
+TARGET_PATTERN = re.compile(r"^/target ([\w-]+)$", re.IGNORECASE)
+RECAP_PATTERN = re.compile(r"^/recap(?: ([1-9]\d*))?$", re.IGNORECASE)
+DAY_PATTERN = re.compile(r"^/day\b", re.IGNORECASE)
+TIME_PATTERN = re.compile(r"^/time\b", re.IGNORECASE)
+READ_PATTERN = re.compile(r"^/read$", re.IGNORECASE)
+
+# inline spans in a bubble (design 4.39): strip the marker, keep the prose
+IMAGE_PATTERN = re.compile(r"/image ([\w.-]+)", re.IGNORECASE)
+EDITED_PATTERN = re.compile(r"/edited\b", re.IGNORECASE)
+
 # letters and handwriting (design 4.23): whole line, text required, so a bare
 # `/letter` matches nothing and falls through to unknown_markers
 LETTER_PATTERN = re.compile(r"^/letter (.+)$", re.IGNORECASE)

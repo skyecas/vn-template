@@ -49,6 +49,7 @@ from compiler.checks import (
     list_types,
     macro_params,
     macro_recursion,
+    message_events,
     message_markers,
     message_metadata,
     message_title_markers,
@@ -418,6 +419,7 @@ def main() -> int:
         StoryCheck(
             message_title_markers, "parts with valid message title markers", True
         ),
+        StoryCheck(message_events, "message events out of order", True),
         StoryCheck(weather_metadata, "parts with valid weather options", True),
         StoryCheck(weather_markers, "parts with valid weather markers", True),
         StoryCheck(background_metadata, "parts with valid background options", True),

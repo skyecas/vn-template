@@ -130,11 +130,32 @@
         "v": {"type": ["string", "number"]},
         "pos": {"type": "string"},
         "file": {"type": "string"},
-        "m": {"type": "string"}
+        "m": {"type": "string"},
+        "who": {"type": "string"},
+        "at": {"type": "string"}
       },
       "allOf": [
         {
-          "if": {"properties": {"k": {"enum": ["letter", "handwriting", "note", "aside", "journal"]}}},
+          "if": {
+            "properties": {
+              "k": {
+                "enum": [
+                  "letter",
+                  "handwriting",
+                  "note",
+                  "aside",
+                  "journal",
+                  "edit",
+                  "delete",
+                  "reply",
+                  "target",
+                  "day",
+                  "time",
+                  "read"
+                ]
+              }
+            }
+          },
           "then": {"not": {"required": ["v"]}},
           "else": {"required": ["v"]}
         }

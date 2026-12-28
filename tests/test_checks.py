@@ -7,12 +7,15 @@ from typing import Any
 
 from compiler.checks import (
     abnormal_paths,
+    anchor_unknown,
     duplicate_choices,
     escapable_looping_nodes,
     inescapable_looping_nodes,
     line_effect_divergence,
     list_types,
     looping_nodes,
+    message_events,
+    missing_images,
     satisfiability,
     single_choice,
     unknown_names,
@@ -728,3 +731,375 @@ End.
     # gamma keeps two real choices, so the baseline suppression does not hide
     # alpha's single exit - the header must not have counted as a second one
     assert flagged(single_choice, parts) == ["alpha"]
+
+
+def _lifecycle_body() -> str:
+    """a full valid thread: sends, a resolution, events, dividers, /read"""
+    return """---
+start: true
+pov: me
+---
+
+/message Alice hi
+/anchor first
+/message me hi
+/read
+/message-unsent Bob typing draft
+/message Bob hello
+/edit hello there
+/react 👍
+/reply first
+/delete
+/message-unsent Carol draft here
+/day Tuesday
+/time 5:00 PM
+/recap 2
+"""
+
+
+def test_message_events_valid_lifecycle_passes(build_parts) -> None:
+    parts = build_parts({"alpha.md": _lifecycle_body(), "beta.md": END_NODE})
+    assert message_events(parts) == []
+
+
+def test_message_events_bare_send_with_no_indicator(build_parts) -> None:
+    parts = build_parts(
+        {"alpha.md": "---\nstart: true\n---\n\n/message Alice\n", "beta.md": END_NODE}
+    )
+    (hit,) = message_events(parts)
+    assert "bare /message 'Alice' with no draft to send" in hit
+
+
+def test_message_events_send_resolves_by_name_out_of_order(build_parts) -> None:
+    # two indicators, resolved in the opposite order: name-keyed sends
+    # land on their own bubble and leave the nearest pointer alone
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/message-unsent Alice draft one
+/message-unsent Bob draft two
+/message Bob hi
+/message Alice hi
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    assert message_events(parts) == []
+
+
+def test_message_events_second_indicator_for_a_typing_name(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/message-unsent Alice draft
+/message-unsent Alice again
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    (hit,) = message_events(parts)
+    assert "'Alice' who is already typing" in hit
+
+
+def test_message_events_bare_indicator_never_sent(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": "---\nstart: true\n---\n\n/message-unsent Alice\n",
+            "beta.md": END_NODE,
+        }
+    )
+    (hit,) = message_events(parts)
+    assert "has no draft and is never sent" in hit
+
+
+def test_message_events_draft_indicator_may_dangle(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": "---\nstart: true\n---\n\n/message-unsent Alice draft\n",
+            "beta.md": END_NODE,
+        }
+    )
+    assert message_events(parts) == []
+
+
+def test_message_events_edit_and_react_need_a_sent_message(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/edit text
+/message-unsent Alice draft
+/react 👍
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    hits = message_events(parts)
+    assert len(hits) == 2
+    assert "an /edit with no message on screen" in hits[0]
+    assert "a /react on an unsent message" in hits[1]
+
+
+def test_message_events_delete_rules(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/delete
+/message Alice hi
+/delete
+/delete again
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    hits = message_events(parts)
+    assert "a /delete with nothing to delete" in hits[0]
+    assert "a /delete on a deleted message" in hits[1]
+
+
+def test_message_events_delete_text_on_an_unsent_message(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/message-unsent Alice draft
+/delete custom tombstone
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    (hit,) = message_events(parts)
+    assert "a /delete with text on an unsent message" in hit
+
+
+def test_message_events_vanished_indicator_leaves_no_residue(build_parts) -> None:
+    # the unsent bubble leaves the thread on /delete: a later send for the
+    # same name draws fresh rather than resolving a bubble that is gone
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/message-unsent Alice draft
+/delete
+/message Alice hi
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    assert message_events(parts) == []
+
+
+def test_message_events_reply_with_nothing_earlier(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": "---\nstart: true\n---\n\n/message Alice hi\n/reply\n",
+            "beta.md": END_NODE,
+        }
+    )
+    (hit,) = message_events(parts)
+    assert "a /reply with nothing earlier to quote" in hit
+
+
+def test_message_events_target_naming_no_message(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/anchor empty
+/target empty
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    (hit,) = message_events(parts)
+    assert "a /target whose anchor 'empty' names no message" in hit
+
+
+def test_message_events_target_before_the_anchor_line(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/message Alice hi
+/target later
+/anchor later
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    (hit,) = message_events(parts)
+    assert "a /target whose anchor 'later' names no message" in hit
+
+
+def test_message_events_target_reaches_back(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/message Alice hi
+/anchor first
+/message Bob yo
+/target first
+/edit changed
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    assert message_events(parts) == []
+
+
+def test_message_events_read_needs_a_message_of_yours(build_parts) -> None:
+    parts = build_parts(
+        {"alpha.md": "---\nstart: true\npov: me\n---\n\n/read\n", "beta.md": END_NODE}
+    )
+    (hit,) = message_events(parts)
+    assert "a /read with nothing of yours on screen" in hit
+
+
+def test_message_events_read_passes_on_unknown_after_a_recap(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": "---\nstart: true\npov: me\n---\n\n/message me hi\n/recap\n/read\n",
+            "beta.md": END_NODE,
+        }
+    )
+    assert message_events(parts) == []
+
+
+def test_message_events_branch_disagreement_stays_unflagged(build_parts) -> None:
+    # one branch draws and the other does not, so the nearest message is
+    # unknown after the merge and the /edit below stays unflagged
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/if flag
+/message Alice hi
+/endif
+/edit text
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    assert message_events(parts) == []
+
+
+def test_message_events_agreed_branches_still_check(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/if flag
+/message Alice hi
+/else
+/message Alice hi
+/endif
+/edit text
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    assert message_events(parts) == []
+
+
+def test_message_events_choice_thread_merges_into_the_walk(build_parts) -> None:
+    # the thread draws, the gather path does not: the state after the
+    # block is unknown, so the /edit below is unflagged either way
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/choices
+- label: Stay
+  then: |
+    /message Alice hi
+- label: Leave
+  to: beta
+/endchoices
+/edit text
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    assert message_events(parts) == []
+
+
+def test_anchor_unknown_covers_reply_and_target_at(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/message Alice hi
+/anchor real
+/reply typo
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    assert flagged(anchor_unknown, parts) == ["alpha"]
+
+
+def test_anchor_unknown_accepts_a_local_reply_anchor(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": """---
+start: true
+---
+
+/message Alice hi
+/anchor real
+/message Bob hi
+/reply real
+""",
+            "beta.md": END_NODE,
+        }
+    )
+    assert flagged(anchor_unknown, parts) == []
+
+
+def test_missing_images_flags_an_image_line(build_parts) -> None:
+    parts = build_parts(
+        {
+            "alpha.md": "---\nstart: true\n---\n\n/image no-such-file.png caption\n",
+            "beta.md": END_NODE,
+        }
+    )
+    hits = missing_images(parts)
+    assert any("no-such-file.png" in hit for hit in hits)
+
+
+END_NODE = """---
+end: true
+---
+
+End.
+"""

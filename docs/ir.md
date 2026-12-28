@@ -129,7 +129,7 @@ Each line is an array of token dicts; every token carries `t`.
 |---|---|---|
 | `lit` | `{"t": "lit", "v": "<text>"}` | literal text (1.6) |
 | `var` | `{"t": "var", "name": "<var>"}` | `{var}` substitution (1.6) |
-| `mk` | `{"t": "mk", "k": "<marker>", "v": <string\|number>}` | marker record; optional `pos` (sprite slot), `file` (asset), `m` (transition mode) keys ride along (4.7) |
+| `mk` | `{"t": "mk", "k": "<marker>", "v": <string\|number>}` | marker record; optional `pos` (sprite slot), `file` (asset), `m` (transition mode), `who` (reaction reactor), `at` (reply/target anchor) keys ride along (4.7, 4.39) |
 | `if` | `{"t": "if", "cond": <cond>, "then": <lines>, "else": <lines>}` | `/if` block; `then`/`else` are arrays of lines and may be empty (1.7) |
 | `alt` | `{"t": "alt", "mode": "seq"\|"cycle"\|"shuffle", "branches": [<lines>, ...]}` | `/alt` block; each branch is an array of lines (1.6) |
 | `fx` | `{"t": "fx", ...<effect fields>}` | an in-text effect; same fields as an effect plus `t`, optional `after` (1.5, 4.15) |

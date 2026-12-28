@@ -106,7 +106,7 @@ def test_report_covers_every_section_it_advertises(build) -> None:
     ):
         assert heading in page, heading
     # the verdict leads: checks pass, warning hits, walk outcomes
-    assert re.search(r"\d+/75 checks pass", page), "the verdict line is missing"
+    assert re.search(r"\d+/76 checks pass", page), "the verdict line is missing"
     assert "warning hits" in page and "hit a dead end" in page
     # every baseline check hit lands in Problems, contrast included
     assert "contrast" in page and "story/colour-test.md" in page
