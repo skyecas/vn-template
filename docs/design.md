@@ -387,7 +387,10 @@ number is needed later fails `expression`.
 | `/journal <text>` | files the line into the reader's journal panel; draws nothing (4.26) |
 | `/ambience <file>` / `/ambience none` | loop `site/audio/<file>` as a sound bed under the music until changed or cleared (4.24) |
 | `/anchor <name>` | landing point for a choice's `at` (1.3); unique per node, invisible |
-| `/send [text]` | resolve the typing indicator above into a sent message (4.39) |
+| `/recap [n]` | push the last `n` messages of the saved thread back on screen, default 2 (4.39) |
+| `/day <label>` | centered day divider between messages (4.39) |
+| `/time <label>` | centered time stamp between messages (4.39) |
+| `/read` | flip your messages on screen from Delivered to Read (4.39) |
 | `/edit <text>` | replace the nearest sent message's text, tagged `(edited)` (4.39) |
 | `/delete [text]` | tombstone the nearest message; no text is the fixed chrome line (4.39) |
 | `/react [<name>]<emoji>` | reaction chip on the nearest sent message (4.39) |
@@ -923,7 +926,7 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `delayed_effects` | error | a `/after` or frontmatter `after:` delay of 0 turns, or an `in:` that is not an integer (4.15) |
 | `expression` | error | a name used in arithmetic that the story writes as a string, a bool or a list, at a condition site or inside an effect's expression (4.16) |
 | `prose_lint` | error | a repeated word ("many many") or a double space inside a prose line; marker, blank and comment lines are not prose |
-| `message_events` | error | message events out of order: a `/send` over a sent message, an `/edit`, `/edited` or `/react` on anything but a sent one, a `/delete` with nothing to delete, a `/reply` with nothing earlier to quote, a `/target` naming no message (4.39) |
+| `message_events` | error | message events out of order: a bare `/message` with no draft to send, an indicator never sent, an `/edit`, `/edited` or `/react` on anything but a sent one, a `/delete` with nothing to delete, a `/reply` with nothing earlier to quote, a `/target` naming no message, a `/read` with nothing of yours on screen (4.39) |
 
 The registry holds **76 checks** today - the generator prints each one as
 `index/76` against that list, and the README's Checks line says the same.
@@ -3898,33 +3901,42 @@ All nine optional entries went, plus what the inbound graph forced:
 
 **Numbering:** this wave takes 1.12 and 4.32 through 4.38.
 
-### 4.39 Messaging lifecycle - edits, deletes, replies and reactions
+### 4.39 Messaging lifecycle - sends, edits, deletes, replies, reactions and continuity
 
 `/message` draws a bubble and `/message-unsent` draws a faded one, but a
-bubble is immutable once it lands: nothing ever sends, edits, deletes,
-quotes or reacts to it. This wave gives the thread the verbs a real
-messaging app has, as markers that act on a message in the thread - the
-nearest one by default, a named older one under `/target` - plus a
-picture in a bubble. Presentation and validation only - no frontmatter,
-no config keys, no CLI flags, and no new IR token kinds: everything
-rides the existing `mk` records and literal tokens.
+bubble is immutable once it lands and the thread resets at every node:
+nothing ever sends, edits, deletes, quotes or reacts to it, and a later
+scene cannot pick the conversation up. This wave gives the thread the
+verbs a real messaging app has - sends that resolve a typing indicator
+by name, edits, deletes, replies, reactions - plus the furniture around
+them: day and time dividers, read receipts, a recap that pulls the last
+messages of an earlier scene back on screen, and a new-messages pill.
+Markers act on a message in the thread - the nearest one by default, a
+named older one under `/target` - and a picture can ride in a bubble.
+Presentation and validation only: no frontmatter, no config keys, no
+CLI flags, and no new IR token kinds - everything rides the existing
+`mk` records and literal tokens.
 
 **Numbering:** this wave takes 4.39.
 
 #### Syntax
 
-Line markers, alone on their line, acting on the nearest preceding
-message the same node drew (or the one a `/target` names):
+Line markers, alone on their line. The first six act on the nearest
+preceding message the same node drew (or the one a `/target` names);
+the last four extend or dress the thread around them:
 
 | Marker | Meaning |
 |---|---|
-| `/send [text]` | resolve the typing indicator above into a sent message; `text` fills an indicator that had nothing to show |
 | `/edit <text>` | replace the nearest sent message's text and tag it `(edited)` |
 | `/delete [text]` | tombstone the nearest message; `text` is the tombstone the reader sees in place of the fixed line. An unsent message never went out, so it vanishes instead (text with it is an error) |
 | `/react [<name>]<emoji>` | reaction chip on the nearest sent message: the emoji plus the reactor's name. `name` defaults to the part's pov |
 | `/reply [<anchor>]` | the nearest message becomes a reply: a quote of the anchored message sits at the top of its bubble, or of the message before it when no anchor is named |
 | `/target <anchor>` | point every later event at the message that `/anchor` named instead of the nearest one, until the next line draws a message |
 | `/message-deleted <name> [text]` | draw a tombstone attributed to `name` directly, no message above it needed - the flashback form |
+| `/recap [n]` | push the last `n` messages of the session's saved thread back onto the screen (default 2) - the conversation picked up later |
+| `/day <label>` | centered day divider between messages (`Yesterday`); it ends a message run the way prose does |
+| `/time <label>` | a lighter centered time stamp (`11:02 PM`) |
+| `/read` | flip every message of yours on screen from `Delivered` to `Read` |
 
 Inline, on the message line itself:
 
@@ -3934,13 +3946,14 @@ Inline, on the message line itself:
 - `/edited` tags the line `(edited)` without touching its text; alone on
   its line it tags the nearest message instead
 
-Everything after `/send`, `/edit` and `/delete`, everything after a
-`/message-deleted` name, and everything after an `/image` file, is
-ordinary prose: inline markup, `{subs}` and the translation table work
-on it exactly as on a `/note` line - the payload rides literal tokens
-beside the marker (4.26). The two chrome strings are engine constants
-rather than msgids: `(edited)` and `This message was deleted`; only an
-author's own `/delete <text>` or `/message-deleted <name> <text>` reaches
+Everything after `/edit` and `/delete`, everything after a
+`/message-deleted` name, everything after an `/image` file and
+everything after a `/day` or `/time` marker is ordinary prose: inline
+markup, `{subs}` and the translation table work on it exactly as on a
+`/note` line - the payload rides literal tokens beside the marker
+(4.26). The two chrome strings are engine constants rather than msgids:
+`(edited)` and `This message was deleted`; only an author's own
+`/delete <text>` or `/message-deleted <name> <text>` reaches
 `messages.pot`.
 
 A reaction takes one or two fields - a lone emoji, or a `[\w-]+` reactor
@@ -3948,31 +3961,56 @@ then the emoji: `/react 👍` and `/react Alice 👍` parse, and anything
 else (a lone name, a name after the emoji, a third field) fails the
 build at lex with its line, the way a malformed effect does.
 
+**Resolution.** A `/message <name>` line draws `name`'s bubble
+directly, unless `name` has a typing indicator up - then it resolves
+that indicator in place instead. Resolution matches by name, so several
+people can type at once and a send still lands on its own indicator
+while other messages arrive over it; `/target` never redirects it. With
+`text` the resolved message says `text` (replacing any draft); bare it
+sends the draft as it stands. A bare line whose name has no
+draft-bearing indicator up fails the build - there would be nothing to
+send.
+
 #### State machine and targeting
 
 One life per message, walked by the new `message_events` check over the
-source lines of each variant:
+source lines of each variant. The walk keeps the chain of drawn
+bubbles, which events address by position, beside a name index of the
+typing indicators still outstanding, which sends address by name:
 
 ```
-(none) --/message, /image--> sent --/edit--> sent (edited)
-(none) --/message-unsent--> unsent --/send--> sent
-(none) --/message-deleted--> deleted        (terminal)
-unsent, sent --/delete--> deleted, or vanish when unsent
+drawn:   (none) --/message, /image--> sent --/edit--> sent (edited)
+         (none) --/message-unsent <name> [draft]--> unsent
+         (none) --/message-deleted--> deleted          (terminal)
+         sent --/delete--> deleted
+         unsent --/delete--> vanishes (it leaves the thread)
+         unsent --/message <name> [text]--> sent       (resolves in place)
+         no indicator --/message <name> <text>--> sent (draws fresh)
 ```
 
 - Events address the nearest preceding message of the same node's draw;
-  prose, notes and sheets in between never move the target. An `/anchor`
-  right after a message names it, and a `/target <anchor>` line points
-  every later event at that named message until the next line draws a
-  message, which re-centres events on itself; a `/reply`'s own anchor
-  picks what its quote shows, not what the reply acts on
-- `message_events` (error) rejects: a `/send` with no indicator above it
-  or one that already sent, an indicator with neither draft text nor
-  `/send` text, `/edit`, `/edited` or `/react` on anything but a sent
-  message (`/edited` riding its own message line is that message's
+  prose, notes, sheets, day and time dividers in between never move the
+  target. An `/anchor` right after a message names it, and a
+  `/target <anchor>` line points every later event at that named message
+  until the next line draws a message, which re-centres events on
+  itself; a `/reply`'s own anchor picks what its quote shows, not what
+  the reply acts on
+- A send is name-keyed instead: `/message <name>` resolves that name's
+  outstanding indicator wherever it sits in the chain, leaving the
+  nearest pointer where it was (the bubble's own state flips unsent ->
+  sent when it was the nearest), and `/target` never redirects it. With
+  no indicator outstanding the line draws fresh, as it always did
+- `message_events` (error) rejects: a bare `/message <name>` with no
+  draft-bearing indicator of that name outstanding, a `/message-unsent`
+  for a name already typing, an indicator with no draft left
+  outstanding when its walk ends (a draft may dangle - the scene cuts
+  away mid-typing), `/edit`, `/edited` or `/react` on anything but a
+  sent message (`/edited` riding its own message line is that message's
   property, not an event), a `/delete` with no message, on a tombstone,
-  or carrying text for an unsent one, a `/reply` with nothing earlier to
-  quote, and a `/target` whose anchor drew no message. While a target
+  or carrying text for an unsent one, a `/reply` with nothing earlier
+  to quote, a `/target` whose anchor drew no message, and a `/read`
+  with none of your messages proven on screen (a recap or a branch
+  merge leaves that unknown, and unknown passes). While a target
   stands every event resolves against the message it names rather than
   the nearest, so the check tracks that message's state beside the
   nearest one's. It walks `/if` branches and `/choices` threads from the
@@ -3980,6 +4018,10 @@ unsent, sent --/delete--> deleted, or vanish when unsent
   disagree - on a state, or on which message a target names - leave it
   unknown and later events stay unflagged until a fresh message
   re-establishes it
+- `/recap` samples from outside the walk - the session's saved thread -
+  so it leaves the nearest-message state unknown exactly like a branch
+  merge, and its `n` parses at lex (`[1-9]\d*`, default 2): later
+  events stay unflagged until a fresh message re-establishes the target
 - `anchor_unknown` grows with it: the `at` a `/reply` or `/target` names
   is a choice's `at` as far as it is concerned - checked against the same
   variant rather than a jump's target - so a typo'd anchor still fails
@@ -3992,14 +4034,19 @@ unsent, sent --/delete--> deleted, or vanish when unsent
 
 - Every bubble carries its author in a `data-pov` attribute, so events
   can restyle and quote without re-deriving it; the nearest message and
-  the one before it live on the render context (they survive prose lines,
-  which only end the merge run), each `/anchor` records the message drawn
-  immediately before it, and a `/target` parks what its anchor named on
-  the context as the event target until a message line clears it
-- `/send` resolves in place: the `unsent` class and its faded
-  background go, the pov colour and the readability check come back (the
-  CSS transition carries the swap), the draft text stays or the payload
-  fills a bare indicator, and the dots end with the class
+  the one before it live on the render context (they survive prose
+  lines, which only end the merge run), the outstanding typing
+  indicators live there too as a map keyed by case-folded name, each
+  `/anchor` records the message drawn immediately before it, and a
+  `/target` parks what its anchor named on the context as the event
+  target until a message line clears it
+- A send resolves in place through the map: an outstanding name's bubble
+  loses the `unsent` class and its faded background, the pov colour and
+  the readability check come back (the CSS transition carries the swap),
+  the payload swaps the draft's text when there is one, and the dots end
+  with the class. The line draws nothing of its own: it rewrites the
+  indicator's history entry from the live bubble and flags that entry
+  sent
 - `/edit` rewrites the bubble's caption, drops any old tag and appends
   the fixed `(edited)` line - small, muted, right-aligned under the text;
   an image bubble edited gains the caption under its picture
@@ -4016,38 +4063,65 @@ unsent, sent --/delete--> deleted, or vanish when unsent
   pov colour - and the same emoji from the same reactor twice is one chip
 - `/image` puts an `<img>` above the caption inside the same bubble, so a
   picture bubbles, merges and records like any other message
-- A message line stashes the history entry it pushed; every event
-  rewrites that entry's html from the live bubble, and a vanished
-  indicator empties its row (the row stays - the rollback snapshot under
-  it is what a jump restores). An open transcript re-renders after an
-  event
+- `/day` and `/time` draw as centered divider lines in the flow, outside
+  the thread container: day carries hairlines either side of its label,
+  time is the quieter one. Both end the merge run like prose and neither
+  moves the event target
+- Messages of yours (the part's `message-pov`, else its `pov`) carry a
+  muted status tag under the newest one - `Delivered`, flipping to
+  `Read` when `/read` runs. A later message of yours starts at
+  `Delivered` again, and other people's messages never show one
+- `/recap [n]` samples the session's history entries - flagged sent,
+  not a recap copy, still holding html - oldest first, and draws them
+  as bubbles at the head of the thread. The log rides the session the
+  way the history panel does: a reload starts it fresh and a recap
+  after one degrades to nothing
+- A message landing while the reader has scrolled up does not yank the
+  view: a "new messages" pill floats over the thread and tapping it
+  returns to the bottom. At the bottom, arrivals follow as they do
+  today
+- A message line stashes the history entry it pushed and flags it `msg`
+  (`sent` or `unsent`); every event rewrites that entry's html from the
+  live bubble, and a vanished indicator empties its row (the row stays -
+  the rollback snapshot under it is what a jump restores). A recap copy
+  flags `recap` beside `msg`, so a later recap never samples its own
+  copies and an emptied row never samples at all. An open transcript
+  re-renders after an event
 - Events write no state, so rollback, saves, shared links and the parity
   walks need nothing new: replay redraws the message and re-runs its
   events, landing on the same html
 
 #### Compiler and tooling
 
-- `patterns.py` gains `SEND`, `EDIT`, `EDITED`, `DELETE`, `REPLY`,
-  `REACT`, `TARGET`, `MESSAGE_DELETED` and `IMAGE` patterns; all nine
-  join `STRIPPABLE_MARKERS`, so `unknown_markers` stays quiet. The lexer
-  gets whole-line branches beside `messageTitle` for the seven line
-  markers (payload as literal tokens beside the mk, the `/note` rule) and
-  two spans beside `/message` for `/image` and `/edited`; `/react`'s
-  fields parse in the lexer, so a malformed one fails there with its
-  line, the way a malformed effect does
+- `patterns.py` gains `EDIT`, `EDITED`, `DELETE`, `REPLY`, `REACT`,
+  `TARGET`, `MESSAGE_DELETED`, `IMAGE`, `RECAP`, `DAY`, `TIME` and
+  `READ` patterns; all twelve join `STRIPPABLE_MARKERS`, so
+  `unknown_markers` stays quiet (the wave's `/send` never lands -
+  resolution rides `/message`). The lexer gets whole-line branches
+  beside `messageTitle` for the ten line markers: prose payloads
+  (`/edit`, `/delete`, a `/message-deleted` tail, `/day`, `/time`) ride
+  literal tokens beside the mk, the `/note` rule, while `/react`,
+  `/reply`, `/target`, `/read` and `/recap`'s optional count parse
+  there - a malformed field or a bare required payload fails at lex
+  with its line, the way a malformed effect does - and two spans beside
+  `/message` for `/image` and `/edited`
 - The schema's `tokMk` learns `who` (reaction reactor) and `at` (the
-  anchor a `/reply` or `/target` names) and adds `send`, `edit`,
-  `delete`, `reply` and `target` to the no-`v` list - their payloads are
-  literal tokens - and `docs/ir.md`'s `mk` row names both keys
+  anchor a `/reply` or `/target` names) and its no-`v` list becomes
+  `letter`, `handwriting`, `note`, `aside`, `journal`, `edit`, `delete`,
+  `reply`, `target`, `day`, `time`, `read` and `recap` - their payloads
+  are literal tokens, or nothing at all, and a `/recap` count rides `v`
+  when given - while `docs/ir.md`'s `mk` row names both keys
 - `message_events` joins the registry beside the message checks: the
   registry holds **76 checks**, and 4.1's sentence, the README's Checks
   line and `test_cli`'s verdict regex move with it. `missing_images`
   learns to scan lines for `/image` the way `missing_sfx` scans for
   `/sfx`, so a missing picture fails the build naming its line
-- The simulator draws what the browser draws: a marker that only acts on
-  a message already drawn adds no line of its own to a walk, a tombstone
-  line speaks as its `name` where pov colours are assigned, and no event
-  writes state, so the parity test gains no new asymmetry
+- The simulator draws what the browser draws: the event markers and
+  `/read` join the exclusive set and add no line of their own to a walk,
+  a recap replays the last `n` sent messages the walk has drawn, day and
+  time print their label as their own line, a tombstone line speaks as
+  its `name` where pov colours are assigned, and no event writes state,
+  so the parity test gains no new asymmetry
 - `--translations` needs no edit: payloads already ride literal tokens
   and `Messages.body` drops the empty key a payload-less marker makes
 
@@ -4055,18 +4129,23 @@ unsent, sent --/delete--> deleted, or vanish when unsent
 
 - `story/messages-test.md` opens from the hub under Visuals and audio
   ("How do I write a chat with edits and reactions") - the first page in
-  `story/` to use `/message` at all: an indicator that four incoming
-  messages pass before a `/target` and `/send` resolve it, a bare draft
-  resolved by a bare `/send`, a message edited into its `(edited)` tag,
-  a `/target` reaching back past replies to edit an older message, one
-  delete to the fixed tombstone and one to its own text, a `/reply`
-  quote, two reaction chips (named and default), a picture with a
-  caption, a pure indicator vanished by `/delete`, and two
-  `/message-deleted` flashback tombstones (fixed and custom)
-- README: `## Messaging` section under 20 non-empty lines, nine marker
-  table rows, the line-wide list grows by the seven line markers, TOC
+  `story/` to use `/message` at all: your own send resolving out of its
+  typing phase, two other people typing at once with their sends landing
+  out of order by name, your indicator surviving incoming messages that
+  pass over it, an indicator four incoming messages later resolved by
+  name after a `/target`, a bare draft sent bare, a message edited into
+  its `(edited)` tag, a `/target` reaching back past replies to edit an
+  older message, one delete to the fixed tombstone and one to its own
+  text, a `/reply` quote, two reaction chips (named and default), a
+  picture with a caption, a pure indicator vanished by `/delete`, two
+  `/message-deleted` flashback tombstones (fixed and custom), day and
+  time dividers mid-thread, `/read` flipping your messages, and a
+  second node opening on `/recap` with the last two messages of the
+  first
+- README: `## Messaging` section under 20 non-empty lines, ten marker
+  table rows, the line-wide list grows by the ten line markers, TOC
   regenerates at 50 entries
-- design 1.6's line-only table gains the seven rows; the inline pair is
+- design 1.6's line-only table gains the ten rows; the inline pair is
   documented here and in the README's table
 
 #### Ship shape
@@ -4078,8 +4157,8 @@ unsent, sent --/delete--> deleted, or vanish when unsent
 - pytest green with new `message_events` cases, generator exit 0 with
   the four baseline warnings, `static_test` and every driver mode
   unchanged, `deno check site/script.js`
-- screenshot of the thread showing a quote, chips, an `(edited)` tag and
-  both tombstones
+- screenshot of the thread showing a quote, chips, an `(edited)` tag,
+  both tombstones, a day divider and a `Read` tag
 
 ## 5. Feature phases
 
