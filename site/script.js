@@ -1351,6 +1351,11 @@ function noteAtBottom() {
     atBottom = box
         ? storyContainer.scrollHeight - (storyContainer.scrollTop + storyContainer.clientHeight) <= 120
         : document.body.scrollHeight - (window.scrollY + window.innerHeight) <= 120;
+    // back at the bottom the reader already found the pill's target (4.39)
+    if (atBottom) {
+        const pill = document.getElementById("new-messages");
+        if (pill && !pill.hidden) pill.hidden = true;
+    }
 }
 window.addEventListener("scroll", noteAtBottom, { passive: true });
 storyContainer.addEventListener("scroll", noteAtBottom, { passive: true });
@@ -1404,6 +1409,31 @@ document.getElementById("jump-live").addEventListener("click", () => {
         top: document.body.scrollHeight,
         behavior: motionReduced() ? "auto" : "smooth"
     });
+    followActive = true;
+    clearTimeout(followTimer);
+    followTimer = setTimeout(endFollow, 1200);
+});
+
+// the new-messages pill (4.39): a message landing while the reader is
+// scrolled up floats this over the thread instead of yanking the view
+function showNewMessages() {
+    const pill = document.getElementById("new-messages");
+    if (pill) pill.hidden = false;
+}
+document.getElementById("new-messages").addEventListener("click", event => {
+    event.currentTarget.hidden = true;
+    const box = document.body.classList.contains("presentation-textbox");
+    if (box) {
+        storyContainer.scrollTo({
+            top: storyContainer.scrollHeight,
+            behavior: motionReduced() ? "auto" : "smooth"
+        });
+    } else {
+        window.scrollTo({
+            top: document.body.scrollHeight,
+            behavior: motionReduced() ? "auto" : "smooth"
+        });
+    }
     followActive = true;
     clearTimeout(followTimer);
     followTimer = setTimeout(endFollow, 1200);
@@ -1643,6 +1673,7 @@ async function recordLine(html, pov, ctx, echo = false) {
     storyHistory.push(entry);
     updateRollbackButton();
     await maybeParkRollback(ctx);
+    return entry; // a message line stashes the row its events rewrite (4.39)
 }
 
 // advance a parked rollback by exactly one line: re-arm the target past
@@ -2122,6 +2153,9 @@ function formatMessage(storypart, messagecontainer, messageObj, lastmsgObj, pov,
         messagecontainer.appendChild(messageAuthor);
     }
     messageObj.classList.add("message", mainPov ? "left" : "right");
+    // every bubble carries its author, so events restyle and quote
+    // without re-deriving it (4.39)
+    messageObj.dataset.pov = pov;
 
     if (unsent) {
         messageObj.classList.add("unsent");
@@ -2136,6 +2170,366 @@ function formatMessage(storypart, messagecontainer, messageObj, lastmsgObj, pov,
     messagecontainer.appendChild(messageObj);
 
     return [messagecontainer, messageObj, pov];
+}
+
+// ---- messaging lifecycle (design 4.39) -------------------------------------
+// the events act on the message the target names - the /target park, else
+// the nearest drawn bubble - and rewrite that message's history row from
+// the live bubble; nothing here writes state, so replay lands the same
+
+// message names key the typing map case-folded, whatever the pov case
+// setting says (4.39)
+function fold(name) {
+    return (name || "").toLowerCase();
+}
+
+// the message an event acts on: a standing /target, else the nearest one;
+// "unknown" (a /recap or a vanished target) and a blind nearest skip
+// until a fresh draw (4.39)
+function eventBubble(ctx) {
+    if (ctx.msgTarget === "unknown") return null;
+    if (ctx.msgTarget) return ctx.msgTarget;
+    if (ctx.msgNearestBlind) return null;
+    return ctx.msgChain[ctx.msgChain.length - 1] || null;
+}
+
+// the fixed chrome strings are engine constants, not msgids (4.39)
+const EDITED_TAG = "(edited)";
+const DELETED_LINE = "This message was deleted";
+
+function editedTag() {
+    const tag = document.createElement("div");
+    tag.className = "msg-tag";
+    tag.textContent = EDITED_TAG;
+    return tag;
+}
+
+// the Delivered/Read tag rides the newest sent message of yours (4.39);
+// when it moves, the bubble it left rewrites its row without it
+function moveStatusTag(ctx, bubble) {
+    const old = ctx.msgStatus;
+    if (old) {
+        const oldBubble = old.closest(".message");
+        old.remove();
+        ctx.msgStatus = null;
+        if (oldBubble) rewriteEntry(oldBubble);
+    }
+    const tag = document.createElement("div");
+    tag.className = "msg-status";
+    tag.textContent = "Delivered";
+    bubble.appendChild(tag);
+    ctx.msgStatus = tag;
+}
+
+// every event rewrites its message's row from the live bubble, and an
+// open transcript repaints behind it (4.39)
+function rewriteEntry(bubble) {
+    const entry = bubble._hist;
+    if (!entry) return;
+    entry.html = bubble.innerHTML;
+    refreshHistoryList();
+}
+
+// the payload after an event's marker, read as prose: inline markup,
+// {subs} and the translation table exactly as on a /note line (4.39)
+function payloadText(entry, ctx, lineIndex) {
+    const marks = newMarks();
+    collectTokens([entry.slice(1)], ctx, lineIndex, marks);
+    const hit = lookup(keyTokens([entry], ctx, lineIndex).trim());
+    return hit !== null ? substVars(hit, ctx.state.vars) : marks.text;
+}
+
+// a send resolves its own typing indicator in place, wherever it sits in
+// the chain: the bubble flips to sent and the line draws nothing (4.39)
+function resolveIndicator(ctx, key, bubble, text) {
+    ctx.msgTyping.delete(key);
+    bubble.classList.remove("unsent");
+    const colour = povColourFor(ctx.state, bubble.dataset.pov);
+    bubble.style.background = colour; // the CSS transition carries the swap
+    adjustTextColour(bubble, colour);
+    if (text.trim()) {
+        const body = bubble.querySelector(".msg-text");
+        if (body) body.innerHTML = DOMPurify.sanitize(marked.parse(text));
+    }
+    if (caseCheck(bubble.dataset.pov) === ctx.msgMine) {
+        moveStatusTag(ctx, bubble); // first, so the row captures the tag
+    }
+    const entry = bubble._hist;
+    if (entry) {
+        entry.html = bubble.innerHTML;
+        entry.msg = "sent";
+        refreshHistoryList();
+    }
+}
+
+// an unsent bubble deleted leaves the thread: its author line goes with
+// it and the grouping falls back to the message above (4.39)
+function vanishBubble(ctx, bubble) {
+    const index = ctx.msgChain.indexOf(bubble);
+    if (index >= 0) ctx.msgChain.splice(index, 1);
+    if (ctx.msgTarget === bubble) ctx.msgTarget = "unknown";
+    for (const [key, el] of [...ctx.msgTyping]) {
+        if (el === bubble) ctx.msgTyping.delete(key);
+    }
+    if (ctx.msgStatus && ctx.msgStatus.closest(".message") === bubble) {
+        ctx.msgStatus.remove();
+        ctx.msgStatus = null;
+    }
+    const entry = bubble._hist;
+    if (entry) {
+        entry.html = ""; // the row stays, emptied: a jump restores under it
+        refreshHistoryList();
+    }
+    const prev = bubble.previousElementSibling;
+    const next = bubble.nextElementSibling;
+    const hadAuthor = Boolean(prev && prev.classList.contains("message-author"));
+    const before = hadAuthor ? prev.previousElementSibling : prev;
+    bubble.remove();
+    if (hadAuthor) prev.remove();
+    // the merge bookkeeping the next draw reads falls back to the bubble
+    // the vanished one interrupted (4.39)
+    if (ctx.lastmessageobj === bubble) {
+        ctx.lastmessageobj = ctx.msgChain[ctx.msgChain.length - 1] || null;
+        ctx.lastmessagepov = ctx.lastmessageobj
+            ? ctx.lastmessageobj.dataset.pov
+            : null;
+    }
+    // the survivors regroup the way formatMessage would have grouped them
+    const beforeMsg =
+        before && before.classList.contains("message") ? before : null;
+    const afterMsg = next && next.classList.contains("message") ? next : null;
+    if (beforeMsg && afterMsg && beforeMsg.dataset.pov === afterMsg.dataset.pov) {
+        beforeMsg.classList.add("merge-bottom");
+        afterMsg.classList.add("merge-top");
+        return;
+    }
+    if (beforeMsg) beforeMsg.classList.remove("merge-bottom");
+    if (afterMsg) {
+        afterMsg.classList.remove("merge-top");
+        const predecessor = afterMsg.previousElementSibling;
+        if (!predecessor || !predecessor.classList.contains("message-author")) {
+            // its author line left with the indicator, so the run below
+            // wears one again
+            const author = document.createElement("div");
+            const pov = afterMsg.dataset.pov || "";
+            author.style.color = povColourFor(ctx.state, pov);
+            author.textContent = pov;
+            author.classList.add(
+                "message-author",
+                caseCheck(pov) === caseCheck(ctx.partmessagepov) ? "left" : "right"
+            );
+            afterMsg.parentElement.insertBefore(author, afterMsg);
+        }
+    }
+}
+
+// a reaction chip: emoji plus the reactor in their pov colour, and the
+// same emoji from the same reactor twice is one chip (4.39)
+function addReaction(ctx, bubble, who, emoji) {
+    const reactor = who || ctx.partmessagepov || "";
+    let row = bubble.querySelector(".msg-chips");
+    if (!row) {
+        row = document.createElement("div");
+        row.className = "msg-chips";
+        const body = bubble.querySelector(".msg-text");
+        if (body) body.after(row);
+        else bubble.appendChild(row);
+    }
+    for (const chip of row.children) {
+        if (chip.dataset.who === reactor && chip.dataset.emoji === emoji) return;
+    }
+    const chip = document.createElement("span");
+    chip.className = "msg-chip";
+    chip.dataset.who = reactor;
+    chip.dataset.emoji = emoji;
+    const face = document.createElement("span");
+    face.className = "msg-chip-emoji";
+    face.textContent = emoji;
+    const name = document.createElement("span");
+    name.className = "msg-chip-who";
+    name.textContent = reactor;
+    name.style.color = povColourFor(ctx.state, reactor);
+    chip.append(face, name);
+    row.appendChild(chip);
+}
+
+// the quote block: the quoted author over their text, snapshotted now so
+// a later edit or delete of the original never rewrites it (4.39)
+function applyReply(ctx, bubble, at) {
+    let source = at ? ctx.msgAnchors.get(at) : null;
+    if (!source || !source.isConnected) {
+        // no anchor named a message: the one before the acted-on bubble
+        const index = ctx.msgChain.indexOf(bubble);
+        source = index > 0 ? ctx.msgChain[index - 1] : null;
+    }
+    if (!source) return; // nothing earlier to quote: the check rejected it
+    bubble.querySelector(".msg-quote")?.remove();
+    const quote = document.createElement("div");
+    quote.className = "msg-quote";
+    const who = document.createElement("div");
+    who.className = "msg-quote-who";
+    const pov = source.dataset.pov || "";
+    who.textContent = pov;
+    who.style.color = povColourFor(ctx.state, pov);
+    const text = document.createElement("div");
+    text.className = "msg-quote-text";
+    const body = source.querySelector(".msg-text");
+    text.innerHTML = body ? body.innerHTML : source.innerHTML;
+    quote.append(who, text);
+    bubble.prepend(quote);
+}
+
+// /recap [n]: the last n sent rows of the session's log, oldest first,
+// redrawn as bubbles at the head of the thread; the copies flag recap so
+// a later recap never samples its own (4.39)
+async function drawRecap(count, ctx) {
+    const samples = storyHistory.filter(
+        entry => entry.msg === "sent" && !entry.recap && entry.html
+    ).slice(-count);
+    if (!samples.length) return;
+    if (!ctx.messagescontainer) {
+        ctx.messagescontainer = document.createElement("div");
+        ctx.messagescontainer.classList.add("messages");
+        const title = t(ctx.messagetitle || ctx.messageparttitle);
+        if (title) {
+            const head = document.createElement("div");
+            head.textContent = title;
+            head.classList.add("message-title");
+            ctx.messagescontainer.appendChild(head);
+        }
+        (ctx.partpovcontainer || ctx.storyPart).appendChild(
+            ctx.messagescontainer
+        );
+    }
+    // insert before the first real bubble, so the copies sit at the head
+    const head =
+        [...ctx.messagescontainer.children].find(el =>
+            el.classList.contains("message")
+        ) || null;
+    for (const sample of samples) {
+        const bubble = document.createElement("div");
+        const pov = sample.pov || "";
+        bubble.className = `message ${
+            caseCheck(pov) === caseCheck(ctx.partmessagepov) ? "left" : "right"
+        }`;
+        bubble.dataset.pov = pov;
+        bubble.style.background = povColourFor(ctx.state, pov);
+        adjustTextColour(bubble, bubble.style.background);
+        bubble.innerHTML = DOMPurify.sanitize(sample.html);
+        ctx.messagescontainer.insertBefore(bubble, head);
+        const entry = await recordLine(bubble.innerHTML, pov, ctx);
+        if (entry) {
+            entry.msg = "sent";
+            entry.recap = true;
+        }
+        bubble.dataset.speed = ctx.partPace * config.textSpeed;
+        await revealLine(bubble);
+    }
+    // recap copies land like any other message: no view yank (4.39)
+    if (!atBottom) showNewMessages();
+}
+
+// one of the seven line events (4.39): it draws no line of its own, so
+// the first token picks this path ahead of the exclusive-marker branch
+async function renderMessagingEvent(entry, ctx, lineIndex) {
+    const token = entry[0];
+    switch (token.k) {
+        case "target": {
+            const anchor = ctx.msgAnchors.get(token.at);
+            // a name no anchor holds, or one that drew no message, leaves
+            // the target where it stood (4.39)
+            if (anchor !== undefined && anchor !== null && anchor.isConnected) {
+                ctx.msgTarget = anchor;
+            }
+            return false;
+        }
+        case "recap":
+            // the copies sample outside the walk, so the nearest and the
+            // target go unknown exactly like a branch merge: later events
+            // no-op until a fresh message re-establishes them (4.39)
+            ctx.msgTarget = "unknown";
+            ctx.msgNearestBlind = true;
+            await drawRecap(Number(token.v) || 2, ctx);
+            return true;
+        case "read": {
+            const tag = ctx.msgStatus;
+            if (tag && tag.isConnected) {
+                tag.textContent = "Read";
+                tag.classList.add("read");
+            }
+            return false;
+        }
+        case "react": {
+            const bubble = eventBubble(ctx);
+            if (
+                !bubble ||
+                !bubble.isConnected ||
+                bubble.classList.contains("unsent") ||
+                bubble.classList.contains("deleted")
+            ) {
+                return false; // only a sent message takes a reaction
+            }
+            addReaction(ctx, bubble, token.who, token.v);
+            rewriteEntry(bubble);
+            return false;
+        }
+        case "reply": {
+            const bubble = eventBubble(ctx);
+            if (!bubble || !bubble.isConnected) return false;
+            applyReply(ctx, bubble, token.at);
+            rewriteEntry(bubble);
+            return false;
+        }
+        case "edit": {
+            const bubble = eventBubble(ctx);
+            if (
+                !bubble ||
+                !bubble.isConnected ||
+                bubble.classList.contains("unsent") ||
+                bubble.classList.contains("deleted")
+            ) {
+                return false;
+            }
+            const text = payloadText(entry, ctx, lineIndex);
+            let body = bubble.querySelector(".msg-text");
+            if (!body) {
+                body = document.createElement("div");
+                body.className = "msg-text";
+                bubble.prepend(body);
+            }
+            body.innerHTML = DOMPurify.sanitize(marked.parse(text));
+            bubble.querySelector(".msg-tag")?.remove();
+            const tag = editedTag();
+            const status = bubble.querySelector(".msg-status");
+            if (status) status.before(tag);
+            else bubble.appendChild(tag);
+            rewriteEntry(bubble);
+            return false;
+        }
+        case "delete": {
+            const bubble = eventBubble(ctx);
+            if (!bubble || !bubble.isConnected) return false;
+            if (bubble.classList.contains("unsent")) {
+                // it never went out, so it leaves the thread entirely; a
+                // tombstone text with it was a build error (4.39)
+                vanishBubble(ctx, bubble);
+                return false;
+            }
+            if (bubble.classList.contains("deleted")) return false;
+            const tombstone = payloadText(entry, ctx, lineIndex).trim();
+            const status = bubble.querySelector(".msg-status");
+            bubble.innerHTML = tombstone
+                ? DOMPurify.sanitize(marked.parse(tombstone))
+                : DELETED_LINE;
+            if (status) bubble.appendChild(status); // the receipt survives
+            bubble.classList.add("deleted");
+            bubble.style.background = "";
+            bubble.style.color = "";
+            rewriteEntry(bubble);
+            return false;
+        }
+    }
+    return false;
 }
 
 function updateWeather(weather) {
@@ -2635,10 +3029,28 @@ const EXCLUSIVE_MARKERS = new Set([
     "bars",
 ]);
 
+// the messaging events join the exclusive set's no-line rule, but their
+// payload rides beside the mk, so the first token picks their path ahead
+// of the length-1 branch (4.39)
+const MESSAGE_EVENTS = new Set([
+    "edit", "delete", "react", "reply", "target", "recap", "read",
+]);
+
 async function runMarker(token, ctx) {
     switch (token.k) {
         case "messageTitle":
             ctx.messagetitle = token.v;
+            break;
+        case "anchor":
+            // each anchor records the message drawn immediately before it,
+            // or nothing when the thread had none - or when a recap left
+            // the nearest unknown (4.39)
+            ctx.msgAnchors.set(
+                token.v,
+                ctx.msgNearestBlind
+                    ? null
+                    : ctx.msgChain[ctx.msgChain.length - 1] || null
+            );
             break;
         case "pause":
             await wait(toMillis(token.v));
@@ -2731,6 +3143,11 @@ function newMarks() {
         unsent: null,
         sheet: null, // design 4.23/4.26: the sheet kind the line joins
         journal: false, // design 4.26: the line is a journal entry, not prose
+        // messaging lifecycle (design 4.39)
+        messageDeleted: null, // the name a flashback tombstone speaks as
+        image: null, // the picture riding inside the bubble
+        edited: false, // the line tags its own message (edited)
+        divider: null, // a /day or /time label, drawn as its own line
     };
 }
 
@@ -2762,6 +3179,10 @@ function collectToken(token, ctx, lineIndex, marks) {
             else if (token.k === "pov" && marks.pov === null) marks.pov = token.v;
             else if (token.k === "message" && marks.message === null) marks.message = token.v;
             else if (token.k === "messageUnsent" && marks.unsent === null) marks.unsent = token.v;
+            else if (token.k === "messageDeleted" && marks.messageDeleted === null) marks.messageDeleted = token.v;
+            else if (token.k === "image" && marks.image === null) marks.image = token.v;
+            else if (token.k === "edited") marks.edited = true;
+            else if ((token.k === "day" || token.k === "time") && marks.divider === null) marks.divider = token.k;
             else if (["letter", "handwriting", "note", "aside"].includes(token.k) && marks.sheet === null) {
                 marks.sheet = token.k; // design 4.23/4.26: first marker wins
             } else if (token.k === "journal" && !marks.journal && marks.sheet === null) {
@@ -2901,6 +3322,11 @@ function closeSheet(ctx) {
 }
 
 async function renderLineTokens(entry, ctx, lineIndex) {
+    // a messaging event runs against the thread and draws no line of its
+    // own; the payload rides beside the mk, so the first token decides (4.39)
+    if (entry[0] && entry[0].t === "mk" && MESSAGE_EVENTS.has(entry[0].k)) {
+        return renderMessagingEvent(entry, ctx, lineIndex);
+    }
     // a whole-line marker runs its command and emits no text
     if (entry.length === 1 && entry[0].t === "mk" && EXCLUSIVE_MARKERS.has(entry[0].k)) {
         await runMarker(entry[0], ctx);
@@ -2946,6 +3372,45 @@ async function renderLineTokens(entry, ctx, lineIndex) {
         return false;
     }
 
+    // an /edited riding a message tags it above; alone with no prose it
+    // tags the nearest one, and prose beside it means the marker is
+    // ignored (4.39)
+    if (
+        marks.edited &&
+        !marks.text.trim() &&
+        !marks.message &&
+        !marks.unsent &&
+        !marks.messageDeleted &&
+        !marks.image
+    ) {
+        const bubble = eventBubble(ctx);
+        if (
+            bubble &&
+            bubble.isConnected &&
+            !bubble.classList.contains("unsent") &&
+            !bubble.classList.contains("deleted")
+        ) {
+            bubble.querySelector(".msg-tag")?.remove();
+            const tag = editedTag();
+            const status = bubble.querySelector(".msg-status");
+            if (status) status.before(tag);
+            else bubble.appendChild(tag);
+            rewriteEntry(bubble);
+        }
+        return false;
+    }
+
+    // a send resolves its own typing indicator in place, wherever it sits
+    // in the chain: the line draws nothing of its own (4.39)
+    if (marks.message) {
+        const key = fold(marks.message);
+        const typed = ctx.msgTyping.get(key);
+        if (typed) {
+            resolveIndicator(ctx, key, typed, marks.text);
+            return false;
+        }
+    }
+
     const storyLine = document.createElement("div");
     storyLine.className = "story-line";
 
@@ -2955,20 +3420,22 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     if (marks.effects.length) storyLine.classList.add(...marks.effects);
     if (ctx.effectPart.length) storyLine.classList.add(...ctx.effectPart);
 
-    // parse markdown to html; marked allows raw html through, so it goes
-    // into innerHTML only after DOMPurify has stripped anything active
-    storyLine.innerHTML = DOMPurify.sanitize(marked.parse(marks.text));
-    // captured before the reveal wraps the line's chars for the typewriter
-    const lineHtml = storyLine.innerHTML;
-
-    // render as a message, a sheet line, or plain prose
-    const foundmessagepov = marks.unsent || marks.message;
+    // render as a message, a sheet line, or plain prose (4.39: a picture
+    // or the part's pov alone draws a bubble too)
+    const foundmessagepov =
+        marks.unsent ||
+        marks.message ||
+        marks.messageDeleted ||
+        (marks.image ? (marks.pov || ctx.partmessagepov) : null);
     const sheetKind = foundmessagepov ? null : marks.sheet;
     // any drawn line without the sheet marker ends the sheet: the same rule
     // that ends a message thread, and a marker-only line draws nothing so it
     // leaves the sheet open (design 4.23)
     if (sheetKind !== ctx.sheetKind) closeSheet(ctx);
     if (sheetKind) {
+        // parse markdown to html; marked allows raw html through, so it
+        // goes into innerHTML only after DOMPurify has stripped anything active
+        storyLine.innerHTML = DOMPurify.sanitize(marked.parse(marks.text));
         if (!ctx.sheet) {
             ctx.sheet = document.createElement("div");
             ctx.sheet.className = sheetKind;
@@ -2990,8 +3457,28 @@ async function renderLineTokens(entry, ctx, lineIndex) {
         ctx.lastpov = null;
     } else if (foundmessagepov) {
         if (!ctx.partmessagepov) ctx.partmessagepov = foundmessagepov;
+        // the bubble's content: a picture rides above the caption, a
+        // flashback tombstone wears its line, an /edited tags it (4.39)
+        const caption = document.createElement("div");
+        caption.className = "msg-text";
+        caption.innerHTML = DOMPurify.sanitize(
+            marked.parse(
+                marks.messageDeleted && !marks.text.trim()
+                    ? DELETED_LINE
+                    : marks.text
+            )
+        );
+        if (marks.image) {
+            const pic = document.createElement("img");
+            pic.className = "msg-img";
+            pic.src = `images/${marks.image}`;
+            pic.alt = "";
+            storyLine.appendChild(pic);
+        }
+        storyLine.appendChild(caption);
+        if (marks.edited) storyLine.appendChild(editedTag());
         [ctx.messagescontainer, ctx.lastmessageobj, ctx.lastmessagepov] = formatMessage(
-            ctx.storyPart,
+            ctx.partpovcontainer || ctx.storyPart,
             ctx.messagescontainer,
             storyLine,
             ctx.lastmessageobj,
@@ -3002,9 +3489,35 @@ async function renderLineTokens(entry, ctx, lineIndex) {
             t(ctx.messagetitle || ctx.messageparttitle),
             ctx.state
         );
+        if (marks.messageDeleted) {
+            // the tombstone wears the neutral surface from the start
+            storyLine.classList.add("deleted");
+            storyLine.style.background = "";
+            storyLine.style.color = "";
+        }
+        // the thread this variant's events walk (4.39): a drawn message
+        // re-centres events on itself, an indicator joins the name map
+        ctx.msgChain.push(storyLine);
+        ctx.msgTarget = null;
+        ctx.msgNearestBlind = false; // the draw re-establishes the nearest
+        if (marks.unsent) {
+            ctx.msgTyping.set(fold(marks.unsent), storyLine);
+        } else if (
+            !marks.messageDeleted &&
+            caseCheck(foundmessagepov) === ctx.msgMine
+        ) {
+            moveStatusTag(ctx, storyLine);
+        }
+        if (!atBottom) showNewMessages();
         ctx.lastpovcontainer = null;
         ctx.lastpov = null;
     } else {
+        // parse markdown to html; marked allows raw html through, so it
+        // goes into innerHTML only after DOMPurify has stripped anything active
+        storyLine.innerHTML = DOMPurify.sanitize(marked.parse(marks.text));
+        // a /day or /time label draws centered in the flow, outside the
+        // thread, and ends the merge run like prose (4.39)
+        if (marks.divider) storyLine.classList.add("divider", marks.divider);
         ctx.messagescontainer = null;
         ctx.lastmessageobj = null;
         ctx.lastmessagepov = null;
@@ -3021,6 +3534,9 @@ async function renderLineTokens(entry, ctx, lineIndex) {
         ctx.lastpov = marks.pov || ctx.partpov;
     }
 
+    // the bubble's furniture is in place, so the history row takes the
+    // html the reader sees (4.39)
+    const lineHtml = storyLine.innerHTML;
     // ensure we wait the right amount of time between lines of text
     const speed = parsePaceMultiplier(marks.pace) * ctx.partPace * config.textSpeed;
     storyLine.dataset.speed = speed;
@@ -3030,7 +3546,17 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // snapshot a jump restores (4.4), and the entry carries the line's own
     // state for rollback - so entry i's snapshot is the state line i had
     // (4.4 P12); a rollback parks here with the line drawn
-    await recordLine(lineHtml, marks.pov || ctx.partpov, ctx, isEcho);
+    const record = await recordLine(
+        lineHtml,
+        foundmessagepov || marks.pov || ctx.partpov,
+        ctx,
+        isEcho
+    );
+    if (foundmessagepov && record) {
+        // a message line stashes the row its events rewrite (4.39)
+        record.msg = marks.unsent ? "unsent" : "sent";
+        storyLine._hist = record;
+    }
     return true;
 }
 
@@ -3141,6 +3667,16 @@ async function renderText(nodeContainer, state, node, variant, nodeId, storyInde
         lastmessagepov: null,
         lastpov: null,
         lastpovcontainer: null,
+        // the messaging thread this variant walks (design 4.39): the drawn
+        // bubbles in order, the outstanding typing indicators by case-folded
+        // name, each /anchor's bubble and the /target park over them
+        msgChain: [],
+        msgTyping: new Map(),
+        msgAnchors: new Map(),
+        msgTarget: null, // element | null | "unknown" after a /recap
+        msgNearestBlind: false, // a /recap: the nearest is unknown (4.39)
+        msgStatus: null, // the Delivered/Read tag on your newest message
+        msgMine: caseCheck(variant.messagepov || partpov),
         // paper sheets (design 4.23): the open element and the kind that fills it
         sheet: null,
         sheetKind: null,

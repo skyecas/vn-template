@@ -45,7 +45,7 @@ Families: voice/style (`/pov` `/colour` `/pace` `/focus` `/effect`
 `/atmosphere` `/accent` `/bars` `/after`), paper (`/letter`
 `/handwriting` `/note` `/aside` `/journal`), meta (`/set` `/clear`
 `/roll` `/input` `/anchor` `/message-title`), choices
-(`/choices`...`/endchoices`), messaging (4.39, **in progress**):
+(`/choices`...`/endchoices`), messaging (4.39):
 `/message` `/message-unsent` `/edit` `/delete` `/react` `/reply`
 `/target` `/message-deleted` `/recap` `/day` `/time` `/read`, inline
 `/image` `/edited`. Most markers own their whole line; spans (`/colour`,
@@ -101,7 +101,7 @@ the artifact shapes.
 - **Reader polish** (4.22, 4.28, 4.32, 4.36): toolbar relevance,
   choice browsing, previously-picked choices, settings bench
 - **Panels** (4.17): plot-thread tracker
-- **Messaging** (4.39, **in progress**): typing indicators resolved by
+- **Messaging** (4.39): typing indicators resolved by
   name, edits/deletes/replies/reactions, `/target` retargeting, images
   in bubbles, day/time dividers, read receipts, `/recap` continuity,
   new-messages pill

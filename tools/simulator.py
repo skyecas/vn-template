@@ -55,6 +55,10 @@ EXCLUSIVE_MARKERS = {
     "bars",
 }
 
+# the messaging events join the no-line rule, but their payload rides
+# beside the mk, so the first token picks their path (script.js MESSAGE_EVENTS)
+MESSAGE_EVENTS = {"edit", "delete", "react", "reply", "target", "recap", "read"}
+
 
 def load_artifact(story_path: str | Path = "site/story.json") -> None:
     """load story.json + config.yaml + named_colours; run from the repo root.
@@ -1408,6 +1412,50 @@ def step_response(state: dict[str, Any], step: int) -> str | None:
     return response
 
 
+def _has_recap(entries: list[Any]) -> bool:
+    """whether any branch of the variant can run a /recap (4.39)"""
+    for entry in entries or []:
+        for token in entry:
+            kind = token.get("t")
+            if kind == "mk" and token.get("k") == "recap":
+                return True
+            if kind in ("if", "alt"):
+                if _has_recap(token.get("then") or []) or _has_recap(
+                    token.get("else") or []
+                ):
+                    return True
+                for branch in token.get("branches") or []:
+                    if _has_recap(branch or []):
+                        return True
+            elif kind == "choices":
+                for choice in token.get("choices") or []:
+                    if _has_recap(choice.get("then") or []):
+                        return True
+    return False
+
+
+def _session_thread(
+    state: dict[str, Any],
+) -> list[tuple[str, str, bool]]:
+    """the messages every step before this one drew, for a /recap (4.39)"""
+    step = len(state.get("path") or []) - 1
+    thread: list[tuple[str, str, bool]] = []
+    if step < 1:
+        return thread
+    for earlier in compute_step_states(state)[:step]:
+        # a resume step shows choices only: its node drew long ago (1.9)
+        if earlier.get("resume") and earlier["resume"][-1]:
+            continue
+        path = earlier.get("path") or []
+        node = story["nodes"].get(path[-1]) if path else None
+        if node is None:
+            continue
+        variant = node_variant(node, (earlier.get("variants") or [None])[-1])
+        out: list[tuple[str | None, str]] = []
+        _display_lines(earlier, node, variant, path[-1], out, thread)
+    return thread
+
+
 def display_lines(
     state: dict[str, Any],
     node: dict[str, Any],
@@ -1415,8 +1463,29 @@ def display_lines(
     node_id: str,
 ) -> list[tuple[str | None, str]]:
     """visible (speaker, text) lines exactly as the browser would draw them"""
-    lines_out: list[tuple[str | None, str]] = []
+    out: list[tuple[str | None, str]] = []
+    # a /recap samples the session's saved thread: the steps before this
+    # one rebuild it, the way the history panel holds the whole session (4.39)
+    thread: list[tuple[str, str, bool]] = (
+        _session_thread(state) if _has_recap(variant.get("lines") or []) else []
+    )
+    _display_lines(state, node, variant, node_id, out, thread)
+    return out
+
+
+def _display_lines(
+    state: dict[str, Any],
+    node: dict[str, Any],
+    variant: dict[str, Any],
+    node_id: str,
+    out: list[tuple[str | None, str]],
+    thread: list[tuple[str, str, bool]],
+) -> None:
+    """one step's lines; `thread` carries the session's messages in and
+    this step's own messages out, so a send resolves only against what
+    this step drew - the browser's thread resets at every node (4.39)"""
     partpov = variant.get("pov")
+    base = len(thread)
     # pre-increment visit number, matching the walk done while entering
     visit_number = max(0, state["visits"].get(node_id, 1) - 1)
     step = len(state["path"]) - 1
@@ -1432,6 +1501,12 @@ def display_lines(
     )
 
     def render_entry(entry: list[dict[str, Any]], line_index: int) -> None:
+        # a messaging event runs against the thread and draws no line of
+        # its own; the payload rides beside the mk, so the first token
+        # decides (4.39)
+        if entry and entry[0].get("t") == "mk" and entry[0].get("k") in MESSAGE_EVENTS:
+            render_event(entry[0])
+            return
         if (
             len(entry) == 1
             and entry[0].get("t") == "mk"
@@ -1445,15 +1520,17 @@ def display_lines(
             # when no response stands: no line, no history (design 4.4)
             if not response:
                 return
-            lines_out.append((partpov, f"[{subst_vars(response, state['vars'])}]"))
+            out.append((partpov, f"[{subst_vars(response, state['vars'])}]"))
             return
         text = ""
         pov: str | None = None
         message: str | None = None
         unsent: str | None = None
+        deleted: str | None = None  # the name a flashback tombstone speaks as
+        image: str | None = None  # the picture riding inside the bubble
 
         def collect(tokens: list[dict[str, Any]]) -> None:
-            nonlocal text, pov, message, unsent
+            nonlocal text, pov, message, unsent, deleted, image
             for token in tokens:
                 kind = token.get("t")
                 if kind == "lit":
@@ -1491,10 +1568,54 @@ def display_lines(
                         message = token["v"]
                     elif key == "messageUnsent" and unsent is None:
                         unsent = token["v"]
+                    elif key == "messageDeleted" and deleted is None:
+                        deleted = token["v"]
+                    elif key == "image" and image is None:
+                        image = token["v"]
 
         collect(entry)
+        if message is not None:
+            # a send resolves its own indicator in place, wherever it sits
+            # in the thread: the line draws nothing of its own and the
+            # payload swaps the draft (4.39)
+            key = message.casefold()
+            for i in range(len(thread) - 1, base - 1, -1):
+                speaker, draft, sent = thread[i]
+                if not sent and speaker.casefold() == key:
+                    thread[i] = (speaker, text or draft, True)
+                    return
+        # the bubble's author: a message marker's name wins, an image rides
+        # the message pov, prose takes the line's pov (4.39, browser order)
+        if unsent or message or deleted:
+            sender: str | None = unsent or message or deleted
+            is_message = True
+        elif image is not None:
+            sender = pov or variant.get("messagepov") or partpov
+            is_message = bool(sender)
+        else:
+            sender = pov or partpov
+            is_message = False
+        if deleted and not text:
+            text = "This message was deleted"  # fixed chrome (4.39)
         if text:
-            lines_out.append((pov or message or unsent or partpov, text))
+            out.append((sender, text))
+        if is_message:
+            # (speaker, text, sent): the thread recap samples and the next
+            # send resolves against (4.39)
+            thread.append((sender or "", text, unsent is None))
+
+    def render_event(token: dict[str, Any]) -> None:
+        """one of the seven line events: only a /recap draws (4.39)
+
+        edit/delete/react/reply/target/read rewrite bubbles in the browser;
+        the sim keeps its rows as drawn - a display-only divergence
+        """
+        if token.get("k") != "recap":
+            return
+        count = token.get("v") or 2
+        samples = [entry for entry in thread if entry[2]][-count:]
+        for speaker, text, _sent in samples:
+            out.append((speaker, text))
 
     def render_line_list(entries: list[Any]) -> bool:
         """walk the lines; True stops early (a recorded exit or a live park)"""
@@ -1600,7 +1721,6 @@ def display_lines(
         # fall back to drawing the node from the top (design 1.6)
         landing = None
         render_line_list(lines)
-    return lines_out
 
 
 # ---- random walks (design 4.2: --sim N) ------------------------------------

@@ -39,6 +39,7 @@ a small template for web based choice engine stories
   - [Ambience](#ambience)
   - [Letters and handwriting](#letters-and-handwriting)
   - [Notes, asides and the journal](#notes-asides-and-the-journal)
+  - [Messaging](#messaging)
   - [Chapter cards](#chapter-cards)
   - [Node transitions](#node-transitions)
   - [Presentation modes](#presentation-modes)
@@ -924,6 +925,27 @@ when the story files an entry) opens a panel listing entries in read order, rebu
 lines on every replay. Journal state never touches saves or the URL, and `?journal=1` parks the
 panel open for a headless dump; the render fixtures (`tests/render/fixtures.py`) keep the live
 demo.
+
+## Messaging
+
+`/message name` dresses a line as a chat bubble from `name`; `/message-unsent name` shows it as an
+unsent draft while the author is still typing, and `/message-deleted name` draws a tombstone with
+its own text or the fixed "This message was deleted" line. The message marker names the author
+wherever `/pov` sits, an `/image` on the line groups inside the bubble above its caption, and
+`message-pov:` / `message-title:` on a node's front matter pick your send's colour and the window
+title.
+
+Seven lifecycle events write no state: `/edit` and `/delete` rewrite the anchored or nearest
+bubble (`/anchor` names one, otherwise the last drawn), `/react emoji` adds a chip carrying the
+reactor's name, `/reply [name]` quotes a message, `/target name` pins where your next send lands,
+`/recap [n]` redraws the last `n` sent messages from the session's history, and `/read` flips your
+newest message's receipt from Delivered to Read. `/day label` and `/time label` print a divider
+between messages.
+
+Typing indicators run on their own: an unsent line shows its author typing, incoming messages pass
+over your pending send without hiding it, your next send resolves it in place, and new arrivals
+while scrolled up raise a pill instead of yanking the view. `story/messages-test.md` walks every
+case; `docs/design.md` 4.39 is the full specification.
 
 ## Chapter cards
 

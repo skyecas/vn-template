@@ -30,6 +30,8 @@ choices:
       to: audio-test
     - label: How do I juice up sprites
       to: sprite-juice
+    - label: How do I write a chat with edits and reactions
+      to: messages-test
     - label: How do I light a scene
       to: scene-atmosphere
     - label: How do I switch between the book and a classic textbox

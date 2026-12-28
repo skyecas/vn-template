@@ -551,6 +551,8 @@ body.wide-choices {
     position: relative;
     margin-bottom: 1em;
     color: inherit;
+    /* an indicator resolving to sent swaps its surface here (4.39) */
+    transition: background-color 0.3s ease;
 }
 .message.left {
     align-self: flex-end;
@@ -640,6 +642,126 @@ body.wide-choices {
     90% {
         transform: translateX(-50%) translateY(-0.2em);
     }
+}
+
+/* the messaging lifecycle (design 4.39): bubble furniture, event chrome,
+   day/time dividers and the new-messages pill */
+
+.msg-img {
+    display: block;
+    max-width: 100%;
+    border-radius: 0.75em;
+    margin-bottom: 0.35em;
+}
+.msg-quote {
+    text-align: left;
+    padding: 0.3em 0.5em;
+    margin-bottom: 0.35em;
+    border-left: 3px solid color-mix(in srgb, currentColor 35%, transparent);
+    background: color-mix(in srgb, currentColor 8%, transparent);
+    border-radius: 0.5em;
+    font-size: 0.9em;
+    opacity: 0.9;
+}
+.msg-quote-who {
+    font-weight: bold;
+}
+.msg-quote-text {
+    opacity: 0.85;
+}
+.msg-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3em;
+    margin-top: 0.35em;
+}
+.message.left .msg-chips {
+    justify-content: flex-end;
+}
+.msg-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25em;
+    padding: 0.05em 0.5em;
+    font-size: 0.8em;
+    border-radius: 1em;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.msg-tag {
+    display: block;
+    text-align: right; /* design 4.39: small, muted, right-aligned */
+    font-size: 0.75em;
+    font-style: italic;
+    opacity: 0.7;
+    margin-top: 0.2em;
+}
+.msg-status {
+    display: block;
+    font-size: 0.7em;
+    opacity: 0.65;
+    margin-top: 0.2em;
+    text-align: right;
+}
+.message.deleted {
+    /* JS clears the inline bubble colour, so the neutral surface wins */
+    background: #e8e8e8;
+    color: #555;
+    font-style: italic;
+    opacity: 0.8;
+}
+.message.unsent .msg-text {
+    /* the draft shows through the pulse the unsent bubble already wears */
+    opacity: 1;
+}
+
+/* a /day or /time label sits centered in the flow, outside the thread */
+.story-line.divider {
+    text-align: center;
+    margin: 0.8em auto;
+    max-width: 70%;
+}
+.story-line.divider.day {
+    display: flex;
+    align-items: center;
+    gap: 0.8em;
+    font-weight: bold;
+    opacity: 0.9;
+}
+.story-line.divider.day::before,
+.story-line.divider.day::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+}
+.story-line.divider.time {
+    font-size: 0.85em;
+    opacity: 0.65;
+}
+
+/* the new-messages pill (4.39): fixed over the thread, never yanks the view */
+#new-messages {
+    position: fixed;
+    left: 50%;
+    bottom: 3.1rem;
+    transform: translateX(-50%);
+    z-index: 13;
+    padding: 0.45rem 0.9rem;
+    font-family: var(--ui-font);
+    font-size: 0.85rem;
+    color: var(--text);
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+#new-messages[hidden] {
+    display: none;
+}
+#new-messages:hover {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 /* letters and handwriting (design 4.23): a paper sheet in the story flow,
