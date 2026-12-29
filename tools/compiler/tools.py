@@ -335,10 +335,30 @@ for (let sweep = 0; sweep < 3; sweep++) {
   [...rowKeys].reverse().forEach(r => barycenterSort(layers[r], succs));
 }
 Object.entries(layers).forEach(([d, ns]) => {
+  ns.forEach(n => { n.y = 150 + (Number(d) - minRow) * ROW_H; });
+});
+// parent-anchored x: children sit beneath their parents (mean of
+// above-row predecessors), then each row is spread to the minimum
+// column spacing left-to-right and clamped into the canvas. Rows
+// are never centred as a block, so a main line runs straight down
+// and endings hang beside it instead of appearing to continue it.
+rowKeys.forEach(r => {
+  const ns = layers[r];
   ns.forEach((n, i) => {
-    n.y = 150 + (Number(d) - minRow) * ROW_H;
-    n.x = W / 2 + (i - (ns.length - 1) / 2) * 400;
+    const ps = (preds[n.id] || []).filter(id => byId[id] && byId[id].row < r);
+    n.x = ps.length
+      ? ps.reduce((s, id) => s + byId[id].x, 0) / ps.length
+      : W / 2 + (i - (ns.length - 1) / 2) * 400;
   });
+  for (let i = 1; i < ns.length; i++) {
+    if (ns[i].x < ns[i - 1].x + 400) ns[i].x = ns[i - 1].x + 400;
+  }
+  if (ns.length) {
+    const over = ns[ns.length - 1].x - (W - 200);
+    if (over > 0) ns.forEach(n => { n.x -= over; });
+    const under = 200 - ns[0].x;
+    if (under > 0) ns.forEach(n => { n.x += under; });
+  }
 });
 
 // --- render ---
