@@ -105,9 +105,15 @@ class WeatherSystem {
 	setWeather(type) {
 		type = (type || "clear").toLowerCase();
 		if (type === "none" || type === "clear") {
-			// transition to empty
-			if (!this.currentEffect) return;
+			// transition to empty; a fade-in still in flight must be
+			// cancelled, not allowed to complete into the cleared scene
 			this.nextEffect = null;
+			if (!this.currentEffect) {
+				this.transitioning = false;
+				this.transitionAlpha = 0;
+				this.clearCanvas();
+				return;
+			}
 			this.startTransition(this.clearFadeDuration);
 			this.kick();
 			return;

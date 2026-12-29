@@ -465,12 +465,14 @@ def _parse_inline_choices(
         if call and not target:
             raise ValueError(f"line {block_line}: choice {i + 1} call needs a to")
         then_raw = entry.get("then")
-        if then_raw is not None and (target or at or call or returns):
-            # an exit has no gather to resume and a landing cannot know which
-            # thread ran (design 1.3)
+        if then_raw is not None and (at or call or returns):
+            # a plain `to` exit renders its thread, then the gather stops
+            # and the transition enters the target; `at` (an anchor
+            # landing), `call` (stack push) and `return` (stack pop)
+            # still cannot know which thread ran (design 1.3, amended)
             raise ValueError(
                 f"line {block_line}: choice {i + 1} `then` needs a plain "
-                "continue (no to, at, call or return)"
+                "continue or a plain `to` (no at, call or return)"
             )
         for key in entry:
             if key not in INLINE_CHOICE_KEYS:

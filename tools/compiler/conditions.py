@@ -20,10 +20,12 @@ _COND_TOKEN = re.compile(
         (?P<lparen>\()
       | (?P<rparen>\))
       | (?P<cmp>==|!=|>=|<=|>|<)
+      | (?P<near>~)
       | (?P<str>"[^"]*"|'[^']*')
       | (?P<arith>[+\-*/])
       | (?P<num>-?\d+(?:\.\d+)?)
       | (?P<ident>[A-Za-z_][\w-]*)
+      | (?P<dot>\.)
     )""",
     re.VERBOSE,
 )
@@ -147,6 +149,43 @@ class _CondParser:
             else:
                 raise CondError(f"expected a list item after {op} in {self.text!r}")
             return {"op": "cmp", "lhs": lhs, "cmp": op, "rhs": atom}
+        if token and token[0] == "near":
+            # mood.skye ~ happy or relationship.skye.nev ~ close
+            # optional threshold: mood.skye ~ happy > 0.5
+            self.take()  # consume ~
+            kind, value = self.take()
+            if kind != "ident":
+                raise CondError(
+                    f"expected emotion/status name after ~ in {self.text!r}"
+                )
+            threshold = None
+            nxt = self.peek()
+            if nxt and nxt[0] == "cmp" and nxt[1] in {">", ">="}:
+                self.take()
+                tkind, tval = self.take()
+                if tkind != "num":
+                    raise CondError(
+                        f"expected number after ~ {value} {nxt[1]} in {self.text!r}"
+                    )
+                threshold = float(tval)
+            if isinstance(lhs, dict) and lhs.get("op") == "mood_char":
+                result = {"op": "mood_near", "char": lhs["char"], "emotion": value}
+                if threshold is not None:
+                    result["threshold"] = threshold
+                return result
+            if isinstance(lhs, dict) and lhs.get("op") == "rel_pair":
+                result = {
+                    "op": "rel_near",
+                    "a": lhs["a"],
+                    "b": lhs["b"],
+                    "status": value,
+                }
+                if threshold is not None:
+                    result["threshold"] = threshold
+                return result
+            raise CondError(
+                f"~ operator needs mood.X or relationship.X.Y in {self.text!r}"
+            )
         if token and token[0] == "cmp":
             op = self.take()[1]
             rhs = self.parse_term()
@@ -160,6 +199,9 @@ class _CondParser:
             "cmp",
             "thread_done",
             "unlocked",
+            "from_node",
+            "mood_axis",
+            "rel_axis",
         }:
             return lhs
         if isinstance(lhs, dict) and lhs.get("op") == "thread":
@@ -236,7 +278,43 @@ class _CondParser:
             name = self.expect("ident")
             self.expect("rparen")
             return {"op": "unlocked", "id": name}
+        if (
+            kind == "ident"
+            and value == "from"
+            and (nxt := self.peek())
+            and nxt[0] == "lparen"
+        ):
+            # entry-origin check: true when entered from this node
+            self.take()
+            name = self.expect("ident")
+            self.expect("rparen")
+            return {"op": "from_node", "id": name}
         if kind == "ident":
+            # check for dot notation: mood.skye.valence, relationship.skye.nev.power
+            path = [value]
+            while self.peek() and self.peek()[0] == "dot":
+                self.take()  # consume dot
+                nxt = self.peek()
+                if not nxt or nxt[0] != "ident":
+                    raise CondError(f"expected identifier after dot in {self.text!r}")
+                self.take()
+                path.append(nxt[1])
+            if len(path) > 1:
+                # mood.char (for ~ operator), mood.char.axis, relationship.a.b (for ~), relationship.a.b.axis
+                if path[0] == "mood" and len(path) == 2:
+                    return {"op": "mood_char", "char": path[1]}
+                if path[0] == "mood" and len(path) == 3:
+                    return {"op": "mood_axis", "char": path[1], "axis": path[2]}
+                if path[0] == "relationship" and len(path) == 3:
+                    return {"op": "rel_pair", "a": path[1], "b": path[2]}
+                if path[0] == "relationship" and len(path) == 4:
+                    return {
+                        "op": "rel_axis",
+                        "a": path[1],
+                        "b": path[2],
+                        "axis": path[3],
+                    }
+                raise CondError(f"invalid dot path {'.'.join(path)!r} in {self.text!r}")
             return value
         raise CondError(f"unexpected {value!r} in {self.text!r}")
 
@@ -445,6 +523,12 @@ def cond_names(cond: dict | None) -> set[str]:
                     names.add(side.get("id", ""))
                 elif isinstance(side, dict) and side.get("op") == "size":
                     names.add(side.get("name", ""))
+                elif isinstance(side, dict) and side.get("op") in {
+                    "mood_axis",
+                    "rel_axis",
+                }:
+                    # mood/relationship axes are not vars
+                    pass
     return names - {""}
 
 

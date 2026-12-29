@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from simulator import (
+    _classify_mood,
+    _classify_relationship,
     apply_transition,
     compute_step_states,
     display_lines,
@@ -257,6 +259,28 @@ def main() -> int:
                 print("  (nothing to go back to)")
             continue
         if command == "state":
+            node_id = state["path"][-1] if state["path"] else "(none)"
+            print(f"  node: {node_id}")
+            for char in sorted(state.get("mood") or {}):
+                result = _classify_mood(char, state)
+                axes = state["mood"][char]
+                detail = ", ".join(f"{k} {v:.1f}" for k, v in axes.items())
+                print(
+                    f"  mood {char}: {result['emotion']} ({result['gradation']:.0%}) [{detail}]"
+                )
+            for pair in sorted(state.get("relationship") or {}):
+                a_name, _, b_name = pair.partition(".")
+                result = _classify_relationship(a_name, b_name, state)
+                axes = state["relationship"][pair]
+                detail = ", ".join(f"{k} {v:.1f}" for k, v in axes.items())
+                qualities = ", ".join(q["name"] for q in result.get("qualities") or [])
+                print(
+                    f"  rel {pair}: {result['status']} ({result['gradation']:.0%})"
+                    + (f" + {qualities}" if qualities else "")
+                    + f" [{detail}]"
+                )
+            flags = sorted(k for k, v in (state.get("vars") or {}).items() if v is True)
+            print(f"  flags: {', '.join(flags) if flags else '(none)'}")
             print(json.dumps(state, indent=2, ensure_ascii=False))
             continue
         if command in {"save", "load"}:

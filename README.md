@@ -1300,7 +1300,7 @@ once your own media goes in.
 
 # Checks
 
-`python3 tools/generate_story.py` runs 76 checks over the story. Failures (❌) stop generation and
+`python3 tools/generate_story.py` runs 77 checks over the story. Failures (❌) stop generation and
 exit non-zero; warnings (⚠️) are printed but let the story through. CI runs the same generator,
 `ruff check`/`ruff format --check`, the pytest suite and the render battery (headless drivers
 over a scratch build, design 4.12) on every push and pull request, and deploys to GitHub Pages

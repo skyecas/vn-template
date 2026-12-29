@@ -32,6 +32,29 @@ _ATOM = r"(?:\"[^\"]*\"|'[^']*'|[\w-]+)"
 _EFFECT_APPEND = re.compile(rf"^([\w-]+)\s*\+\s*({_ATOM})$")
 _EFFECT_REMOVE = re.compile(rf"^([\w-]+)\s+-\s*({_ATOM})$")
 _EFFECT_SET = re.compile(r"^([\w-]+)$")
+_EFFECT_PUSH = re.compile(r"^push\s+(.+)$")
+_EFFECT_POP = re.compile(r"^pop\s+(.+)$")
+# mood/rel effects: /mood skye happy, /mood skye +happy, /mood skye valence 5
+# /rel skye nev close, /rel skye nev +close, /rel skye nev power -2
+_EFFECT_MOOD_SET = re.compile(r"^mood\s+(\w+)\s+(\w+)$")
+_EFFECT_MOOD_DELTA = re.compile(r"^mood\s+(\w+)\s+\+(\w+)$")
+_EFFECT_MOOD_AXIS = re.compile(r"^mood\s+(\w+)\s+(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$")
+_EFFECT_REL_SET = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+(\w+)$")
+_EFFECT_REL_DELTA = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+\+(\w+)$")
+_EFFECT_REL_AXIS = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$")
+# dot notation effects: mood.skye +calm, mood.skye.valence %+ 2, relationship.skye.nev.power -2
+_EFFECT_MOOD_DOT_DELTA = re.compile(r"^mood\.(\w+)\s+\+(\w+)$")
+_EFFECT_MOOD_DOT_AXIS = re.compile(r"^mood\.(\w+)\.(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$")
+_EFFECT_MOOD_DOT_FAIR = re.compile(
+    r"^mood\.(\w+)\.(\w+)\s*%\s*([+-])\s*(\d+(?:\.\d+)?)$"
+)
+_EFFECT_REL_DOT_DELTA = re.compile(r"^relationship\.(\w+)\.(\w+)\s+\+(\w+)$")
+_EFFECT_REL_DOT_AXIS = re.compile(
+    r"^relationship\.(\w+)\.(\w+)\.(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$"
+)
+_EFFECT_REL_DOT_FAIR = re.compile(
+    r"^relationship\.(\w+)\.(\w+)\.(\w+)\s*%\s*([+-])\s*(\d+(?:\.\d+)?)$"
+)
 
 
 class EffectError(ValueError):
@@ -88,8 +111,94 @@ def parse_effect(text: str) -> dict:
         return {"op": "append", "name": match.group(1), "item": _atom(match.group(2))}
     if match := _EFFECT_REMOVE.match(raw):
         return {"op": "remove", "name": match.group(1), "item": _atom(match.group(2))}
+    if match := _EFFECT_PUSH.match(raw):
+        return {"op": "push_choice", "id": match.group(1)}
+    if match := _EFFECT_POP.match(raw):
+        return {"op": "pop_choice", "id": match.group(1)}
     if match := _EFFECT_SET.match(raw):
         return {"op": "set", "name": match.group(1)}
+    # mood/rel effects
+    if match := _EFFECT_MOOD_DELTA.match(raw):
+        return {"op": "mood_delta", "char": match.group(1), "emotion": match.group(2)}
+    if match := _EFFECT_MOOD_SET.match(raw):
+        return {"op": "mood_set", "char": match.group(1), "emotion": match.group(2)}
+    if match := _EFFECT_MOOD_AXIS.match(raw):
+        val = float(match.group(3).replace(" ", ""))
+        return {
+            "op": "mood_axis",
+            "char": match.group(1),
+            "axis": match.group(2),
+            "val": int(val) if val.is_integer() else val,
+        }
+    if match := _EFFECT_REL_DELTA.match(raw):
+        return {
+            "op": "rel_delta",
+            "a": match.group(1),
+            "b": match.group(2),
+            "status": match.group(3),
+        }
+    if match := _EFFECT_REL_SET.match(raw):
+        return {
+            "op": "rel_set",
+            "a": match.group(1),
+            "b": match.group(2),
+            "status": match.group(3),
+        }
+    if match := _EFFECT_REL_AXIS.match(raw):
+        val = float(match.group(4).replace(" ", ""))
+        return {
+            "op": "rel_axis",
+            "a": match.group(1),
+            "b": match.group(2),
+            "axis": match.group(3),
+            "val": int(val) if val.is_integer() else val,
+        }
+    # dot notation effects
+    if match := _EFFECT_MOOD_DOT_DELTA.match(raw):
+        return {"op": "mood_delta", "char": match.group(1), "emotion": match.group(2)}
+    if match := _EFFECT_MOOD_DOT_AXIS.match(raw):
+        val = float(match.group(3).replace(" ", ""))
+        return {
+            "op": "mood_axis_set",
+            "char": match.group(1),
+            "axis": match.group(2),
+            "val": int(val) if val.is_integer() else val,
+        }
+    if match := _EFFECT_MOOD_DOT_FAIR.match(raw):
+        amount = float(match.group(4))
+        val = int(amount) if amount.is_integer() else amount
+        return {
+            "op": "mood_axis_add",
+            "char": match.group(1),
+            "axis": match.group(2),
+            "val": val if match.group(3) == "+" else -val,
+        }
+    if match := _EFFECT_REL_DOT_DELTA.match(raw):
+        return {
+            "op": "rel_delta",
+            "a": match.group(1),
+            "b": match.group(2),
+            "status": match.group(3),
+        }
+    if match := _EFFECT_REL_DOT_AXIS.match(raw):
+        val = float(match.group(4).replace(" ", ""))
+        return {
+            "op": "rel_axis_set",
+            "a": match.group(1),
+            "b": match.group(2),
+            "axis": match.group(3),
+            "val": int(val) if val.is_integer() else val,
+        }
+    if match := _EFFECT_REL_DOT_FAIR.match(raw):
+        amount = float(match.group(5))
+        val = int(amount) if amount.is_integer() else amount
+        return {
+            "op": "rel_axis_add",
+            "a": match.group(1),
+            "b": match.group(2),
+            "axis": match.group(3),
+            "val": val if match.group(4) == "+" else -val,
+        }
     raise EffectError(f"cannot parse effect {text!r}")
 
 

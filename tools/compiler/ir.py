@@ -28,6 +28,7 @@ class ChoiceIR:
     line: int = 1
     cond: dict | None = None
     effects: list[dict] = field(default_factory=list)
+    then: list[list[dict]] | None = None  # frontmatter thread body (1.3 ext)
     once: bool = False
     chance: int = 100
     fallback: bool = False
@@ -83,6 +84,10 @@ class VariantIR:
     accent: str | None = None
     accentmood: str | float | None = None
     bars: bool | None = None
+    history: str | None = None
+    # origin-keyed variant: renders only when entered from one of these
+    # nodes; None = default pool (design 1.12 extension, from:)
+    from_nodes: list[str] | None = None
 
     @property
     def text(self) -> str:
@@ -131,6 +136,7 @@ PRESENTATION_KEYS = {
     "accent": "accent",
     "accent-mood": "accentmood",
     "bars": "bars",
+    "history": "history",
 }
 
 # scene dials whose falsy value is still a real setting (design 4.14):

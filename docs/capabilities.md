@@ -69,7 +69,7 @@ the artifact shapes.
 
 ## Checks and analysis (design 4.1-4.2)
 
-- **76 checks** in the registry (errors and warnings), including
+- **77 checks** in the registry (errors and warnings), including
   `message_events` for the message lifecycle; suppress with
   `// lint: ignore <check>: <reason>`; the repo story's accepted
   baseline is exactly four warnings (`contrast`, `invalid_links`,

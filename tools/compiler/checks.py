@@ -1547,12 +1547,13 @@ def unreachable_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:
         return every_node
 
     visited: set[str] = set()
+    expanded: set[int] = set()
     while stack:
         node = stack.pop()
-        if node.pathname in visited:
-            continue
-
         visited.add(node.pathname)
+        if id(node) in expanded:
+            continue
+        expanded.add(id(node))
         path = parts[node.pathname]
         if path.is_end:
             continue
@@ -1566,6 +1567,35 @@ def unreachable_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:
         if path.next and path.next in parts:
             stack.extend(parts[path.next].variants)
     return [node for node in every_node if node.pathname not in visited]
+
+
+def alternative_chapters(parts: dict[str, NodeIR]) -> list[VariantIR]:
+    """suffixed sibling chapters (ch-037b) must fork from a shared
+    predecessor with their base node (ch-037): alternatives are told
+    from the split, never reached only through their sibling (4.1)"""
+    bad: list[VariantIR] = []
+    for path in parts.values():
+        m = re.match(r"^ch-(\d+)([a-z])$", path.id)
+        if not m:
+            continue
+        base_id = f"ch-{m.group(1)}"
+        if base_id not in parts:
+            bad.extend(path.variants)
+            continue
+        shared = False
+        for other in parts.values():
+            targets: set[str] = set()
+            for variant in other.variants:
+                for choice in all_choices(variant):
+                    targets.update(choice_edges(choice))
+            if other.next:
+                targets.add(other.next)
+            if path.id in targets and base_id in targets:
+                shared = True
+                break
+        if not shared:
+            bad.extend(path.variants)
+    return bad
 
 
 def shortest_paths(parts: dict[str, NodeIR]) -> dict[str, int]:
@@ -1973,12 +2003,40 @@ def background_markers(parts: dict[str, NodeIR]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _repo_config() -> dict:
+    """root config deep-merged with the story overlay, mirroring
+    generate_story.write_merged_config (dicts merge, null deletes)"""
+    try:
+        base = safe_load(Path("config.yaml").read_text()) or {}
+    except OSError:
+        base = {}
+
+    def merge(b, o):
+        out = dict(b)
+        for key, value in o.items():
+            if value is None:
+                out.pop(key, None)
+            elif isinstance(value, dict) and isinstance(out.get(key), dict):
+                out[key] = merge(out[key], value)
+            else:
+                out[key] = value
+        return out
+
+    from . import load as _loader
+
+    overlay_path = _loader.STORY_DIR / "config.yaml"
+    if not overlay_path.is_file():
+        return base
+    try:
+        overlay = safe_load(overlay_path.read_text()) or {}
+    except OSError:
+        return base
+    return merge(base, overlay)
+
+
 def _theme_colours() -> tuple[str, str, str]:
     """(textColour, darkTextColour, backgroundColour), the player's fallbacks"""
-    try:
-        config = safe_load(Path("config.yaml").read_text()) or {}
-    except OSError:
-        config = {}
+    config = _repo_config()
     theme = config.get("theme") or {}
     return (
         str(theme.get("textColour", "#e8e6e3")),
@@ -2359,10 +2417,7 @@ def orphan_return(parts: dict[str, NodeIR]) -> list[VariantIR]:
 
 def unlock_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
     """unlock ids not declared in config achievements or unlocks (design 4.3)"""
-    try:
-        config = safe_load(Path("config.yaml").read_text()) or {}
-    except OSError:
-        config = {}
+    config = _repo_config()
     declared = set((config.get("achievements") or {}).keys()) | set(
         (config.get("unlocks") or {}).keys()
     )
@@ -2391,10 +2446,7 @@ def unlocked_unknown(parts: dict[str, NodeIR]) -> list[VariantIR]:
     The condition reads meta.unlocks only, so a badge id is not enough -
     gates live in their own registry.
     """
-    try:
-        config = safe_load(Path("config.yaml").read_text()) or {}
-    except OSError:
-        config = {}
+    config = _repo_config()
     declared = set((config.get("unlocks") or {}).keys())
 
     nodes = []

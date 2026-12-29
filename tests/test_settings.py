@@ -37,6 +37,8 @@ def test_reader_settings_keys_and_defaults() -> None:
         "lang",
         "compactChoices",
         "wideChoices",
+        # the author debug overlay toggle (off by default)
+        "debugView",
         # the bench (4.32): null follows the story's config everywhere
         "presentation",
         "typewriter",
@@ -71,5 +73,6 @@ def test_reader_settings_keys_and_defaults() -> None:
         "muted",
         "compactChoices",
         "wideChoices",
+        "debugView",
     ):
         assert defaults[off] == "false", off

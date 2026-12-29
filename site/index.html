@@ -35,9 +35,11 @@
         <button id="btn-skip" type="button">Skip</button>
         <button id="btn-save" type="button" aria-expanded="false" aria-controls="save-panel">Save</button>
         <button id="btn-settings" type="button" aria-expanded="false" aria-controls="settings-panel">Settings</button>
+        <button id="btn-extras" type="button" aria-expanded="false" aria-controls="extras-panel">Extras</button>
         <div id="more-wrap">
             <button id="btn-more" type="button" aria-expanded="false" aria-controls="more-menu" aria-haspopup="true">&#8943;</button>
             <div id="more-menu" class="panel" hidden>
+                <button id="btn-state" type="button" disabled>State</button>
                 <button id="btn-threads" type="button" aria-expanded="false" aria-controls="threads-panel" disabled>Threads</button>
                 <button id="btn-journal" type="button" aria-expanded="false" aria-controls="journal-panel" disabled>Journal</button>
                 <button id="btn-stats" type="button" aria-expanded="false" aria-controls="stats-panel" disabled>Stats</button>
@@ -48,6 +50,11 @@
     </nav>
 
     <div id="hud" hidden></div>
+    <div id="state-rail" aria-label="Mood and relationship"></div>
+    <section id="state-panel" class="panel" aria-label="Mood and relationship detail" hidden>
+        <button type="button" class="panel-close" id="state-panel-close" aria-label="Close detail">×</button>
+        <div id="state-panel-body"></div>
+    </section>
     <button id="jump-live" type="button" hidden>Jump to latest</button>
     <!-- the new-messages pill (4.39): a message landed while the reader
          was scrolled up, so the thread grows below them -->
@@ -205,6 +212,12 @@
                 <option value="mono">Monospace</option>
             </select>
         </label>
+        <h3 class="setting-group">Author</h3>
+        <div class="setting author-tools">
+            <a href="report.html" target="_blank" rel="noopener">Story report</a>
+            <a href="graph.html" target="_blank" rel="noopener">Story graph</a>
+            <label><input id="set-debug" type="checkbox"> Debug overlay (?debug)</label>
+        </div>
         <h3 class="setting-group">Resets</h3>
         <!-- the grid (4.25 amended): the first two apply directly, the
              four irreversible ones ask in the modal first -->

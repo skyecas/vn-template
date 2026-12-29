@@ -78,7 +78,8 @@
         "atmosphermood": {"description": "named mood or a number; 0 is a setting, not an absence (4.14)", "type": ["string", "number"]},
         "accent": {"type": "string"},
         "accentmood": {"type": ["string", "number"]},
-        "bars": {"type": "boolean"}
+        "bars": {"type": "boolean"},
+        "from": {"type": "array", "items": {"type": "string"}}
       }
     },
     "line": {"type": "array", "items": {"$ref": "#/$defs/token"}},
@@ -220,7 +221,10 @@
         {"$ref": "#/$defs/condThread"},
         {"$ref": "#/$defs/condThreadOpen"},
         {"$ref": "#/$defs/condThreadDone"},
-        {"$ref": "#/$defs/condUnlocked"}
+        {"$ref": "#/$defs/condUnlocked"},
+        {"$ref": "#/$defs/condMoodNear"},
+        {"$ref": "#/$defs/condRelNear"},
+        {"$ref": "#/$defs/condFromNode"}
       ]
     },
     "condTruth": {
@@ -305,6 +309,35 @@
       "additionalProperties": false,
       "properties": {"op": {"const": "thread_done"}, "id": {"type": "string"}}
     },
+    "condMoodNear": {
+      "type": "object",
+      "required": ["op", "char", "emotion"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"const": "mood_near"},
+        "char": {"type": "string"},
+        "emotion": {"type": "string"},
+        "threshold": {"type": "number"}
+      }
+    },
+    "condRelNear": {
+      "type": "object",
+      "required": ["op", "a", "b", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"const": "rel_near"},
+        "a": {"type": "string"},
+        "b": {"type": "string"},
+        "status": {"type": "string"},
+        "threshold": {"type": "number"}
+      }
+    },
+    "condFromNode": {
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "from_node"}, "id": {"type": "string"}}
+    },
     "condUnlocked": {
       "type": "object",
       "required": ["op", "id"],
@@ -320,8 +353,37 @@
         {"$ref": "#/$defs/mathTerm"},
         {"$ref": "#/$defs/visitsTerm"},
         {"$ref": "#/$defs/threadTerm"},
-        {"$ref": "#/$defs/sizeTerm"}
+        {"$ref": "#/$defs/sizeTerm"},
+        {"$ref": "#/$defs/moodCharTerm"},
+        {"$ref": "#/$defs/moodAxisTerm"},
+        {"$ref": "#/$defs/relPairTerm"}
       ]
+    },
+    "moodCharTerm": {
+      "type": "object",
+      "required": ["op", "char"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "mood_char"}, "char": {"type": "string"}}
+    },
+    "moodAxisTerm": {
+      "type": "object",
+      "required": ["op", "char", "axis"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"const": "mood_axis"},
+        "char": {"type": "string"},
+        "axis": {"type": "string"}
+      }
+    },
+    "relPairTerm": {
+      "type": "object",
+      "required": ["op", "a", "b"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"const": "rel_pair"},
+        "a": {"type": "string"},
+        "b": {"type": "string"}
+      }
     },
     "strLiteral": {
       "type": "object",
@@ -377,7 +439,19 @@
         {"$ref": "#/$defs/fxThreadOpen"},
         {"$ref": "#/$defs/fxThreadBeat"},
         {"$ref": "#/$defs/fxThreadDone"},
-        {"$ref": "#/$defs/fxLaterClear"}
+        {"$ref": "#/$defs/fxLaterClear"},
+        {"$ref": "#/$defs/fxPushChoice"},
+        {"$ref": "#/$defs/fxPopChoice"},
+        {"$ref": "#/$defs/fxMoodSet"},
+        {"$ref": "#/$defs/fxMoodDelta"},
+        {"$ref": "#/$defs/fxMoodAxis"},
+        {"$ref": "#/$defs/fxMoodAxisSet"},
+        {"$ref": "#/$defs/fxMoodAxisAdd"},
+        {"$ref": "#/$defs/fxRelSet"},
+        {"$ref": "#/$defs/fxRelDelta"},
+        {"$ref": "#/$defs/fxRelAxis"},
+        {"$ref": "#/$defs/fxRelAxisSet"},
+        {"$ref": "#/$defs/fxRelAxisAdd"}
       ]
     },
     "afterKey": {"type": "integer", "minimum": 1},
@@ -481,6 +555,127 @@
       "required": ["op"],
       "properties": {"op": {"const": "later_clear"}, "after": {"$ref": "#/$defs/afterKey"}}
     },
+    "fxPushChoice": {
+      "type": "object",
+      "required": ["op", "id"],
+      "properties": {"op": {"const": "push_choice"}, "id": {"type": "string"}, "after": {"$ref": "#/$defs/afterKey"}}
+    },
+    "fxPopChoice": {
+      "type": "object",
+      "required": ["op", "id"],
+      "properties": {"op": {"const": "pop_choice"}, "id": {"type": "string"}, "after": {"$ref": "#/$defs/afterKey"}}
+    },
+    "fxMoodSet": {
+      "type": "object",
+      "required": ["op", "char", "emotion"],
+      "properties": {
+        "op": {"const": "mood_set"},
+        "char": {"type": "string"},
+        "emotion": {"type": "string"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxMoodDelta": {
+      "type": "object",
+      "required": ["op", "char", "emotion"],
+      "properties": {
+        "op": {"const": "mood_delta"},
+        "char": {"type": "string"},
+        "emotion": {"type": "string"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxMoodAxis": {
+      "type": "object",
+      "required": ["op", "char", "axis", "val"],
+      "properties": {
+        "op": {"const": "mood_axis"},
+        "char": {"type": "string"},
+        "axis": {"type": "string"},
+        "val": {"type": "number"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxMoodAxisSet": {
+      "type": "object",
+      "required": ["op", "char", "axis", "val"],
+      "properties": {
+        "op": {"const": "mood_axis_set"},
+        "char": {"type": "string"},
+        "axis": {"type": "string"},
+        "val": {"type": "number"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxMoodAxisAdd": {
+      "type": "object",
+      "required": ["op", "char", "axis", "val"],
+      "properties": {
+        "op": {"const": "mood_axis_add"},
+        "char": {"type": "string"},
+        "axis": {"type": "string"},
+        "val": {"type": "number"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxRelSet": {
+      "type": "object",
+      "required": ["op", "a", "b", "status"],
+      "properties": {
+        "op": {"const": "rel_set"},
+        "a": {"type": "string"},
+        "b": {"type": "string"},
+        "status": {"type": "string"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxRelDelta": {
+      "type": "object",
+      "required": ["op", "a", "b", "status"],
+      "properties": {
+        "op": {"const": "rel_delta"},
+        "a": {"type": "string"},
+        "b": {"type": "string"},
+        "status": {"type": "string"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxRelAxis": {
+      "type": "object",
+      "required": ["op", "a", "b", "axis", "val"],
+      "properties": {
+        "op": {"const": "rel_axis"},
+        "a": {"type": "string"},
+        "b": {"type": "string"},
+        "axis": {"type": "string"},
+        "val": {"type": "number"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxRelAxisSet": {
+      "type": "object",
+      "required": ["op", "a", "b", "axis", "val"],
+      "properties": {
+        "op": {"const": "rel_axis_set"},
+        "a": {"type": "string"},
+        "b": {"type": "string"},
+        "axis": {"type": "string"},
+        "val": {"type": "number"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxRelAxisAdd": {
+      "type": "object",
+      "required": ["op", "a", "b", "axis", "val"],
+      "properties": {
+        "op": {"const": "rel_axis_add"},
+        "a": {"type": "string"},
+        "b": {"type": "string"},
+        "axis": {"type": "string"},
+        "val": {"type": "number"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
     "value": {
       "description": "an assign payload: literal or a math expression evaluated against the state (4.16)",
       "oneOf": [
@@ -540,6 +735,7 @@
         "effects": {"type": "array", "items": {"$ref": "#/$defs/effect"}},
         "at": {"type": "string"},
         "lock": {"type": "string"},
+        "push": {"type": "string"},
         "then": {"type": "array", "items": {"$ref": "#/$defs/line"}}
       }
     },

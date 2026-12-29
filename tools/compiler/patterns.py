@@ -298,9 +298,17 @@ def sprite_file(name: str, expr: str | None = None) -> str | None:
 
 
 # line-only effect markers (design 1.6): the whole line is one effect
-EFFECT_LINE_PREFIXES = ("/set ", "/clear ", "/roll ")
+EFFECT_LINE_PREFIXES = (
+    "/set ",
+    "/clear ",
+    "/roll ",
+    "/push ",
+    "/pop ",
+    "/mood ",
+    "/rel ",
+)
 EFFECT_LINE_STRIP = re.compile(
-    r"^/(?:set .+|clear [\w-]+|roll [\w-]+ \d+d\d+(?:[+-]\d+)?)$",
+    r"^/(?:set .+|clear [\w-]+|roll [\w-]+ \d+d\d+(?:[+-]\d+)?|push .+|pop .+|mood .+|rel .+)$",
     re.IGNORECASE,
 )
 

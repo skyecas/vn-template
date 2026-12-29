@@ -15,6 +15,15 @@ from .frontmatter import body_start_line, parse_markdown
 INCLUDE_PATTERN = re.compile(r"^\{\{\s*([^\s}]+)(.*?)\}\}$")
 MACRO_DEPTH_LIMIT = 16
 
+# /message-typing is authoring sugar (design 4.39): one line expands to the
+# unsent/send pair, optionally holding the send behind a /pause. No new
+# semantics: the expanded lines lex and check exactly like the hand-written
+# pair, so interleaving, dangling drafts and deletes keep their meanings
+# through the explicit forms.
+MESSAGE_TYPING_PATTERN = re.compile(
+    r"^/message-typing\s+(?:(\d+(?:ms|s))\s+)?(\w+)\s+(.+)$", re.IGNORECASE
+)
+
 
 def expand_body(
     body_lines: list[tuple[int, str]],
@@ -47,6 +56,18 @@ def expand_body(
     for line_no, raw in body_lines:
         if raw.strip().startswith("//"):
             continue  # comments never reach story.json (design 1.6)
+        if typing := MESSAGE_TYPING_PATTERN.match(raw.strip()):
+            indent = raw[: len(raw) - len(raw.lstrip())]
+            delay, name, text = typing.group(1), typing.group(2), typing.group(3)
+            expanded = [f"/message-unsent {name} {text}"]
+            if delay:
+                expanded.append(f"/pause {delay}")
+            expanded.append(f"/message {name}")
+            for line in expanded:
+                out_lines.append((line_no, indent + line))
+                out_origins.append(filepath)
+                out_vias.append(via)
+            continue
         match = INCLUDE_PATTERN.match(raw.strip())
         if not match:
             out_lines.append((line_no, raw))

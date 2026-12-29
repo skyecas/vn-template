@@ -63,9 +63,13 @@ NODE_KEYS = {
     "sets",
     "clear",
     "vars",
+    "mood",
+    "relationship",
     "threads",
     "next",
     "if",
+    "from",
+    "chapters",
     "pace",
     "colour",
     "effect",
@@ -81,11 +85,14 @@ NODE_KEYS = {
     "accent",
     "accent-mood",
     "bars",
+    "history",
     "after",
+    "effects",
     "presentation",
     "transition",
     "choices",
     "choices_from",
+    "pool",
     "storylets",
     "storylet",
     "push",
@@ -104,7 +111,9 @@ CHOICE_KEYS = {
     "return",
     "timeout",
     "timeoutTo",
+    "then",
     "heading",
+    "id",
 }
 
 
@@ -180,6 +189,42 @@ def parse_choices(
             except EffectError as e:
                 raise ValueError(f"{filepath}: choice {i + 1} {e}") from e
 
+        then_thread = None
+        then_raw = entry.get("then")
+        if then_raw is not None:
+            if entry.get("at") or call or returns:
+                raise ValueError(
+                    f"{filepath}: choice {i + 1} `then` needs a plain "
+                    "continue or a plain `to` (no at, call or return)"
+                )
+            if isinstance(then_raw, list):
+                then_text = "\n".join(str(x) for x in then_raw)
+            elif isinstance(then_raw, str):
+                then_text = then_raw
+            else:
+                raise TypeError(
+                    f"{filepath}: choice {i + 1} then must be text or a list of lines"
+                )
+            expanded, _o, _v, _e = expand_body(
+                [(1, l) for l in then_text.splitlines()], filepath, story_dir=STORY_DIR
+            )
+            lexed = lex_body(expanded, node_file=filepath)
+            if lexed.block_error:
+                raise ValueError(f"{filepath}: choice {i + 1} then: {lexed.block_error}")
+            unknown.extend(lexed.unknown or [])
+            stack = [lexed.lines]
+            while stack:
+                item = stack.pop()
+                if isinstance(item, dict):
+                    if item.get("t") == "choices":
+                        raise ValueError(
+                            f"{filepath}: choice {i + 1} then cannot contain nested choices"
+                        )
+                    stack.extend(item.values())
+                elif isinstance(item, list):
+                    stack.extend(item)
+            then_thread = lexed.lines or None
+
         chance = entry.get("chance", 100)
         if (
             not isinstance(chance, int)
@@ -238,6 +283,7 @@ def parse_choices(
                 timeout=timeout,
                 timeoutTo=str(timeout_to) if timeout_to else None,
                 push=f"{push_origin(filepath)}#{i}" if push else None,
+                then=then_thread,
             )
         )
 
@@ -281,6 +327,35 @@ def load_choices_from(
     for choice in merged:
         choice.menu = True
     return merged
+
+
+def load_pool_choices(
+    pool_ids: list[str],
+    filepath: Path,
+    unknown: list[str],
+) -> list[ChoiceIR]:
+    """pull specific choices by id from the global _choices.md pool"""
+    target = STORY_DIR / "_choices.md"
+    if not target.is_file():
+        raise ValueError(f"{filepath}: pool requires _choices.md in the story root")
+    try:
+        metadata, _body = parse_markdown(target.read_text("utf-8"))
+    except ValueError as e:
+        raise ValueError(f"{target}: {e}") from e
+    raw_choices = metadata.get("choices")
+    if not isinstance(raw_choices, list):
+        raise TypeError(f"{target}: _choices.md has no choices list")
+    # index by id
+    by_id: dict[str, dict] = {}
+    for entry in raw_choices:
+        if isinstance(entry, dict) and "id" in entry:
+            by_id[str(entry["id"])] = entry
+    selected = []
+    for pid in pool_ids:
+        if pid not in by_id:
+            raise ValueError(f"{filepath}: pool id {pid!r} not found in _choices.md")
+        selected.append(by_id[pid])
+    return parse_choices(selected, target, unknown)
 
 
 STORYLET_KEYS = {"when", "weight", "label"}
@@ -376,6 +451,33 @@ def expand_storylets(parts: dict[str, NodeIR]) -> None:
             variant.choices = generated + variant.choices
 
 
+def _push_chapter_spec(raw, filepath):
+    """a push file's valid chapter numbers: None = everywhere, a
+    frozenset for explicit lists, a (lo, hi) tuple for ranges"""
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise TypeError(f"{filepath}: chapters must be ints, not bools")
+    if isinstance(raw, int):
+        return frozenset({raw})
+    if isinstance(raw, str):
+        m = re.fullmatch(r"(\d+)-(\d*)", raw.strip())
+        if m:
+            lo = int(m.group(1))
+            hi = int(m.group(2)) if m.group(2) else 10**9
+            if lo > hi:
+                raise ValueError(f"{filepath}: chapters range {raw!r} is empty")
+            return (lo, hi)
+        if raw.strip().isdigit():
+            return frozenset({int(raw.strip())})
+        raise ValueError(f"{filepath}: chapters must be a number, list, or 'a-b' range")
+    if isinstance(raw, list) and all(
+        isinstance(x, int) and not isinstance(x, bool) for x in raw
+    ):
+        return frozenset(raw)
+    raise TypeError(f"{filepath}: chapters must be a number, list, or 'a-b' range")
+
+
 def expand_pushes(
     parts: dict[str, NodeIR],
     node_origins: list[tuple[str | None, Path, list[ChoiceIR]]],
@@ -389,7 +491,11 @@ def expand_pushes(
     an unconditional `next:`. Every copy carries push: "<origin>#<i>";
     once already defaulted true at parse time.
     """
-    origins = list(node_origins)
+    origins = [
+        (skip, f, ch, "", None) if len(entry) == 3 else entry
+        for entry in node_origins
+        for skip, f, ch in [entry[:3]]
+    ]
     # '_' shared files are not nodes: they were never parsed, so the
     # natural home for a push declares itself here
     base = STORY_DIR
@@ -407,8 +513,16 @@ def expand_pushes(
             raise TypeError(f"{f}: push must be a bool")
         if metadata.get("choices") is None:
             raise ValueError(f"{f}: push file has no choices")
+        scope_root = f.parent.parent if f.parent.name.startswith("_") else f.parent
+        scope_dir = scope_root.relative_to(base).as_posix()
         origins.append(
-            (None, f, parse_choices(metadata.get("choices"), f, [], push=True))
+            (
+                None,
+                f,
+                parse_choices(metadata.get("choices"), f, [], push=True),
+                "" if scope_dir == "." else scope_dir + "/",
+                _push_chapter_spec(metadata.get("chapters"), f),
+            )
         )
     if not origins:
         return
@@ -428,11 +542,11 @@ def expand_pushes(
                     note(choice.label, variant.filepath)
             for entry in iter_inline_choices(variant.lines):
                 note(entry["label"], variant.filepath)
-    for _skip, origin_file, choices in origins:
+    for _skip, origin_file, choices, _scope, _spec in origins:
         for choice in choices:
             if not choice.heading:
                 note(choice.label, origin_file)
-    for _skip, origin_file, choices in origins:
+    for _skip, origin_file, choices, _scope, _spec in origins:
         for choice in choices:
             if choice.heading:
                 continue
@@ -443,7 +557,7 @@ def expand_pushes(
                         f"clashes with {where}"
                     )
 
-    for skip_id, origin_file, choices in origins:
+    for skip_id, origin_file, choices, scope, spec in origins:
         riders = [choice for choice in choices if not choice.heading]
         if not riders:
             continue
@@ -452,15 +566,77 @@ def expand_pushes(
                 continue  # the origin node wears the marked originals
             if node.is_end:
                 continue  # an ending never stops for choices (1.9)
-            if node.next and not node.next_if:
+
+            def inline_blocks(variant):
+                return [
+                    token
+                    for entry in variant.lines or []
+                    for token in entry
+                    if isinstance(token, dict) and token.get("t") == "choices"
+                ]
+
+            has_choices = any(
+                variant.choices or inline_blocks(variant)
+                for variant in node.variants
+            )
+            if node.next and not node.next_if and not has_choices:
                 continue  # falls through unconditionally: no choice list
             for variant in node.variants:
-                at = next(
-                    (i for i, c in enumerate(variant.choices) if c.menu),
-                    len(variant.choices),
-                )
-                for offset, choice in enumerate(riders):
-                    variant.choices.insert(at + offset, copy(choice))
+                if spec is not None:
+                    m = re.match(r"ch-(\d+)", node.id)
+                    num = int(m.group(1)) if m else None
+                    inside = (
+                        spec[0] <= num <= spec[1]
+                        if isinstance(spec, tuple)
+                        else num in spec
+                    ) if num is not None else False
+                    if not inside:
+                        continue
+                if scope:
+                    rel = variant.filepath.relative_to(STORY_DIR).as_posix()
+                    if not rel.startswith(scope):
+                        continue
+                blocks = inline_blocks(variant)[:1]
+                if blocks:
+                    # inline-gather nodes: one copy rides the first
+                    # authored block, after its own choices (1.12
+                    # extended); inline blocks carry plain dicts, not
+                    # ChoiceIR - copies in every block would duplicate
+                    # the same edge within one node
+
+                    def as_inline(choice):
+                        out = {
+                            "label": choice.label,
+                            "to": choice.target,
+                            "once": choice.once,
+                            "chance": choice.chance,
+                            "fallback": choice.fallback,
+                            "call": choice.call,
+                            "return": choice.return_,
+                        }
+                        if choice.cond:
+                            out["if"] = choice.cond
+                        if choice.effects:
+                            out["effects"] = choice.effects
+                        if choice.at:
+                            out["at"] = choice.at
+                        if choice.lock:
+                            out["lock"] = choice.lock
+                        if choice.push:
+                            out["push"] = choice.push
+                        if choice.then:
+                            out["then"] = choice.then
+                        return out
+
+                    for block in blocks:
+                        block["choices"].extend(as_inline(c) for c in riders)
+                else:
+                    at = next(
+                        (i for i, c in enumerate(variant.choices) if c.menu),
+                        len(variant.choices),
+                    )
+                    for offset, choice in enumerate(riders):
+                        variant.choices.insert(at + offset, copy(choice))
                 debug(
                     f"{node.id}: pushed {len(riders)} choice(s) from {origin_file}",
                     "parse",
@@ -549,6 +725,69 @@ def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
             raise ValueError(f"{filepath}: threads: bad thread name {name!r}")
         effects.append({"op": "thread_open", "name": name})
 
+    # mood/relationship initialization
+    raw_mood = metadata.get("mood") or {}
+    if isinstance(raw_mood, dict):
+        for char, value in raw_mood.items():
+            if isinstance(value, str):
+                # single word: emotion name (happy, sad, calm, etc.)
+                effects.append({"op": "mood_set", "char": char, "emotion": value})
+            elif isinstance(value, dict):
+                # full axes: {valence: 5, arousal: -4, ...}
+                for axis, axis_val in value.items():
+                    if not isinstance(axis_val, (int, float)):
+                        raise TypeError(
+                            f"{filepath}: mood.{char}.{axis} must be a number"
+                        )
+                    effects.append(
+                        {
+                            "op": "mood_axis_set",
+                            "char": char,
+                            "axis": axis,
+                            "val": int(axis_val)
+                            if float(axis_val).is_integer()
+                            else axis_val,
+                        }
+                    )
+            else:
+                raise TypeError(f"{filepath}: mood.{char} must be a string or mapping")
+
+    raw_rel = metadata.get("relationship") or {}
+    if isinstance(raw_rel, dict):
+        for pair, value in raw_rel.items():
+            # pair is "a.b" format (dot notation)
+            parts = pair.split(".", 1)
+            if len(parts) != 2:
+                raise ValueError(
+                    f"{filepath}: relationship.{pair} must be 'a.b' format"
+                )
+            a, b = parts
+            if isinstance(value, str):
+                # single word: status name (close, lovers, enemies, etc.)
+                effects.append({"op": "rel_set", "a": a, "b": b, "status": value})
+            elif isinstance(value, dict):
+                # full axes: {closeness: 7, power: -2, ...}
+                for axis, axis_val in value.items():
+                    if not isinstance(axis_val, (int, float)):
+                        raise TypeError(
+                            f"{filepath}: relationship.{pair}.{axis} must be a number"
+                        )
+                    effects.append(
+                        {
+                            "op": "rel_axis_set",
+                            "a": a,
+                            "b": b,
+                            "axis": axis,
+                            "val": int(axis_val)
+                            if float(axis_val).is_integer()
+                            else axis_val,
+                        }
+                    )
+            else:
+                raise TypeError(
+                    f"{filepath}: relationship.{pair} must be a string or mapping"
+                )
+
     # delayed effects (design 4.15): queued when the node is entered, so the
     # effects carry their delay like any other `after` field; the shape is
     # this list's business, the numbers are delayed_effects'
@@ -584,6 +823,21 @@ def parse_front_effects(metadata: dict[str, Any], filepath: Path) -> list[dict]:
                 except EffectError as e:
                     raise ValueError(f"{filepath}: after entry {i + 1} {e}") from e
                 effects.append({**effect, "after": entry["in"]})
+
+    # arbitrary entry effects in the choice grammar (same spellings):
+    # the home for thread beats and other one-shot entry writes
+    raw_effects = metadata.get("effects") or []
+    if isinstance(raw_effects, str):
+        raw_effects = [raw_effects]
+    if not isinstance(raw_effects, list):
+        raise TypeError(f"{filepath}: effects must be a list of strings")
+    for effect_text in raw_effects:
+        if not isinstance(effect_text, str):
+            raise TypeError(f"{filepath}: effects entries must be strings")
+        try:
+            effects.append(parse_effect(effect_text))
+        except EffectError as e:
+            raise ValueError(f"{filepath}: effects {e}") from e
     return effects
 
 
@@ -598,7 +852,7 @@ def find_parts() -> dict[str, NodeIR]:
         rel = f.relative_to(base)
         if any(name.startswith("_") for name in rel.parts):
             continue  # shared macro/include files are not nodes (design 1.1)
-        pathname = rel.parts[-2] if len(rel.parts) > 1 else f.stem
+        pathname = f.stem
 
         try:
             content = f.read_text("utf-8")
@@ -625,13 +879,23 @@ def find_parts() -> dict[str, NodeIR]:
                     raise ValueError(
                         "choices must have unique labels (incl. choices_from)"
                     )
+            if metadata.get("pool") is not None:
+                pool_raw = metadata["pool"]
+                if not isinstance(pool_raw, list) or not all(
+                    isinstance(x, str) for x in pool_raw
+                ):
+                    raise TypeError("pool must be a list of choice id strings")
+                choices += load_pool_choices(pool_raw, f, unknown)
+                labels = [choice.label for choice in choices]
+                if len(labels) != len(set(labels)):
+                    raise ValueError("choices must have unique labels (incl. pool)")
             effects = parse_front_effects(metadata, f)
             storylet = parse_storylet(metadata.get("storylet"), unknown)
             storylets = parse_storylets(metadata.get("storylets"))
         except (ValueError, TypeError) as e:
             raise ValueError(f"{f}: {e}") from e
         if push:
-            push_origins.append((pathname, f, own))
+            push_origins.append((pathname, f, own, "", _push_chapter_spec(metadata.get("chapters"), f)))
 
         body_lines = list(enumerate(body.splitlines(), body_start_line(content)))
         expanded, origins, vias, expand_errors = expand_body(
@@ -678,6 +942,17 @@ def find_parts() -> dict[str, NodeIR]:
         )
         for key, attr in PRESENTATION_KEYS.items():
             setattr(variant, attr, metadata.get(key))
+        raw_from = metadata.get("from")
+        if raw_from is not None:
+            if isinstance(raw_from, str):
+                raw_from = [raw_from]
+            if not isinstance(raw_from, list) or not all(
+                isinstance(x, str) and x for x in raw_from
+            ):
+                raise ValueError(
+                    f"{f}: from must be a node id or list of node ids"
+                )
+            variant.from_nodes = list(raw_from)
 
         node = parts.get(pathname)
         if node is None:
@@ -720,6 +995,25 @@ def find_parts() -> dict[str, NodeIR]:
             node.storylet = storylet  # first declaration wins across variants (1.10)
         debug(f"added {f.name} to {pathname}", "parse")
 
+    for node in parts.values():
+        for variant in node.variants:
+            for fid in variant.from_nodes or []:
+                if fid not in parts:
+                    raise ValueError(
+                        f"{variant.filepath}: from node {fid!r} does not exist"
+                    )
+        for variant in node.variants:
+            stack = [variant.lines, variant.choices, variant.effects]
+            while stack:
+                item = stack.pop()
+                if isinstance(item, dict):
+                    if item.get("op") == "from_node" and item.get("id") not in parts:
+                        raise ValueError(
+                            f"{variant.filepath}: from({item.get('id')}) node does not exist"
+                        )
+                    stack.extend(item.values())
+                elif isinstance(item, list):
+                    stack.extend(item)
     expand_storylets(parts)
     expand_pushes(parts, push_origins)
     return parts

@@ -48,10 +48,13 @@ def emit_variant(variant: VariantIR) -> dict[str, Any]:
                 | ({"at": choice.at} if choice.at else {})
                 | ({"lock": choice.lock} if choice.lock else {})
                 | ({"push": choice.push} if choice.push else {})
+                | ({"then": choice.then} if choice.then else {})
             )
             for choice in variant.choices
         ],
     }
+    if variant.from_nodes:
+        out["from"] = variant.from_nodes
     if variant.effects:
         out["effects"] = variant.effects
     for attr in PRESENTATION_KEYS.values():

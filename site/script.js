@@ -35,11 +35,55 @@ function formatVar(value) {
     return String(value);
 }
 
-// the same {name} substitution the source line would have had (design 4.9)
-function substVars(text, vars) {
-    return String(text).replace(/\{(\w+)\}/g, (whole, name) =>
-        name in vars ? formatVar(vars[name]) : whole
-    );
+// readable names for display: close_friends -> Close friends, never raw ids
+function humanLabel(name) {
+    if (!name || name === "neutral") return name;
+    return String(name)
+        .split("-")
+        .map(part => {
+            const spaced = part.replace(/_/g, " ");
+            return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+        })
+        .join(" – ");
+}
+
+// the same {name} substitution the source line would have had (design 4.9),
+// plus dot paths into mood/relationship state: {mood.skye},
+// {mood.skye.certainty}, {relationship.skye.nev},
+// {relationship.skye.nev.clarity} resolve to classified labels (readable)
+// or axis values. Unknown names stay literal, as plain vars always have.
+function substLookup(name, vars, state) {
+    if (name in vars) return formatVar(vars[name]);
+    const st = state || currentState;
+    if (!st) return null;
+    const parts = name.split(".");
+    if (parts[0] === "mood" && parts[1]) {
+        if (parts.length === 2) {
+            const result = classifyMood(parts[1], st);
+            return result.emotion === "neutral" ? parts[1] : humanLabel(result.emotion);
+        }
+        if (parts.length === 3) {
+            const value = Number(st.mood?.[parts[1]]?.[parts[2]]) || 0;
+            return formatVar(Math.round(value * 10) / 10);
+        }
+    }
+    if (parts[0] === "relationship" && parts[1] && parts[2]) {
+        if (parts.length === 3) {
+            const result = classifyRelationship(parts[1], parts[2], st);
+            return result.status === "neutral" ? `${parts[1]}-${parts[2]}` : humanLabel(result.status);
+        }
+        if (parts.length === 4) {
+            const value = Number(st.relationship?.[`${parts[1]}.${parts[2]}`]?.[parts[3]]) || 0;
+            return formatVar(Math.round(value * 10) / 10);
+        }
+    }
+    return null;
+}
+function substVars(text, vars, state) {
+    return String(text).replace(/\{([\w.]+)\}/g, (whole, name) => {
+        const hit = substLookup(name, vars || {}, state);
+        return hit === null ? whole : hit;
+    });
 }
 
 function lookup(key) {
@@ -181,6 +225,11 @@ function emptyState() {
         unlocks: { ...(loadMeta().unlocks || {}) },
         povColours: {},
         later: [],
+        pushed: [],
+        popped: [],
+        // mood & relationship system: nested objects for dot notation
+        mood: {},
+        relationship: {},
     };
 }
 
@@ -340,7 +389,36 @@ function sanitizeState(state) {
     // link or a save cannot hand over gates - only this reader's own meta
     const unlocks = { ...(loadMeta().unlocks || {}) };
 
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks };
+    // mood & relationship: nested objects with numeric axis values
+    const mood = {};
+    if (state.mood && typeof state.mood === "object" && !Array.isArray(state.mood)) {
+        for (const [char, axes] of Object.entries(state.mood)) {
+            if (typeof char !== "string" || !axes || typeof axes !== "object" || Array.isArray(axes)) continue;
+            const cleanAxes = {};
+            for (const [axis, value] of Object.entries(axes)) {
+                if (typeof axis === "string" && typeof value === "number" && isFinite(value)) {
+                    cleanAxes[axis] = value;
+                }
+            }
+            if (Object.keys(cleanAxes).length > 0) mood[char] = cleanAxes;
+        }
+    }
+
+    const relationship = {};
+    if (state.relationship && typeof state.relationship === "object" && !Array.isArray(state.relationship)) {
+        for (const [key, axes] of Object.entries(state.relationship)) {
+            if (typeof key !== "string" || !axes || typeof axes !== "object" || Array.isArray(axes)) continue;
+            const cleanAxes = {};
+            for (const [axis, value] of Object.entries(axes)) {
+                if (typeof axis === "string" && typeof value === "number" && isFinite(value)) {
+                    cleanAxes[axis] = value;
+                }
+            }
+            if (Object.keys(cleanAxes).length > 0) relationship[key] = cleanAxes;
+        }
+    }
+
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -546,6 +624,11 @@ function evalCond(cond, state) {
             const thread = state.threads[cond.id];
             return Boolean(thread && thread.done);
         }
+        case "from_node":
+            return (
+                state.path.length > 1 &&
+                state.path[state.path.length - 2] === cond.id
+            );
         case "unlocked":
             // run state, not meta: the walk and simulator.py must agree on
             // visibility; meta only ever seeds state.unlocks (4.3)
@@ -556,6 +639,27 @@ function evalCond(cond, state) {
         }
         case "math":
             return evalMath(cond, state);
+        case "mood_near": {
+            const result = classifyMood(cond.char, state);
+            return result.emotion === cond.emotion && result.gradation >= (cond.threshold || 0.6);
+        }
+        case "rel_near": {
+            const result = classifyRelationship(cond.a, cond.b, state);
+            const threshold = cond.threshold || 0.6;
+            if (result.status === cond.status || result.label === cond.status) {
+                return result.gradation >= threshold;
+            }
+            const quality = (result.qualities || []).find(q => q.name === cond.status);
+            return Boolean(quality) && quality.gradation >= threshold;
+        }
+        case "mood_axis": {
+            const mood = state.mood?.[cond.char] || {};
+            return Number(mood[cond.axis]) || 0;
+        }
+        case "rel_axis": {
+            const rel = state.relationship?.[`${cond.a}.${cond.b}`] || {};
+            return Number(rel[cond.axis]) || 0;
+        }
         default:
             return false; // "bad" never renders: condition_syntax fails the build
     }
@@ -654,7 +758,238 @@ function applyEffect(effect, state) {
             }
             state.threads[effect.name].done = true;
             break;
+        case "push_choice":
+            if (!state.pushed.includes(effect.id)) state.pushed.push(effect.id);
+            state.popped = state.popped.filter(id => id !== effect.id);
+            break;
+        case "pop_choice":
+            if (!state.popped.includes(effect.id)) state.popped.push(effect.id);
+            state.pushed = state.pushed.filter(id => id !== effect.id);
+            break;
+        case "mood_set": {
+            const emotion = config.mood?.emotions?.[effect.emotion];
+            if (!emotion) break;
+            if (!state.mood[effect.char]) state.mood[effect.char] = {};
+            const axes = config.mood?.axes || [];
+            emotion.centroid.forEach((val, i) => {
+                if (axes[i]) state.mood[effect.char][axes[i]] = val;
+            });
+            break;
+        }
+        case "mood_delta": {
+            const emotion = config.mood?.emotions?.[effect.emotion];
+            if (!emotion?.centroid) break;
+            if (!state.mood[effect.char]) state.mood[effect.char] = {};
+            const axes = config.mood?.axes || [];
+            const step = config.mood?.step || 0.3;
+            emotion.centroid.forEach((target, i) => {
+                if (!axes[i]) return;
+                const current = Number(state.mood[effect.char][axes[i]]) || 0;
+                state.mood[effect.char][axes[i]] = current + (target - current) * step;
+            });
+            break;
+        }
+        case "mood_axis": {
+            // signed body syntax (/mood skye valence -2) adjusts; the
+            // absolute-set form is mood_axis_set (frontmatter maps)
+            if (!state.mood[effect.char]) state.mood[effect.char] = {};
+            state.mood[effect.char][effect.axis] = Math.max(-10, Math.min(10, (Number(state.mood[effect.char][effect.axis]) || 0) + effect.val));
+            break;
+        }
+        case "rel_set": {
+            const status = config.relationship?.statuses?.[effect.status];
+            if (!status) break;
+            const key = `${effect.a}.${effect.b}`;
+            if (!state.relationship[key]) state.relationship[key] = {};
+            const axes = config.relationship?.axes || [];
+            status.centroid.forEach((val, i) => {
+                if (axes[i]) state.relationship[key][axes[i]] = val;
+            });
+            break;
+        }
+        case "rel_delta": {
+            const status = config.relationship?.statuses?.[effect.status];
+            if (!status?.centroid) break;
+            const key = `${effect.a}.${effect.b}`;
+            if (!state.relationship[key]) state.relationship[key] = {};
+            const axes = config.relationship?.axes || [];
+            const step = config.relationship?.step || 0.3;
+            status.centroid.forEach((target, i) => {
+                if (!axes[i]) return;
+                const current = Number(state.relationship[key][axes[i]]) || 0;
+                state.relationship[key][axes[i]] = current + (target - current) * step;
+            });
+            break;
+        }
+        case "rel_axis": {
+            // signed body syntax (/rel skye nev power -2) adjusts; the
+            // absolute-set form is rel_axis_set (frontmatter maps)
+            const key = `${effect.a}.${effect.b}`;
+            if (!state.relationship[key]) state.relationship[key] = {};
+            state.relationship[key][effect.axis] = Math.max(-10, Math.min(10, (Number(state.relationship[key][effect.axis]) || 0) + effect.val));
+            break;
+        }
+        case "mood_axis_set": {
+            if (!state.mood[effect.char]) state.mood[effect.char] = {};
+            state.mood[effect.char][effect.axis] = Math.max(-10, Math.min(10, effect.val));
+            break;
+        }
+        case "mood_axis_add": {
+            if (!state.mood[effect.char]) state.mood[effect.char] = {};
+            state.mood[effect.char][effect.axis] = Math.max(-10, Math.min(10, (Number(state.mood[effect.char][effect.axis]) || 0) + effect.val));
+            break;
+        }
+        case "rel_axis_set": {
+            const key = `${effect.a}.${effect.b}`;
+            if (!state.relationship[key]) state.relationship[key] = {};
+            state.relationship[key][effect.axis] = Math.max(-10, Math.min(10, effect.val));
+            break;
+        }
+        case "rel_axis_add": {
+            const key = `${effect.a}.${effect.b}`;
+            if (!state.relationship[key]) state.relationship[key] = {};
+            state.relationship[key][effect.axis] = Math.max(-10, Math.min(10, (Number(state.relationship[key][effect.axis]) || 0) + effect.val));
+            break;
+        }
     }
+}
+
+// ---- mood & relationship classification ------------------------------------
+
+function getMoodAxes(char, state) {
+    const mood = state.mood?.[char] || {};
+    const axes = config.mood?.axes || [];
+    return axes.map(axis => Number(mood[axis]) || 0);
+}
+
+function getRelationshipAxes(a, b, state) {
+    const rel = state.relationship?.[`${a}.${b}`] || {};
+    const axes = config.relationship?.axes || [];
+    return axes.map(axis => Number(rel[axis]) || 0);
+}
+
+function distanceToCentroid(axes, centroid) {
+    let sum = 0;
+    for (let i = 0; i < axes.length; i++) {
+        sum += Math.pow(axes[i] - (centroid[i] || 0), 2);
+    }
+    return Math.sqrt(sum);
+}
+
+function classifyMood(char, state) {
+    const axes = getMoodAxes(char, state);
+    const emotions = config.mood?.emotions || {};
+    const threshold = config.mood?.threshold || 15;
+    
+    const distances = Object.entries(emotions).map(([name, data]) => ({
+        name,
+        distance: distanceToCentroid(axes, data.centroid),
+        emoji: data.emoji || "😐",
+    })).sort((a, b) => a.distance - b.distance);
+    
+    if (!distances.length || distances[0].distance > threshold) {
+        return { emotion: "neutral", gradation: 0, emoji: "😐", blend: null };
+    }
+    
+    const primary = distances[0];
+    const gradation = Math.max(0, 1 - primary.distance / threshold);
+    
+    // check for blend
+    if (distances.length > 1 && distances[1].distance < threshold) {
+        const secondary = distances[1];
+        const w1 = 1 - primary.distance / threshold;
+        const w2 = 1 - secondary.distance / threshold;
+        const total = w1 + w2;
+        const ratio1 = w1 / total;
+        const ratio2 = w2 / total;
+        
+        if (ratio1 <= 0.6 && ratio2 <= 0.6) {
+            return {
+                emotion: `${primary.name}-${secondary.name}`,
+                gradation: Math.max(ratio1, ratio2),
+                emoji: primary.emoji,
+                blend: { [primary.name]: ratio1, [secondary.name]: ratio2 },
+            };
+        }
+    }
+    
+    return { emotion: primary.name, gradation, emoji: primary.emoji, blend: null };
+}
+
+function classifyRelationship(a, b, state) {
+    const axes = getRelationshipAxes(a, b, state);
+    const statuses = config.relationship?.statuses || {};
+    const threshold = config.relationship?.threshold || 15;
+
+    // two tiers (label gates): identity statuses are what a pair is
+    // *called* (close_friends, lovers, married...) and may declare
+    // `requires: [flags]` - a label a relationship has not earned by
+    // event (the naming talk, the wedding) cannot be worn however warm
+    // the axes run. Quality statuses (distant, volatile, complicated,
+    // equal) are ungated descriptions of how things currently stand and
+    // can coexist with any identity: lovers and distant at once.
+    const labelUnlocked = data =>
+        !data.requires || data.requires.every(flag => state.vars && state.vars[flag]);
+    const entries = Object.entries(statuses).map(([name, data]) => ({
+        name,
+        kind: data.kind === "quality" ? "quality" : "identity",
+        unlocked: labelUnlocked(data),
+        distance: distanceToCentroid(axes, data.centroid),
+        centroid: data.centroid,
+        emoji: data.emoji || "❓",
+    }));
+    const distances = entries
+        .filter(entry => entry.kind === "identity" && entry.unlocked)
+        .sort((x, y) => x.distance - y.distance);
+    // a quality only displays when genuinely near (gradation >= 0.6) and
+    // not a near-duplicate of the displayed identity's centroid (equal
+    // sits 1.4 from close_friends: saying both says nothing)
+    const primaryCentroid = distances.length ? distances[0].centroid : null;
+    const qualities = entries
+        .filter(entry =>
+            entry.kind === "quality" &&
+            entry.distance <= threshold * 0.4 &&
+            (!primaryCentroid || distanceToCentroid(entry.centroid, primaryCentroid) > 2))
+        .sort((x, y) => x.distance - y.distance)
+        .slice(0, 2)
+        .map(entry => ({
+            name: entry.name,
+            emoji: entry.emoji,
+            gradation: Math.max(0, 1 - entry.distance / threshold),
+        }));
+
+    if (!distances.length || distances[0].distance > threshold) {
+        return { status: "neutral", label: "neutral", gradation: 0, emoji: "❓", blend: null, qualities };
+    }
+
+    const primary = distances[0];
+    const gradation = Math.max(0, 1 - primary.distance / threshold);
+
+    // check for blend, within unlocked identities only, and only on a
+    // close call: sitting exactly on the primary centroid must not
+    // blend into whatever happens to be second-nearest
+    if (distances.length > 1 && distances[1].distance < threshold &&
+        distances[1].distance - primary.distance < 2) {
+        const secondary = distances[1];
+        const w1 = 1 - primary.distance / threshold;
+        const w2 = 1 - secondary.distance / threshold;
+        const total = w1 + w2;
+        const ratio1 = w1 / total;
+        const ratio2 = w2 / total;
+
+        if (ratio1 <= 0.6 && ratio2 <= 0.6) {
+            return {
+                status: `${primary.name}-${secondary.name}`,
+                label: primary.name,
+                gradation: Math.max(ratio1, ratio2),
+                emoji: primary.emoji,
+                blend: { [primary.name]: ratio1, [secondary.name]: ratio2 },
+                qualities,
+            };
+        }
+    }
+
+    return { status: primary.name, label: primary.name, gradation, emoji: primary.emoji, blend: null, qualities };
 }
 
 // ---- pov colours -----------------------------------------------------------
@@ -883,6 +1218,8 @@ function visibleChoices(state, node, variant, path, index) {
     const variantIndex = variantIndexFor(state, node, index);
     return (variant.choices || []).filter((choice, choiceIndex) => {
         if (choice.heading) return false; // section header, not a choice (4.19)
+        if (state.popped && state.popped.includes(choice.label)) return false;
+        if (state.pushed && state.pushed.includes(choice.label)) return true;
         if (choice.once && state.used.includes(choiceUsedKey(nodeId, variantIndex, choiceIndex, choice))) return false;
         if (choice.if && !evalCond(choice.if, state)) return false;
         if (!chanceOffered(state, nodeId, choiceIndex, choice.chance)) return false;
@@ -962,7 +1299,22 @@ function enterNode(state, nodeId, at, entryPick) {
 
     let pick = 0;
     if (node.variants.length > 1) {
-        pick = Math.floor(rngValue(state) * node.variants.length);
+        // origin-keyed variants (`from:`): variants declaring the node
+        // we just came from win; otherwise the default pool (no `from`)
+        const prev =
+            state.path.length > 1 ? state.path[state.path.length - 2] : null;
+        const matches = node.variants.flatMap((v, i) =>
+            v.from?.includes(prev) ? [i] : [],
+        );
+        const defaults = node.variants.flatMap((v, i) =>
+            v.from?.length ? [] : [i],
+        );
+        const pool = matches.length
+            ? matches
+            : defaults.length
+              ? defaults
+              : node.variants.map((_, i) => i);
+        pick = pool[Math.floor(rngValue(state) * pool.length)];
     }
     state.variants.push(pick);
 
@@ -1018,6 +1370,8 @@ function applyTransition(state, action) {
         next.povColours = { ...(config.povColours || {}) };
         next.later = []; // a fresh run starts with nothing pending (4.15)
         next.rng = { seed: action.seed ?? newSeed(), n: 0 };
+        next.mood = {}; // mood/relationship reset on fresh run
+        next.relationship = {};
         const starts = Object.keys(storyData.nodes).filter(id => storyData.nodes[id].start);
         if (!starts.length) error("No starting story nodes defined");
         // a replay can name the start node; a fresh run picks at random
@@ -1073,6 +1427,14 @@ function applyTransition(state, action) {
         }
         if (choice.effects) {
             for (const effect of choice.effects) applyEffect(effect, next);
+        }
+        if (choice.then) {
+            const visitNumber = Math.max(0, (next.visits[nodeId] || 1) - 1);
+            walkLineList(choice.then, next, nodeId, visitNumber, token => {
+                if (token.k === "pov" || token.k === "message" || token.k === "messageUnsent") {
+                    assignPovColour(next, token.v, variant.pov);
+                }
+            });
         }
         if (choice.return) {
             // effects ran first; an empty stack goes nowhere (design 1.9)
@@ -1702,10 +2064,11 @@ async function parkForLine(ctx) {
     // auto reading releases the park on its own beat instead of a click,
     // and re-checks the setting when the beat lands (4.22)
     let beat = null;
-    if (settings.autoRead) {
+    const parkDelay = autoDelay();
+    if (settings.autoRead && parkDelay !== null) {
         beat = setTimeout(() => {
             if (settings.autoRead) wakeLineParks();
-        }, autoDelay());
+        }, parkDelay);
     }
     await new Promise(resolve => lineParkWaiters.push(resolve));
     if (beat) clearTimeout(beat);
@@ -1773,11 +2136,18 @@ function cancelAutoAdvance() {
 }
 
 // auto reading (design 4.5): everywhere autoAdvance would wait, the mode
-// waits config.autoAdvance, or one second when the author set none
+// waits config.autoAdvance, or one second when the author set none.
+// `autoAdvance: false` in config opts the story out of pacing auto-follow
+// entirely (structural pops below use their own fallback delay)
 function autoDelay() {
+    if (config.autoAdvance === false) return null;
     const configured = Number(config.autoAdvance) || 0;
     if (settings.autoRead && configured <= 0) return 1000;
     return configured;
+}
+function structuralDelay() {
+    const delay = autoDelay();
+    return delay === null ? 800 : delay;
 }
 
 // a timed choice's countdown (design 4.5): UI state only, never in the blob,
@@ -2141,7 +2511,9 @@ function formatMessage(storypart, messagecontainer, messageObj, lastmsgObj, pov,
         }
     }
 
-    if (lastpov && caseCheck(lastpov) === caseCheck(pov)) {
+    if (lastpov && caseCheck(lastpov) === caseCheck(pov) && !unsent) {
+        // an unsent bubble never merges into the previous sent one: the
+        // pair otherwise reads as one greyed block carrying the dots
         lastmsgObj.classList.add("merge-bottom");
         messageObj.classList.add("merge-top");
     } else {
@@ -2236,7 +2608,7 @@ function payloadText(entry, ctx, lineIndex) {
     const marks = newMarks();
     collectTokens([entry.slice(1)], ctx, lineIndex, marks);
     const hit = lookup(keyTokens([entry], ctx, lineIndex).trim());
-    return hit !== null ? substVars(hit, ctx.state.vars) : marks.text;
+    return hit !== null ? substVars(hit, ctx.state.vars, ctx.state) : marks.text;
 }
 
 // a send resolves its own typing indicator in place, wherever it sits in
@@ -2244,6 +2616,11 @@ function payloadText(entry, ctx, lineIndex) {
 function resolveIndicator(ctx, key, bubble, text) {
     ctx.msgTyping.delete(key);
     bubble.classList.remove("unsent");
+    const authorEl = bubble.previousElementSibling;
+    if (authorEl && authorEl.classList.contains("typing-author")) {
+        authorEl.classList.remove("typing-author");
+        authorEl.textContent = bubble.dataset.pov;
+    }
     const colour = povColourFor(ctx.state, bubble.dataset.pov);
     bubble.style.background = colour; // the CSS transition carries the swap
     adjustTextColour(bubble, colour);
@@ -2875,6 +3252,39 @@ function applyBars() {
     if (frame) frame.classList.toggle("on", cinemaBars);
 }
 
+// the wash colour a /time label asks for, by hour: dawn grey-blue, pale
+// morning, slate afternoon, indigo dusk, midnightblue night; a word label
+// (dawn, noon, nightfall) maps to its hour, anything else keeps the wash
+function atmosphereForTime(label) {
+    const text = String(label || "").toLowerCase();
+    let hour = null;
+    const clock = /(\d{1,2})(?::\d{2})?\s*(am|pm)?\b/.exec(text);
+    if (clock) {
+        hour = Number(clock[1]) % 24;
+        if (clock[2] && hour < 13) hour = (hour % 12) + (clock[2] === "pm" ? 12 : 0);
+    }
+    if (hour === null) {
+        const words = [["midnight", 0], ["dawn", 6], ["morning", 9], ["noon", 12], ["afternoon", 15], ["evening", 19], ["night", 22]];
+        for (const [word, h] of words) {
+            if (text.includes(word)) { hour = h; break; }
+        }
+    }
+    if (hour === null) return null;
+    if (hour < 5) return "midnightblue";
+    if (hour < 8) return "slateblue";
+    if (hour < 12) return "lightsteelblue";
+    if (hour < 17) return "slateblue";
+    if (hour < 19) return "indigo";
+    return "midnightblue";
+}
+
+function applyTimeAtmosphere(label) {
+    const colour = atmosphereForTime(label);
+    if (!colour) return;
+    atmosphere = colour;
+    applyAtmosphere();
+}
+
 // a node's frontmatter scene keys (design 4.14): each dial applies when its
 // key is present and otherwise keeps whatever the path has built up
 function applySceneKeys(variant, state) {
@@ -3356,7 +3766,12 @@ async function renderLineTokens(entry, ctx, lineIndex) {
     // the same line's source form, so the translation table can be read by
     // what the author wrote rather than by what the state substituted in (4.9)
     const hit = lookup(keyTokens([entry], ctx, lineIndex).trim());
-    if (hit !== null) marks.text = substVars(hit, ctx.state.vars);
+    if (hit !== null) marks.text = substVars(hit, ctx.state.vars, ctx.state);
+
+    // /time is the scene clock: its label recolours the wash hue; the
+    // authored wash strength (atmosphereMood) is untouched, and an
+    // explicit /atmosphere later still wins for its beat
+    if (marks.divider === "time") applyTimeAtmosphere(marks.text);
 
     // a journal entry (design 4.26): the resolved text appends to the list
     // and the line draws nothing - no sheet, no history, no textbox pacing
@@ -3413,6 +3828,10 @@ async function renderLineTokens(entry, ctx, lineIndex) {
 
     const storyLine = document.createElement("div");
     storyLine.className = "story-line";
+    // message typing model: own sent messages type out as a draft then
+    // flip to sent; other people's sent messages sit behind a typing
+    // indicator for the time the text takes to write, then land whole
+    let typingMode = null;
 
     if (marks.colour !== null) {
         storyLine.style.color = marks.colour.replace("colour", "").replace("reset", config.textColour).trim();
@@ -3457,6 +3876,13 @@ async function renderLineTokens(entry, ctx, lineIndex) {
         ctx.lastpov = null;
     } else if (foundmessagepov) {
         if (!ctx.partmessagepov) ctx.partmessagepov = foundmessagepov;
+        if (!marks.messageDeleted) {
+            typingMode = marks.unsent
+                ? "unsent"
+                : caseCheck(foundmessagepov) === ctx.msgMine
+                  ? "own"
+                  : "other";
+        }
         // the bubble's content: a picture rides above the caption, a
         // flashback tombstone wears its line, an /edited tags it (4.39)
         const caption = document.createElement("div");
@@ -3485,7 +3911,7 @@ async function renderLineTokens(entry, ctx, lineIndex) {
             foundmessagepov,
             ctx.lastmessagepov,
             ctx.partmessagepov,
-            marks.unsent,
+            typingMode !== null,
             t(ctx.messagetitle || ctx.messageparttitle),
             ctx.state
         );
@@ -3495,14 +3921,29 @@ async function renderLineTokens(entry, ctx, lineIndex) {
             storyLine.style.background = "";
             storyLine.style.color = "";
         }
+        if (typingMode && caseCheck(foundmessagepov) !== ctx.msgMine) {
+            // other side typing: the indicator lives on the author line
+            // itself ("Nev is typing…"), bubble hidden until the send lands
+            let authorEl = storyLine.previousElementSibling;
+            if (!authorEl || !authorEl.classList.contains("message-author")) {
+                const authors = storyLine.parentElement?.querySelectorAll(".message-author");
+                authorEl = authors?.length ? authors[authors.length - 1] : null;
+            }
+            if (authorEl) {
+                authorEl.classList.add("typing-author");
+                authorEl.textContent = `${foundmessagepov} is typing…`;
+            }
+        }
         // the thread this variant's events walk (4.39): a drawn message
         // re-centres events on itself, an indicator joins the name map
         ctx.msgChain.push(storyLine);
         ctx.msgTarget = null;
         ctx.msgNearestBlind = false; // the draw re-establishes the nearest
-        if (marks.unsent) {
-            ctx.msgTyping.set(fold(marks.unsent), storyLine);
-        } else if (
+        if (typingMode) {
+            ctx.msgTyping.set(fold(foundmessagepov), storyLine);
+        }
+        if (
+            !marks.unsent &&
             !marks.messageDeleted &&
             caseCheck(foundmessagepov) === ctx.msgMine
         ) {
@@ -3534,13 +3975,43 @@ async function renderLineTokens(entry, ctx, lineIndex) {
         ctx.lastpov = marks.pov || ctx.partpov;
     }
 
+    // wide-screen margin notes/asides: freeze the sheet wrapper's top
+    // now (the preceding paragraph has finished typing, so its height
+    // is final) instead of letting its static position drift as later
+    // content above it settles
+    if (
+        (sheetKind === "aside" || sheetKind === "note") &&
+        ctx.sheet &&
+        !document.body.classList.contains("presentation-textbox") &&
+        window.matchMedia("(min-width: 1250px)").matches
+    ) {
+        // offsetTop is already relative to the sheet's own containing
+        // block (the pov container), so freezing it is exact where a
+        // rect-difference against the story container was not
+        ctx.sheet.style.top = `${ctx.sheet.offsetTop}px`;
+    }
+
     // the bubble's furniture is in place, so the history row takes the
     // html the reader sees (4.39)
     const lineHtml = storyLine.innerHTML;
     // ensure we wait the right amount of time between lines of text
     const speed = parsePaceMultiplier(marks.pace) * ctx.partPace * config.textSpeed;
-    storyLine.dataset.speed = speed;
+    if (typingMode === "other") {
+        // the other side writes first: their indicator stands for the
+        // time the text takes to type (capped), then the bubble lands
+        // whole instead of typewriter-revealing a finished thought
+        const typeMs = Math.min(2500, Math.max(250, marks.text.length * speed));
+        await wait(typeMs);
+        resolveIndicator(ctx, fold(foundmessagepov), storyLine, "");
+        storyLine.dataset.speed = 0;
+    } else {
+        storyLine.dataset.speed = speed;
+    }
     await revealLine(storyLine);
+    if (typingMode === "own") {
+        // typed out as a draft, now it sends
+        resolveIndicator(ctx, fold(foundmessagepov), storyLine, "");
+    }
 
     // recorded once the line is on screen: the step it belongs to is the
     // snapshot a jump restores (4.4), and the entry carries the line's own
@@ -3746,13 +4217,113 @@ function applyInlineRender(action) {
     return result;
 }
 
+// choice consequence hints (config.choiceHints): qualitative previews
+// derived from the mood/relationship effects on the choice, so a player
+// can feel why a later beat forked without seeing numbers. Flags,
+// unlocks and raw vars produce no hint: their surprises stay surprises.
+const MOOD_HINT_WORDS = {
+    happy: "happier", sad: "sadder", angry: "angrier", anxious: "more anxious",
+    calm: "calmer", content: "more content", excited: "more excited",
+    confused: "more confused", frustrated: "more frustrated", lonely: "lonelier",
+    determined: "more determined", powerless: "more powerless",
+    confident: "more confident", surprised: "more surprised",
+    disgusted: "more disgusted", trusting: "more trusting",
+    submitting: "more submissive", resisting: "more resistant", horny: "hornier",
+};
+function hintCap(name) {
+    return name ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+}
+function moodAxisHint(char, axis, val) {
+    const who = hintCap(char);
+    const words = {
+        valence: ["feels better", "feels worse"],
+        arousal: ["feels more keyed up", "settles down"],
+        agency: ["feels more in control", "feels less in control"],
+        certainty: ["feels more certain", "feels less certain"],
+        connection: ["feels more connected", "feels more alone"],
+    }[axis];
+    return words ? `${who} ${val < 0 ? words[1] : words[0]}` : null;
+}
+function relAxisHint(a, b, axis, val) {
+    const A = hintCap(a);
+    const B = hintCap(b);
+    const up = val >= 0;
+    switch (axis) {
+        case "closeness":
+            return up ? `${A} feels closer to ${B}` : `${A} feels more distant from ${B}`;
+        case "clarity":
+            return up ? `${A} has fewer unsaid things with ${B}` : `${A} has more unsaid things with ${B}`;
+        case "stability":
+            return up ? `${A}'s trust in ${B} steadies` : `${A}'s trust in ${B} wobbles`;
+        case "affect":
+            return up ? `${A} feels warmer toward ${B}` : `${A} feels cooler toward ${B}`;
+        case "power":
+            return up ? `${B} holds more power` : `${A} holds more power`;
+        default:
+            return null;
+    }
+}
+function choiceHintText(choice) {
+    if (!config.choiceHints || !choice.effects) return "";
+    const hints = [];
+    const seenMood = new Set();
+    const seenRel = new Set();
+    for (const fx of choice.effects) {
+        if (hints.length >= 3) break;
+        let hint = null;
+        if (fx.op === "mood_delta") {
+            if (seenMood.has(fx.char)) continue;
+            seenMood.add(fx.char);
+            const word = MOOD_HINT_WORDS[fx.emotion] || `more ${fx.emotion}`;
+            hint = `${hintCap(fx.char)} feels ${word}`;
+        } else if (fx.op === "mood_axis_add") {
+            if (seenMood.has(fx.char)) continue;
+            seenMood.add(fx.char);
+            hint = moodAxisHint(fx.char, fx.axis, fx.val);
+        } else if (fx.op === "rel_axis_add") {
+            const pair = `${fx.a}.${fx.b}`;
+            if (seenRel.has(pair)) continue;
+            seenRel.add(pair);
+            hint = relAxisHint(fx.a, fx.b, fx.axis, fx.val);
+        } else if (fx.op === "rel_delta") {
+            const pair = `${fx.a}.${fx.b}`;
+            if (seenRel.has(pair)) continue;
+            seenRel.add(pair);
+            const words = {
+                close_friends: "closer friends", lovers: "in love",
+                complicated: "complicated", owned: "owned",
+                dominant: "dominant", submissive: "submissive",
+                dating: "dating", partners: "partners", engaged: "engaged",
+                married: "married", pet: "pet", exes: "exes",
+                estranged: "estranged", situationship: "in a situationship",
+                open: "open", owner: "owner", keeper: "keeper",
+            };
+            const word = words[fx.status] || fx.status.replace(/_/g, " ");
+            hint = `${hintCap(fx.a)} feels more ${word} toward ${hintCap(fx.b)}`;
+        }
+        if (hint && !hints.includes(hint)) hints.push(hint);
+    }
+    return hints.join("; ");
+}
+function appendChoiceHint(button, choice) {
+    const hint = choiceHintText(choice);
+    if (!hint) return;
+    const span = document.createElement("span");
+    span.className = "choice-hint";
+    span.textContent = hint;
+    button.appendChild(span);
+}
+
 // the buttons of one inline block, in the flow where the block sits; live
 // buttons go active and clickable, record buttons freeze as a receipt, and
 // locked ones (design 4.4) stay disabled among them in source order
 async function renderInlineButtons(block, visible, ctx, mode, onPick, locked = []) {
     const container = document.createElement("div");
     container.className = "story-choices";
-    ctx.storyPart.appendChild(container);
+    // inside the pov container when there is one: the node's prose and
+    // messages accumulate there, so appending to storyPart instead left
+    // every following line rendering *above* the choices in the flow
+    (ctx.partpovcontainer || ctx.storyPart).appendChild(container);
 
     const buttons = [];
     const display = [...new Set([...visible, ...locked])].sort((a, b) => a - b);
@@ -3772,6 +4343,7 @@ async function renderInlineButtons(block, visible, ctx, mode, onPick, locked = [
         }
         button.className = "story-choice";
         button.innerHTML = choiceHtml(choice.label, null, ctx.state.vars);
+        appendChoiceHint(button, choice);
         button.disabled = true; // not clickable until every choice is on screen
         if (mode.selected !== null && mode.selected !== undefined) {
             button.classList.add(c === mode.selected ? "selected" : "unselected");
@@ -3928,7 +4500,7 @@ async function renderInlineChoices(block, ctx) {
         autoAdvanceTimer = setTimeout(() => {
             autoAdvanceTimer = null;
             if (pendingInlinePick === ticket) ticket.takeFallback();
-        }, autoDelay());
+        }, structuralDelay());
     }
 
     const outcome = await done;
@@ -4027,12 +4599,12 @@ function advanceOrReveal() {
         return;
     }
     if (textRevealing) {
-        if (linePacing) {
-            lineDone = true;
-            for (const entry of [...pendingWaits]) entry.finish();
-            return;
-        }
-        triggerSkip();
+        // one press finishes the current line only: skip is the Skip
+        // button's job, never a side effect of reading ahead (a click
+        // during typing used to engage skip-read through every
+        // already-read node, dumping the story at full speed)
+        lineDone = true;
+        for (const entry of [...pendingWaits]) entry.finish();
         return;
     }
     if (pendingInlinePick) {
@@ -4086,7 +4658,7 @@ function redoButton() {
     return button;
 }
 
-async function renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent) {
+async function renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent, ctx) {
     const choicesContainer = document.createElement("div");
     choicesContainer.className = "story-choices";
     nodeContainer.appendChild(choicesContainer);
@@ -4164,6 +4736,7 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
             const i = drawn.indexOf(choice);
             choiceButton.className = "story-choice";
             choiceButton.innerHTML = choiceHtml(choice.label, null, state.vars);
+            appendChoiceHint(choiceButton, choice);
             // a choice this run took before wears the mark when the node
             // offers it again (4.36); the glyph stays out of the label text
             const rawIndex = (variant.choices || []).indexOf(choice);
@@ -4205,6 +4778,15 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
         }
     }
 
+    // a recorded frontmatter pick's thread draws after the list,
+    // mirroring inline threads (frontmatter `then:`)
+    const recordedPick = Number.isInteger(state.picks?.[storyIndex + 1])
+        ? variant.choices?.[state.picks[storyIndex + 1]]
+        : null;
+    if (ctx && recordedPick?.then) {
+        await renderLineList(recordedPick.then, ctx);
+    }
+
     // if this is an ending node, show a redo button
     if (isEnd) {
         buttons.push(redoButton());
@@ -4240,19 +4822,20 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
             autoAdvanceTimer = setTimeout(() => {
                 autoAdvanceTimer = null;
                 applyAndRender({ type: "advance" });
-            }, delay);
+            }, structuralDelay());
         } else if (clock && settings.timedChoices) {
             // the clock owns the progression while it runs: no auto-follow
             // races it, and the kill-switch means no clock at all
             cancelAutoAdvance();
             armCountdown(clock, shown.indexOf(clock), choicesContainer);
-        } else if (tunneled && delay > 0) {
-            // no buttons at all: auto-advance performs the pop (design 1.9)
+        } else if (tunneled) {
+            // no buttons at all: auto-advance performs the pop (design 1.9);
+            // structural, so it still fires when pacing auto-follow is off
             cancelAutoAdvance();
             autoAdvanceTimer = setTimeout(() => {
                 autoAdvanceTimer = null;
                 applyAndRender({ type: "advance" });
-            }, delay);
+            }, structuralDelay());
         } else {
             // a linear node can follow its only choice on its own, so a story
             // reads hands-off; any reader input cancels it first
@@ -4264,7 +4847,7 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
                     const now = activeChoiceButtons();
                     if (now.length === 1) now[0].click();
                 }, delay);
-            } else if (settings.autoRead && liveNext(state, node)) {
+            } else if (settings.autoRead && delay !== null && liveNext(state, node)) {
                 // auto reading moves a plain next page along too (4.5)
                 cancelAutoAdvance();
                 autoAdvanceTimer = setTimeout(() => {
@@ -4320,7 +4903,7 @@ async function renderNode(state, storyIndex, node) {
     // a resume step shows the caller's choices only: no text, no effects, no
     // variant re-pick (design 1.9); the tunnel transcript stays above it
     if (state.resume && state.resume[storyIndex]) {
-        await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent);
+        await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent, ctx);
         keepView();
         return;
     }
@@ -4330,7 +4913,7 @@ async function renderNode(state, storyIndex, node) {
     const stopped = await renderText(nodeContainer, state, node, variant, state.path[storyIndex], storyIndex, isCurrent);
 
     // create the choices, if they exist
-    if (!stopped) await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent);
+    if (!stopped) await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent, ctx);
 
     // ensure we have scrolled enough
     keepView();
@@ -4894,8 +5477,202 @@ function renderHud() {
             entry.append(label, track, amount);
             hud.appendChild(entry);
         }
+        // mood/relationship pills live in the side rail (not this bar):
+        // only entities present in the current node (its pov or anyone
+        // who speaks in it), so a chapter about four people does not
+        // carry pills for the whole cast. Clicking opens the dock.
+        const rail = document.getElementById("state-rail");
+        if (rail) {
+            rail.textContent = "";
+            const pathNow = currentState.path || [];
+            const nodeNow = storyData.nodes[pathNow[pathNow.length - 1]];
+            const variantNow = nodeNow?.variants?.[variantIndexFor(currentState, nodeNow, pathNow.length - 1)];
+            const present = new Set();
+            const collect = obj => {
+                if (!obj || typeof obj !== "object") return;
+                if (Array.isArray(obj)) { obj.forEach(collect); return; }
+                if ((obj.k === "message" || obj.k === "messageUnsent" || obj.k === "pov") && typeof obj.v === "string") {
+                    present.add(caseCheck(obj.v));
+                }
+                Object.values(obj).forEach(collect);
+            };
+            if (variantNow?.pov) present.add(caseCheck(variantNow.pov));
+            collect(variantNow?.lines || []);
+            if (present.has("you") && variantNow?.pov) present.add(caseCheck(variantNow.pov));
+            const relevant = name => !present.size || present.has(caseCheck(name));
+            for (const char of Object.keys(currentState.mood || {})) {
+                if (!relevant(char)) continue;
+                const result = classifyMood(char, currentState);
+                if (result.emotion === "neutral") continue;
+                const entry = document.createElement("button");
+                entry.type = "button";
+                entry.className = "hud-mood";
+                entry.textContent = `${result.emoji} ${humanLabel(result.emotion)}`;
+                entry.title = `${hintCap(char)}: ${humanLabel(result.emotion)} (${(result.gradation * 100).toFixed(0)}%)`;
+                entry.addEventListener("click", () => toggleStatePanel(`mood:${char}`));
+                rail.appendChild(entry);
+            }
+            for (const pair of Object.keys(currentState.relationship || {})) {
+                const [a, b] = pair.split(".");
+                if (!relevant(a) || !relevant(b)) continue;
+                const result = classifyRelationship(a, b, currentState);
+                if (result.status === "neutral" && !(result.qualities || []).length) continue;
+                const entry = document.createElement("button");
+                entry.type = "button";
+                entry.className = "hud-rel";
+                const qualities = (result.qualities || [])
+                    .map(q => ` · ${q.emoji} ${humanLabel(q.name)}`)
+                    .join("");
+                entry.textContent = `${result.emoji} ${humanLabel(result.status)}${qualities}`;
+                entry.title = `${hintCap(a)} → ${hintCap(b)}: ${(result.gradation * 100).toFixed(0)}%`;
+                entry.addEventListener("click", () => toggleStatePanel(`rel:${pair}`));
+                rail.appendChild(entry);
+            }
+        }
     }
     hud.hidden = hud.childNodes.length === 0;
+    if (statePanelKind) renderStatePanel();
+}
+
+// the state aside (mood/relationship detail): docked side panel opened
+// from the toolbar State button, listing every active character/pair
+// with axis bars (-10..+10, centred) and nearest classifications
+let statePanelKind = null;
+function axisBarRow(name, value) {
+    const row = document.createElement("div");
+    row.className = "state-axis";
+    const label = document.createElement("span");
+    label.className = "state-axis-name";
+    label.textContent = name;
+    const track = document.createElement("span");
+    track.className = "state-axis-track";
+    const fill = document.createElement("span");
+    fill.className = "state-axis-fill";
+    const pct = Math.max(-10, Math.min(10, value));
+    fill.style.left = pct >= 0 ? "50%" : `${50 + pct * 5}%`;
+    fill.style.width = `${Math.abs(pct) * 5}%`;
+    track.appendChild(fill);
+    const amount = document.createElement("span");
+    amount.className = "state-axis-value";
+    amount.textContent = String(Math.round(value * 10) / 10);
+    row.append(label, track, amount);
+    return row;
+}
+function gradedRows(entries) {
+    const wrap = document.createElement("div");
+    for (const entry of entries) {
+        const row = document.createElement("div");
+        row.className = "state-grade";
+        row.textContent = `${entry.emoji} ${humanLabel(entry.name)} — ${(entry.gradation * 100).toFixed(0)}%`;
+        wrap.appendChild(row);
+    }
+    return wrap;
+}
+function stateEntitySection(kind, heading, values, axes, graded, noteText, selected) {
+    const section = document.createElement("div");
+    section.className = "state-entity" + (selected ? " selected" : "");
+    section.id = `state-ent-${kind.replace(/[:.]/g, "-")}`;
+    const head = document.createElement("div");
+    head.className = "state-panel-head";
+    head.textContent = heading;
+    section.appendChild(head);
+    axes.forEach((axis, i) => section.appendChild(axisBarRow(axis, values[i])));
+    section.appendChild(gradedRows(graded));
+    if (noteText) {
+        const note = document.createElement("div");
+        note.className = "state-panel-note";
+        note.textContent = noteText;
+        section.appendChild(note);
+    }
+    return section;
+}
+
+function renderStatePanel() {
+    const panel = document.getElementById("state-panel");
+    const body = document.getElementById("state-panel-body");
+    if (!panel || !body || !statePanelKind || !currentState) return;
+    body.textContent = "";
+    const selected = statePanelKind;
+    const moodCfg = config.mood || {};
+    const relCfg = config.relationship || {};
+    // only relevant (active) entities: non-neutral classifications, the
+    // docked counterpart of the HUD chips
+    for (const char of Object.keys(currentState.mood || {})) {
+        const result = classifyMood(char, currentState);
+        if (result.emotion === "neutral") continue;
+        const values = getMoodAxes(char, currentState);
+        const threshold = moodCfg.threshold || 15;
+        const graded = Object.entries(moodCfg.emotions || {})
+            .map(([name, data]) => ({
+                name,
+                emoji: data.emoji || "\u{1F610}",
+                gradation: Math.max(0, 1 - distanceToCentroid(values, data.centroid) / threshold),
+            }))
+            .filter(entry => entry.gradation > 0)
+            .sort((x, y) => y.gradation - x.gradation)
+            .slice(0, 5);
+        body.appendChild(
+            stateEntitySection(
+                `mood:${char}`,
+                `${hintCap(char)} — ${result.emoji} ${humanLabel(result.emotion)} (${(result.gradation * 100).toFixed(0)}%)`,
+                values,
+                moodCfg.axes || [],
+                graded,
+                "",
+                selected === `mood:${char}`,
+            ),
+        );
+    }
+    for (const pair of Object.keys(currentState.relationship || {})) {
+        const [a, b] = pair.split(".");
+        const result = classifyRelationship(a, b, currentState);
+        if (result.status === "neutral" && !(result.qualities || []).length) continue;
+        const values = getRelationshipAxes(a, b, currentState);
+        const threshold = relCfg.threshold || 15;
+        const qualities = (result.qualities || []).map(q => ` · ${q.emoji} ${humanLabel(q.name)}`).join("");
+        const state = currentState;
+        const unlocked = data => !data.requires || data.requires.every(flag => state.vars && state.vars[flag]);
+        const graded = Object.entries(relCfg.statuses || {})
+            .filter(([, data]) => (data.kind === "quality" ? true : unlocked(data)))
+            .map(([name, data]) => ({
+                name,
+                emoji: data.emoji || "\u2753",
+                gradation: Math.max(0, 1 - distanceToCentroid(values, data.centroid) / threshold),
+            }))
+            .filter(entry => entry.gradation > 0)
+            .sort((x, y) => y.gradation - x.gradation)
+            .slice(0, 6);
+        body.appendChild(
+            stateEntitySection(
+                `rel:${pair}`,
+                `${hintCap(a)} → ${hintCap(b)}: ${result.emoji} ${humanLabel(result.status)}${qualities}`,
+                values,
+                relCfg.axes || [],
+                graded,
+                graded === graded && pair === Object.keys(currentState.relationship || {})[0]
+                    ? "Labels are gated: lovers, married, situationship and the rest only appear once the story has earned them. Qualities (distant, thriving…) describe how things stand right now."
+                    : "",
+                selected === `rel:${pair}`,
+            ),
+        );
+    }
+    if (!body.childNodes.length) {
+        body.textContent = "No active moods or relationships yet.";
+    }
+    const target = body.querySelector(`#state-ent-${selected.replace(/[:.]/g, "-")}`);
+    if (target) target.scrollIntoView({ block: "nearest" });
+}
+function toggleStatePanel(kind) {
+    const panel = document.getElementById("state-panel");
+    if (!panel) return;
+    if (statePanelKind === kind) {
+        statePanelKind = null;
+        panel.hidden = true;
+        return;
+    }
+    statePanelKind = kind;
+    panel.hidden = false;
+    renderStatePanel();
 }
 
 // saved on unload so the title screen can greet the next visit (design 4.3)
@@ -4959,6 +5736,7 @@ function loadSettings() {
     settings.accentColour = typeof stored.accentColour === "string" ? stored.accentColour : null;
     settings.storyFont =
         stored.storyFont === "sans" || stored.storyFont === "mono" ? stored.storyFont : null;
+    settings.debugView = stored.debugView === true;
 }
 
 function applyFontScale() {
@@ -4984,72 +5762,111 @@ function refreshHistoryList() {
     if (panel && !panel.hidden) renderHistoryList();
 }
 
+function historyFirstText(variant) {
+    for (const entry of variant?.lines || []) {
+        for (const token of entry || []) {
+            if (token.t === "lit" && token.v && token.v.trim()) {
+                const text = token.v.trim().replace(/\s+/g, " ");
+                return text.length > 110 ? `${text.slice(0, 107)}…` : text;
+            }
+        }
+        if (entry && entry.t === "if") return historyFirstText({ lines: [entry.then || []] });
+    }
+    return "";
+}
+
+// the history panel is a concise record, not a transcript: one authored
+// (or first-line) summary per visited node, chapter heads, and a line
+// for each choice taken. Line snapshots still exist underneath for
+// rollback; clicking a summary lands on that node's first line.
 function renderHistoryList(follow = false) {
     const list = document.getElementById("history-list");
     const panel = document.getElementById("history-panel");
-    // open at the current line; while open, follow new lines only from the
-    // bottom, so reading upward is never yanked down (4.22)
     const stick = follow || panel.scrollHeight - panel.scrollTop - panel.clientHeight < 40;
     list.textContent = "";
-    if (!storyHistory.length) {
+    const path = (currentState && currentState.path) || [];
+    if (!path.length || !storyHistory.length || !storyData) {
         const li = document.createElement("li");
         li.className = "history-empty";
         li.textContent = "Nothing read yet.";
         list.appendChild(li);
         return;
     }
-    const current = stepStates.length - 1;
-    const newest = storyHistory.length - 1;
-    // live search (4.34): display-only - hidden rows keep their snapshots,
-    // a cleared field brings them back
+    const current = path.length - 1;
     const query = (document.getElementById("history-search")?.value || "").trim().toLowerCase();
-    // rows and chapter heads build first so a head can hide only when
-    // nothing under it matches the filter
+    const firstEntryOfStep = step => storyHistory.findIndex(entry => entry.step === step);
     const items = [];
     let lastChapter = null;
     let group = -1;
-    for (let i = 0; i < storyHistory.length; i++) {
-        const entry = storyHistory[i];
-        // a plain row when the sticky chapter changes; chapter-less runs
-        // never group (4.22)
-        if (entry.chapter && entry.chapter !== lastChapter) {
+    const jumpRow = (li, step) => {
+        const idx = firstEntryOfStep(step);
+        if (idx < 0 || step === current) {
+            if (step === current) li.classList.add("history-current");
+            return;
+        }
+        li.classList.add("jumpable");
+        li.tabIndex = 0;
+        li.setAttribute("role", "button");
+        li.title = "Jump back to this part";
+        const go = () => rollbackTo(idx);
+        li.addEventListener("click", go);
+        li.addEventListener("keydown", e => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            e.stopPropagation();
+            go();
+        });
+    };
+    path.forEach((nodeId, step) => {
+        const node = storyData.nodes[nodeId];
+        if (!node) return;
+        const variant = node.variants[variantIndexFor(currentState, node, step)] || node.variants[0];
+        if (!variant) return;
+        if (node.chapter && node.chapter !== lastChapter) {
             group++;
             const head = document.createElement("li");
             head.className = "history-head";
-            head.textContent = t(entry.chapter);
+            head.textContent = t(node.chapter);
             items.push({ el: head, head: true, group });
         }
-        lastChapter = entry.chapter || lastChapter;
+        lastChapter = node.chapter || lastChapter;
+        const summary = variant.history ? t(variant.history) : historyFirstText(variant);
         const li = document.createElement("li");
-        li.innerHTML = entry.html;
-        if (entry.echo) li.classList.add("history-echo"); // your pick, not prose (4.34)
-        if (entry.pov) {
-            li.classList.add("has-pov");
-            li.dataset.pov = entry.pov;
+        li.classList.add("history-node");
+        const title = document.createElement("span");
+        title.className = "history-node-title";
+        title.textContent = t(node.title) || nodeId;
+        li.appendChild(title);
+        if (summary) {
+            const body = document.createElement("span");
+            body.className = "history-node-summary";
+            body.textContent = ` — ${summary}`;
+            li.appendChild(body);
         }
-        if (i === newest) {
-            li.classList.add("history-current"); // where the reader already is
-        } else {
-            // line-precise landing (4.31): a cross-step jump and a same-step
-            // rollback are one path - rollbackTo parks the replay on this
-            // exact line either way; only the label differs
-            li.classList.add("jumpable");
-            li.tabIndex = 0;
-            li.setAttribute("role", "button");
-            li.title =
-                typeof entry.step === "number" && entry.step < current
-                    ? "Jump back to this line"
-                    : "Rollback to this line";
-            li.addEventListener("click", () => rollbackTo(i));
-            li.addEventListener("keydown", e => {
-                if (e.key !== "Enter" && e.key !== " ") return;
-                e.preventDefault();
-                e.stopPropagation();
-                rollbackTo(i);
-            });
-        }
+        jumpRow(li, step);
         items.push({ el: li, head: false, group, text: li.textContent });
-    }
+        // inline choices taken inside this node
+        for (const pick of (currentState.inline?.[step] || [])) {
+            const block = findInlineBlock(variant.lines, pick.b);
+            const label = block?.choices?.[pick.c]?.label;
+            if (!label) continue;
+            const row = document.createElement("li");
+            row.className = "history-choice";
+            row.textContent = `↳ ${t(label)}`;
+            jumpRow(row, step);
+            items.push({ el: row, head: false, group, text: row.textContent });
+        }
+        // the end-of-node choice that left this node (recorded on the
+        // next step's entry pick)
+        const endPick = currentState.picks?.[step + 1];
+        if (Number.isInteger(endPick) && variant.choices?.[endPick]?.label) {
+            const row = document.createElement("li");
+            row.className = "history-choice";
+            row.textContent = `↳ ${t(variant.choices[endPick].label)}`;
+            jumpRow(row, step + 1);
+            items.push({ el: row, head: false, group, text: row.textContent });
+        }
+    });
     const kept = items.map(
         item => !query || (!item.head && item.text.toLowerCase().includes(query))
     );
@@ -5061,7 +5878,7 @@ function renderHistoryList(follow = false) {
     if (query && !items.some((item, i) => !item.head && kept[i])) {
         const li = document.createElement("li");
         li.className = "history-empty";
-        li.textContent = "No lines match.";
+        li.textContent = "No entries match.";
         list.appendChild(li);
         return;
     }
@@ -5457,6 +6274,7 @@ function updateBackButton() {
 // the bar, enabled, the moment the rule turns true; re-evaluated on every
 // state move and title transition
 const toolbarRules = [
+    ["btn-state", () => inRun() && currentState && (Object.keys(currentState.mood || {}).length > 0 || Object.keys(currentState.relationship || {}).length > 0)],
     ["btn-back", () => inRun() && currentState && currentState.path.length > 1],
     ["btn-rollback", () => inRun() && storyHistory.length >= 2],
     ["btn-history", () => inRun() && storyHistory.length > 0],
@@ -5521,7 +6339,7 @@ function storyHasJournal() {
 // into its own slot, and hides the ⋯ toggle when its menu would show nothing
 const CANONICAL_BAR = [
     "btn-back", "btn-rollback", "btn-history", "btn-skip",
-    "btn-stats", "btn-save", "btn-settings", "more-wrap",
+    "btn-stats", "btn-state", "btn-save", "btn-settings", "more-wrap",
 ];
 
 function updateToolbarRelevance() {
@@ -5618,7 +6436,44 @@ function initControls() {
     new ResizeObserver(syncToolbar).observe(toolbar);
     syncToolbar();
 
+    document.getElementById("btn-state")?.addEventListener("click", () => {
+        const panel = document.getElementById("state-panel");
+        if (statePanelKind && panel && !panel.hidden) {
+            toggleStatePanel(statePanelKind); // same kind toggles closed
+            return;
+        }
+        const kind = statePanelKind
+            || (Object.keys(currentState?.mood || {})[0]
+                ? `mood:${Object.keys(currentState.mood)[0]}`
+                : Object.keys(currentState?.relationship || {})[0]
+                  ? `rel:${Object.keys(currentState.relationship)[0]}`
+                  : "mood:skye");
+        toggleStatePanel(kind);
+    });
+    document.getElementById("state-panel-close")?.addEventListener("click", () => {
+        statePanelKind = null;
+        const panel = document.getElementById("state-panel");
+        if (panel) panel.hidden = true;
+    });
+
+    const debugToggle = document.getElementById("set-debug");
+    if (debugToggle) {
+        debugToggle.checked = settings.debugView === true;
+        debugToggle.addEventListener("change", () => {
+            settings.debugView = debugToggle.checked;
+            writeStore(SETTINGS_KEY, settings);
+            if (settings.debugView) {
+                initDebug(true);
+                refreshDebug();
+            } else if (debugPanel) {
+                debugPanel.remove();
+                debugPanel = null;
+            }
+        });
+    }
+
     const toggles = [
+        ["btn-extras", "extras-panel"],
         ["btn-history", "history-panel"],
         ["btn-threads", "threads-panel"],
         ["btn-journal", "journal-panel"],
@@ -5768,7 +6623,13 @@ function initControls() {
 
     document.getElementById("btn-back").addEventListener("click", () => window.history.back());
     document.getElementById("btn-rollback").addEventListener("click", () => rollbackOne());
-    document.getElementById("btn-skip").addEventListener("click", triggerSkip);
+    document.getElementById("btn-skip").addEventListener("click", () => {
+        if (skipMode) {
+            skipMode = false; // second press cancels the skip
+            return;
+        }
+        triggerSkip();
+    });
     document.getElementById("btn-share").addEventListener("click", sharePermalink);
     // author's Title button (design 4.5): default on, a string relabels,
     // false leaves it off the bar
@@ -6126,6 +6987,7 @@ const settings = {
     blipVolume: 100, // /voice blip scale under master volume and mute
     accentColour: null, // null follows theme.accentColour
     storyFont: null, // "sans" | "mono" | null follows theme.font
+    debugView: false, // author debug overlay (the ?debug panel), off by default
 };
 
 // Start the rendering of the story plz
@@ -6135,8 +6997,9 @@ const settings = {
 
 let debugPanel = null;
 
-function initDebug() {
-    if (!new URLSearchParams(window.location.search).has("debug")) return;
+function initDebug(force = false) {
+    if (debugPanel) return;
+    if (!force && !settings.debugView && !new URLSearchParams(window.location.search).has("debug")) return;
     debugPanel = document.createElement("pre");
     debugPanel.id = "debug-overlay";
     debugPanel.style.cssText =
@@ -6166,6 +7029,10 @@ function condWhy(cond, state) {
             return `${leaf(cond.lhs)} ${cond.fn} ${leaf(cond.rhs)}`;
         }
         case "visits": return `visits(${cond.id})`;
+        case "mood_near": return `${cond.char} is not near ${cond.emotion} (is ${classifyMood(cond.char, state).emotion})`;
+        case "rel_near": return `${cond.a} towards ${cond.b} is not near ${cond.status} (is ${classifyRelationship(cond.a, cond.b, state).status})`;
+        case "mood_axis": return `${cond.char}.${cond.axis}`;
+        case "rel_axis": return `${cond.a}.${cond.b}.${cond.axis}`;
         case "thread":
         case "thread_open": return `thread(${cond.id})`;
         case "thread_done": return `thread_done(${cond.id})`;
@@ -6296,6 +7163,35 @@ async function initStory() {
         // the journal's own dump hook (design 4.26), the ?stats=1 shape
         if (new URLSearchParams(window.location.search).get("journal") === "1") {
             openPanel("btn-journal");
+        }
+        // author testing hooks: ?statepanel=mood:skye opens that HUD
+        // aside; ?autostart=1 skips the title screen (screenshot passes)
+        const bootParams = new URLSearchParams(window.location.search);
+        if (bootParams.get("autostart") === "1") {
+            document.getElementById("title-start")?.click();
+        }
+        if (bootParams.get("statepanel")) {
+            toggleStatePanel(bootParams.get("statepanel"));
+        }
+        if (bootParams.get("wide") === "1") {
+            settings.wideChoices = true;
+            writeStore(SETTINGS_KEY, settings);
+            applySettings();
+        }
+        // author testing hook: ?advance=N clicks through N lines/choices
+        // on a timer, so headless screenshots can reach mid-chapter states
+        const advParam = parseInt(bootParams.get("advance") || "", 10);
+        if (Number.isFinite(advParam) && advParam > 0) {
+            let left = advParam;
+            const iv = setInterval(() => {
+                if (left-- <= 0) {
+                    clearInterval(iv);
+                    return;
+                }
+                const btns = document.querySelectorAll(".story-choice.active:not(:disabled)");
+                if (btns.length) btns[0].click();
+                else advanceOrReveal();
+            }, 400);
         }
     } catch (e) {
         console.error(e);

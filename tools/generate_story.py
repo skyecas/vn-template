@@ -12,8 +12,12 @@ from json import dumps, loads
 from pathlib import Path
 from urllib.parse import quote
 
+from yaml import dump as yaml_dump
+from yaml import safe_load
+
 from compiler.checks import (
     abnormal_paths,
+    alternative_chapters,
     anchor_duplicate,
     anchor_unknown,
     background_effect_markers,
@@ -217,6 +221,37 @@ def _bad_token(argv: list[str]) -> str | None:
     return None
 
 
+def _merge_config(base: dict, overlay: dict) -> dict:
+    """deep-merge a story overlay over the repo config: dicts merge
+    key-wise (so a story can add mood emotions or relationship statuses
+    without restating the rest), everything else replaces, and an
+    explicit null deletes the base key (dropping demo leftovers)."""
+    merged = dict(base)
+    for key, value in overlay.items():
+        if value is None:
+            merged.pop(key, None)
+        elif isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _merge_config(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def write_merged_config(story_dir: Path) -> None:
+    """emit the effective config beside story.json: repo config.yaml
+    deep-merged with <story-dir>/config.yaml when the story carries an
+    overlay. The browser reads site/config.yaml first, so stories get
+    their vocabulary (custom moods/statuses/gates) without forking the
+    shared config. Always emitted (base alone when no overlay) so a
+    stale overlay from another story's build can never leak in."""
+    base = safe_load(Path("config.yaml").read_text()) or {}
+    overlay_path = story_dir / "config.yaml"
+    if overlay_path.is_file():
+        overlay = safe_load(overlay_path.read_text()) or {}
+        base = _merge_config(base, overlay)
+    Path("site/config.yaml").write_text(yaml_dump(base, allow_unicode=True))
+
+
 def main() -> int:
     if "--help" in sys.argv or "-h" in sys.argv:
         print(USAGE)
@@ -392,6 +427,11 @@ def main() -> int:
         StoryCheck(duplicate_choices, "parts with duplicate choice paths", False),
         StoryCheck(duplicate_timeout, "parts with more than one timed choice"),
         StoryCheck(unreachable_nodes, "parts that cannot be reached"),
+        StoryCheck(
+            alternative_chapters,
+            "parts whose suffixed alternative has no shared fork",
+            False,
+        ),
         StoryCheck(escapable_looping_nodes, "parts with looping choices", False),
         StoryCheck(
             inescapable_looping_nodes, "parts with inescapable looping choices", True
@@ -554,6 +594,7 @@ def main() -> int:
     json = generate_json(parts, build_i18n(parts))
     story_path = Path("site/story.json")
     story_path.write_text(dumps(json, indent=2))
+    write_merged_config(story_dir)
     if preview_node is not None and not diagnostics:
         # the blob is what ?state= already accepts (design 4.2), so the link
         # is a normal player boot parked on that node

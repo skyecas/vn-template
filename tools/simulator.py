@@ -71,6 +71,12 @@ def load_artifact(story_path: str | Path = "site/story.json") -> None:
     story.update(loaded)
     config.clear()
     config.update(safe_load(Path("config.yaml").read_text()) or {})
+    # a generated site/config.yaml beside the artifact is the merged
+    # config for that build (repo base + story overlay); prefer it whole
+    merged_path = Path(story_path).with_name("config.yaml")
+    if merged_path.is_file():
+        config.clear()
+        config.update(safe_load(merged_path.read_text()) or {})
     colours[:] = [
         line
         for line in Path("site/named_colours").read_text().lower().splitlines()
@@ -93,9 +99,13 @@ def empty_state() -> dict[str, Any]:
         "picks": [],
         "anchors": [],
         "threads": {},
+        "mood": {},
+        "relationship": {},
         "unlocks": {},
         "povColours": {},
         "later": [],
+        "pushed": [],
+        "popped": [],
     }
 
 
@@ -122,15 +132,183 @@ def format_var(value: Any) -> str:
     return js_string(value)
 
 
-def subst_vars(text: str, values: dict[str, Any]) -> str:
-    """JS substVars(): {name} fills, an unset name stays literal (4.4)"""
-    return re.sub(
-        r"\{(\w+)\}",
-        lambda m: (
-            format_var(values[m.group(1)]) if m.group(1) in values else m.group(0)
-        ),
-        text,
+def _human_label(name: str) -> str:
+    """JS humanLabel(): close_friends -> Close friends (GUI display form)"""
+    return " – ".join(
+        (spaced[:1].upper() + spaced[1:])
+        for part in name.split("-")
+        for spaced in [part.replace("_", " ")]
     )
+
+
+def _classify_mood(char: str, state: dict[str, Any]) -> dict[str, Any]:
+    """mirror of script.js classifyMood"""
+    mood_cfg = config.get("mood") or {}
+    axes_names = mood_cfg.get("axes") or []
+    mood = (state.get("mood") or {}).get(char) or {}
+    axes = [float(mood.get(axis) or 0) for axis in axes_names]
+    threshold = mood_cfg.get("threshold") or 15
+    distances = sorted(
+        (
+            (
+                name,
+                sum(
+                    (a - (b or 0)) ** 2
+                    for a, b in zip(axes, data.get("centroid") or [])
+                )
+                ** 0.5,
+            )
+            for name, data in (mood_cfg.get("emotions") or {}).items()
+        ),
+        key=lambda item: item[1],
+    )
+    if not distances or distances[0][1] > threshold:
+        return {"emotion": "neutral", "gradation": 0, "blend": None}
+    primary, pd = distances[0]
+    gradation = max(0.0, 1 - pd / threshold)
+    if len(distances) > 1 and distances[1][1] < threshold and distances[1][1] - pd < 2:
+        secondary, sd = distances[1]
+        w1, w2 = 1 - pd / threshold, 1 - sd / threshold
+        r1, r2 = w1 / (w1 + w2), w2 / (w1 + w2)
+        if r1 <= 0.6 and r2 <= 0.6:
+            return {
+                "emotion": f"{primary}-{secondary}",
+                "gradation": max(r1, r2),
+                "blend": {primary: r1, secondary: r2},
+            }
+    return {"emotion": primary, "gradation": gradation, "blend": None}
+
+
+def _classify_relationship(a: str, b: str, state: dict[str, Any]) -> dict[str, Any]:
+    """mirror of script.js classifyRelationship (label gates + qualities)"""
+    rel_cfg = config.get("relationship") or {}
+    axes_names = rel_cfg.get("axes") or []
+    rel = (state.get("relationship") or {}).get(f"{a}.{b}") or {}
+    axes = [float(rel.get(axis) or 0) for axis in axes_names]
+    threshold = rel_cfg.get("threshold") or 15
+
+    def dist(centroid):
+        return sum((x - (y or 0)) ** 2 for x, y in zip(axes, centroid or [])) ** 0.5
+
+    def unlocked(data):
+        reqs = data.get("requires") or []
+        return all((state.get("vars") or {}).get(flag) for flag in reqs)
+
+    entries = []
+    for name, data in (rel_cfg.get("statuses") or {}).items():
+        entries.append(
+            {
+                "name": name,
+                "kind": "quality" if data.get("kind") == "quality" else "identity",
+                "unlocked": unlocked(data),
+                "distance": dist(data.get("centroid")),
+                "centroid": data.get("centroid") or [],
+            }
+        )
+    identities = sorted(
+        (e for e in entries if e["kind"] == "identity" and e["unlocked"]),
+        key=lambda e: e["distance"],
+    )
+    primary_centroid = identities[0]["centroid"] if identities else None
+
+    def centroid_dist(c1, c2):
+        return sum((x - (y or 0)) ** 2 for x, y in zip(c1, c2)) ** 0.5
+
+    qualities = [
+        {
+            "name": e["name"],
+            "gradation": max(0.0, 1 - e["distance"] / threshold),
+        }
+        for e in sorted(
+            (
+                e
+                for e in entries
+                if e["kind"] == "quality"
+                and e["distance"] <= threshold * 0.4
+                and (
+                    primary_centroid is None
+                    or centroid_dist(e["centroid"], primary_centroid) > 2
+                )
+            ),
+            key=lambda e: e["distance"],
+        )[:2]
+    ]
+    if not identities or identities[0]["distance"] > threshold:
+        return {
+            "status": "neutral",
+            "label": "neutral",
+            "gradation": 0,
+            "blend": None,
+            "qualities": qualities,
+        }
+    primary = identities[0]
+    gradation = max(0.0, 1 - primary["distance"] / threshold)
+    if (
+        len(identities) > 1
+        and identities[1]["distance"] < threshold
+        and identities[1]["distance"] - primary["distance"] < 2
+    ):
+        secondary = identities[1]
+        w1 = 1 - primary["distance"] / threshold
+        w2 = 1 - secondary["distance"] / threshold
+        r1, r2 = w1 / (w1 + w2), w2 / (w1 + w2)
+        if r1 <= 0.6 and r2 <= 0.6:
+            return {
+                "status": f"{primary['name']}-{secondary['name']}",
+                "label": primary["name"],
+                "gradation": max(r1, r2),
+                "blend": {primary["name"]: r1, secondary["name"]: r2},
+                "qualities": qualities,
+            }
+    return {
+        "status": primary["name"],
+        "label": primary["name"],
+        "gradation": gradation,
+        "blend": None,
+        "qualities": qualities,
+    }
+
+
+def subst_vars(
+    text: str, values: dict[str, Any], state: dict[str, Any] | None = None
+) -> str:
+    """JS substVars(): {name} fills, an unset name stays literal (4.4);
+    dot paths into mood/relationship resolve to classified labels (or
+    axis values), mirroring the browser"""
+
+    def repl(m: re.Match) -> str:
+        name = m.group(1)
+        if name in values:
+            return format_var(values[name])
+        if state is None:
+            return m.group(0)
+        parts = name.split(".")
+        if parts[0] == "mood" and len(parts) == 2:
+            result = _classify_mood(parts[1], state)
+            return (
+                parts[1]
+                if result["emotion"] == "neutral"
+                else _human_label(result["emotion"])
+            )
+        if parts[0] == "mood" and len(parts) == 3:
+            value = float(
+                ((state.get("mood") or {}).get(parts[1]) or {}).get(parts[2]) or 0
+            )
+            return format_var(round(value * 10) / 10)
+        if parts[0] == "relationship" and len(parts) == 3:
+            result = _classify_relationship(parts[1], parts[2], state)
+            return (
+                f"{parts[1]}-{parts[2]}"
+                if result["status"] == "neutral"
+                else _human_label(result["status"])
+            )
+        if parts[0] == "relationship" and len(parts) == 4:
+            rel = (state.get("relationship") or {}).get(f"{parts[1]}.{parts[2]}") or {}
+            value = float(rel.get(parts[3]) or 0)
+            return format_var(round(value * 10) / 10)
+        return m.group(0)
+
+    return re.sub(r"\{([\w.]+)\}", repl, text)
 
 
 def hash32(*parts: Any) -> int:
@@ -330,8 +508,31 @@ def eval_cond(cond: Any, state: dict[str, Any]) -> Any:
     if op == "thread_done":
         thread = state["threads"].get(cond["id"])
         return bool(thread and thread["done"])
+    if op == "from_node":
+        return len(state.get("path") or []) > 1 and state["path"][-2] == cond["id"]
     if op == "unlocked":
         return cond["id"] in state.get("unlocks", {})
+    if op == "mood_near":
+        result = _classify_mood(cond["char"], state)
+        return result["emotion"] == cond["emotion"] and result["gradation"] >= (
+            cond.get("threshold") or 0.6
+        )
+    if op == "rel_near":
+        result = _classify_relationship(cond["a"], cond["b"], state)
+        threshold = cond.get("threshold") or 0.6
+        if result["status"] == cond["status"] or result.get("label") == cond["status"]:
+            return result["gradation"] >= threshold
+        quality = next(
+            (q for q in result.get("qualities") or [] if q["name"] == cond["status"]),
+            None,
+        )
+        return bool(quality) and quality["gradation"] >= threshold
+    if op == "mood_axis":
+        mood = (state.get("mood") or {}).get(cond["char"]) or {}
+        return float(mood.get(cond["axis"]) or 0)
+    if op == "rel_axis":
+        rel = (state.get("relationship") or {}).get(f"{cond['a']}.{cond['b']}") or {}
+        return float(rel.get(cond["axis"]) or 0)
     if op == "count":
         hits = sum(1 for arg in cond["args"] if eval_cond(arg, state))
         return hits >= cond["min"] and (cond["max"] is None or hits <= cond["max"])
@@ -415,6 +616,68 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         # state the unlocked() condition reads (4.3); a fresh session - and
         # so every parity walk - starts with none
         state["unlocks"][effect["id"]] = True
+    elif op in (
+        "mood_set",
+        "mood_delta",
+        "mood_axis",
+        "mood_axis_set",
+        "mood_axis_add",
+    ):
+        # mood/relationship ops mirror script.js applyEffect (axis values
+        # clamp to -10..+10 on set/add; deltas converge on the centroid)
+        mood_cfg = config.get("mood") or {}
+        axes_names = mood_cfg.get("axes") or []
+        bucket = state.setdefault("mood", {}).setdefault(effect["char"], {})
+        if op in ("mood_set", "mood_delta"):
+            emotion = (mood_cfg.get("emotions") or {}).get(effect["emotion"])
+            if emotion:
+                centroid = emotion.get("centroid") or []
+                if op == "mood_set":
+                    for i, axis in enumerate(axes_names):
+                        if i < len(centroid):
+                            bucket[axis] = centroid[i]
+                else:
+                    step = mood_cfg.get("step") or 0.3
+                    for i, axis in enumerate(axes_names):
+                        if i < len(centroid):
+                            current = float(bucket.get(axis) or 0)
+                            bucket[axis] = current + (centroid[i] - current) * step
+        elif op == "mood_axis":
+            # signed body syntax adjusts; absolute sets are mood_axis_set
+            current = float(bucket.get(effect["axis"]) or 0)
+            bucket[effect["axis"]] = max(-10, min(10, current + effect["val"]))
+        elif op == "mood_axis_set":
+            bucket[effect["axis"]] = max(-10, min(10, effect["val"]))
+        else:
+            current = float(bucket.get(effect["axis"]) or 0)
+            bucket[effect["axis"]] = max(-10, min(10, current + effect["val"]))
+    elif op in ("rel_set", "rel_delta", "rel_axis", "rel_axis_set", "rel_axis_add"):
+        rel_cfg = config.get("relationship") or {}
+        axes_names = rel_cfg.get("axes") or []
+        pair = f"{effect['a']}.{effect['b']}"
+        bucket = state.setdefault("relationship", {}).setdefault(pair, {})
+        if op in ("rel_set", "rel_delta"):
+            status = (rel_cfg.get("statuses") or {}).get(effect["status"])
+            if status:
+                centroid = status.get("centroid") or []
+                if op == "rel_set":
+                    for i, axis in enumerate(axes_names):
+                        if i < len(centroid):
+                            bucket[axis] = centroid[i]
+                else:
+                    step = rel_cfg.get("step") or 0.3
+                    for i, axis in enumerate(axes_names):
+                        if i < len(centroid):
+                            current = float(bucket.get(axis) or 0)
+                            bucket[axis] = current + (centroid[i] - current) * step
+        elif op == "rel_axis":
+            current = float(bucket.get(effect["axis"]) or 0)
+            bucket[effect["axis"]] = max(-10, min(10, current + effect["val"]))
+        elif op == "rel_axis_set":
+            bucket[effect["axis"]] = max(-10, min(10, effect["val"]))
+        else:
+            current = float(bucket.get(effect["axis"]) or 0)
+            bucket[effect["axis"]] = max(-10, min(10, current + effect["val"]))
 
 
 def tick_later(state: dict[str, Any]) -> None:
@@ -934,7 +1197,18 @@ def enter_node(
 
     pick = 0
     if len(node["variants"]) > 1:
-        pick = int(rng_value(state) * len(node["variants"]))
+        # origin-keyed variants (`from:`), mirroring script.js enterNode
+        prev = state["path"][-2] if len(state["path"]) > 1 else None
+        matches = [
+            i
+            for i, v in enumerate(node["variants"])
+            if prev in (v.get("from") or [])
+        ]
+        defaults = [
+            i for i, v in enumerate(node["variants"]) if not v.get("from")
+        ]
+        pool = matches or defaults or list(range(len(node["variants"])))
+        pick = pool[int(rng_value(state) * len(pool))]
     state["variants"].append(pick)
 
     variant = node["variants"][pick]
@@ -1090,6 +1364,19 @@ def apply_transition(
                 nxt["used"].append(key)
         for effect in choice.get("effects") or []:
             apply_effect(effect, nxt)
+        if choice.get("then"):
+            visit_number = max(0, nxt["visits"].get(node_id, 1) - 1)
+            walk_line_list(
+                choice["then"],
+                nxt,
+                node_id,
+                visit_number,
+                lambda token: (
+                    assign_pov_colour(nxt, token["v"], variant.get("pov"))
+                    if token.get("k") in {"pov", "message", "messageUnsent"}
+                    else None
+                ),
+            )
         if choice.get("return"):
             # effects ran first; an empty stack goes nowhere (design 1.9)
             if not nxt["call"]:
@@ -1520,7 +1807,7 @@ def _display_lines(
             # when no response stands: no line, no history (design 4.4)
             if not response:
                 return
-            out.append((partpov, f"[{subst_vars(response, state['vars'])}]"))
+            out.append((partpov, f"[{subst_vars(response, state['vars'], state)}]"))
             return
         text = ""
         pov: str | None = None
@@ -1699,13 +1986,17 @@ def _display_lines(
                 # so a `then` thread echoes the pick it belongs to (4.4)
                 label = choice.get("label")
                 response = str(label) if label else None
-            if choice and (choice.get("to") or choice.get("return")):
+            # the recorded thread draws in place first (also on exit
+            # flavors: the thread plays out, then the gather stops and
+            # the transition enters the target, mirroring script.js); a
+            # nested block inside it can still stop the display (1.3)
+            if (
+                choice
+                and choice.get("then")
+                and render_line_list(choice["then"])
+            ):
                 return True
-            if choice and choice.get("then"):
-                # the recorded thread draws in place, then the gather resumes;
-                # a nested block inside it can still stop the display (1.3)
-                return render_line_list(choice["then"])
-            return False
+            return bool(choice and (choice.get("to") or choice.get("return")))
         variant_index = variant_index_for(state, node, step)
         return any(
             inline_choice_visible(
@@ -1721,6 +2012,70 @@ def _display_lines(
         # fall back to drawing the node from the top (design 1.6)
         landing = None
         render_line_list(lines)
+    # a recorded frontmatter pick's thread draws after the node's
+    # lines, mirroring script.js renderChoices
+    picks = state.get("picks") or []
+    if step + 1 < len(picks) and isinstance(picks[step + 1], int) and not isinstance(picks[step + 1], bool):
+        recorded_choices = variant.get("choices") or []
+        if 0 <= picks[step + 1] < len(recorded_choices):
+            chosen_then = recorded_choices[picks[step + 1]].get("then")
+            if chosen_then:
+                render_line_list(chosen_then)
+
+
+def _record_mood_summary(
+    store: dict[str, Any], key: str, state: dict[str, Any]
+) -> None:
+    """aggregate one walk's final mood/relationship state under its outcome
+    key: classification counters plus per-axis min/max, for the author
+    report (console --sim and report.html)"""
+    entry = store.setdefault(
+        key,
+        {"walks": 0, "mood": {}, "rel": {}, "mood_axes": {}, "rel_axes": {}},
+    )
+    entry["walks"] += 1
+    mood_cfg = config.get("mood") or {}
+    for char in state.get("mood") or {}:
+        result = _classify_mood(char, state)
+        entry["mood"].setdefault(char, Counter())[result["emotion"]] += 1
+        axes = entry["mood_axes"].setdefault(char, {})
+        values = (state.get("mood") or {}).get(char) or {}
+        for axis in mood_cfg.get("axes") or []:
+            value = float(values.get(axis) or 0)
+            lo_hi = axes.setdefault(axis, [value, value])
+            lo_hi[0] = min(lo_hi[0], value)
+            lo_hi[1] = max(lo_hi[1], value)
+    rel_cfg = config.get("relationship") or {}
+    for pair in state.get("relationship") or {}:
+        a, _, b = pair.partition(".")
+        result = _classify_relationship(a, b, state)
+        entry["rel"].setdefault(pair, Counter())[result["status"]] += 1
+        axes = entry["rel_axes"].setdefault(pair, {})
+        values = (state.get("relationship") or {}).get(pair) or {}
+        for axis in rel_cfg.get("axes") or []:
+            value = float(values.get(axis) or 0)
+            lo_hi = axes.setdefault(axis, [value, value])
+            lo_hi[0] = min(lo_hi[0], value)
+            lo_hi[1] = max(lo_hi[1], value)
+
+
+def _record_meta_summaries(ach_store, thr_store, key, state):
+    """per-walk achievements (declared ids present in unlocks) and thread
+    end-states, aggregated by outcome for the author report"""
+    achievements = config.get("achievements") or {}
+    for aid in state.get("unlocks") or {}:
+        if aid in achievements:
+            entry = ach_store.setdefault(aid, {"walks": 0, "outcomes": Counter()})
+            entry["walks"] += 1
+            entry["outcomes"][key] += 1
+    for name, thread in (state.get("threads") or {}).items():
+        entry = thr_store.setdefault(
+            name, {"walks": 0, "done": 0, "n_values": Counter()}
+        )
+        entry["walks"] += 1
+        if thread.get("done"):
+            entry["done"] += 1
+        entry["n_values"][thread.get("n", 0)] += 1
 
 
 # ---- random walks (design 4.2: --sim N) ------------------------------------
@@ -1744,6 +2099,10 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
     # first walk per stuck node: (cause, the pick that got it there, path tail)
     stuck_detail: dict[str, tuple[str, str | None, list[str]]] = {}
     capped_at: Counter[str] = Counter()
+    mood_summary: dict[str, Any] = {}
+    achievements_summary: dict[str, Any] = {}
+    threads_summary: dict[str, Any] = {}
+    node_states: dict[str, Any] = {}
     log: list[list[dict[str, Any]]] = []
     capped = 0
 
@@ -1763,8 +2122,12 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
         outcome: tuple[str, str, str] | None = None
         passed: set[int] = set()  # blocks passed with nothing visible (1.3)
         passed_step = len(state["path"])
+        walk_seen: set[str] = set()  # first-arrival state snapshots per node
         for _ in range(max_steps):
             node_id = state["path"][-1]
+            if node_id not in walk_seen:
+                walk_seen.add(node_id)
+                _record_mood_summary(node_states, node_id, state)
             node = story["nodes"].get(node_id)
             if node is None:
                 outcome = ("stuck", node_id, "the link points at a missing node")
@@ -1834,14 +2197,29 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
         else:
             capped += 1
             capped_at[state["path"][-1]] += 1
+            _record_mood_summary(mood_summary, f"capped:{state['path'][-1]}", state)
+            _record_meta_summaries(
+                achievements_summary,
+                threads_summary,
+                f"capped:{state['path'][-1]}",
+                state,
+            )
         if outcome:
             kind, node_id, cause = outcome
             if kind == "end":
                 endings[node_id] += 1
                 routes.setdefault(node_id, list(state["path"]))
+                _record_mood_summary(mood_summary, node_id, state)
+                _record_meta_summaries(
+                    achievements_summary, threads_summary, node_id, state
+                )
             else:
                 stuck[node_id] += 1
                 routes.setdefault(f"stuck:{node_id}", list(state["path"]))
+                _record_mood_summary(mood_summary, f"stuck:{node_id}", state)
+                _record_meta_summaries(
+                    achievements_summary, threads_summary, f"stuck:{node_id}", state
+                )
                 stuck_detail.setdefault(
                     node_id, (cause, last_pick, list(state["path"][-4:]))
                 )
@@ -1859,6 +2237,10 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
         "reached": reached,
         "capped": capped,
         "routes": routes,
+        "mood_summary": mood_summary,
+        "achievements_summary": achievements_summary,
+        "threads_summary": threads_summary,
+        "node_states": node_states,
     }
     if record:
         result["log"] = log
@@ -1903,3 +2285,63 @@ def print_sim(result: dict[str, Any]) -> None:
         print(f"Choice pick heat (top 15 of {len(heat)} picks):")
         for (node_id, label), count in heat.most_common(15):
             print(f"  {count:5}  {node_id}: {label[:48]}")
+    mood_summary = result.get("mood_summary") or {}
+    if mood_summary:
+        print("Moods & relationships at outcomes (top classification, axis ranges):")
+        for key in sorted(mood_summary):
+            entry = mood_summary[key]
+            total = entry["walks"]
+            bits = []
+            for char, counts in sorted(entry["mood"].items()):
+                top, n = counts.most_common(1)[0]
+                ranges = " ".join(
+                    f"{axis} {lo:.1f}..{hi:.1f}"
+                    for axis, (lo, hi) in sorted(
+                        entry["mood_axes"].get(char, {}).items()
+                    )
+                )
+                bits.append(f"{char}: {top} ({n / total:.0%}) [{ranges}]")
+            for pair, counts in sorted(entry["rel"].items()):
+                top, n = counts.most_common(1)[0]
+                ranges = " ".join(
+                    f"{axis} {lo:.1f}..{hi:.1f}"
+                    for axis, (lo, hi) in sorted(
+                        entry["rel_axes"].get(pair, {}).items()
+                    )
+                )
+                bits.append(f"{pair}: {top} ({n / total:.0%}) [{ranges}]")
+            print(f"  {key} ({total} walks)")
+            for bit in bits:
+                print(f"      {bit}")
+    node_states = result.get("node_states") or {}
+    if node_states:
+        print("State at first arrival per node (top classification):")
+        for node_id in sorted(node_states):
+            entry = node_states[node_id]
+            total = entry["walks"]
+            bits = []
+            for char, counts in sorted(entry["mood"].items()):
+                top, n = counts.most_common(1)[0]
+                bits.append(f"{char} {top} {n / total:.0%}")
+            for pair, counts in sorted(entry["rel"].items()):
+                top, n = counts.most_common(1)[0]
+                bits.append(f"{pair} {top} {n / total:.0%}")
+            print(f"  {node_id} ({total}): " + " · ".join(bits))
+    ach_summary = result.get("achievements_summary") or {}
+    if ach_summary:
+        print("Achievements earned in sim:")
+        for aid in sorted(ach_summary):
+            entry = ach_summary[aid]
+            print(
+                f"  {aid}: {entry['walks']}/{walks} walks ({entry['walks'] / walks:.0%})"
+            )
+    thr_summary = result.get("threads_summary") or {}
+    if thr_summary:
+        print("Threads in sim (open / done / top beats):")
+        for name in sorted(thr_summary):
+            entry = thr_summary[name]
+            top_n, top_count = entry["n_values"].most_common(1)[0]
+            print(
+                f"  {name}: open {entry['walks']}/{walks} · done {entry['done']}"
+                f" · common beats n={top_n} ({top_count}x)"
+            )

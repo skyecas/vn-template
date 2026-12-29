@@ -928,8 +928,8 @@ All **44 existing checks migrate** to the IR (conditions are now ASTs, not regex
 | `prose_lint` | error | a repeated word ("many many") or a double space inside a prose line; marker, blank and comment lines are not prose |
 | `message_events` | error | message events out of order: a bare `/message` with no draft to send, an indicator never sent, an `/edit`, `/edited` or `/react` on anything but a sent one, a `/delete` with nothing to delete, a `/reply` with nothing earlier to quote, a `/target` naming no message, a `/read` with nothing of yours on screen (4.39) |
 
-The registry holds **76 checks** today - the generator prints each one as
-`index/76` against that list, and the README's Checks line says the same.
+The registry holds **77 checks** today - the generator prints each one as
+`index/77` against that list, and the README's Checks line says the same.
 Every per-wave count written elsewhere here (`64` at P7, `66` through P11)
 is that wave's total, not today's.
 
@@ -4114,7 +4114,7 @@ drawn:   (none) --/message, /image--> sent --/edit--> sent (edited)
   defaulted to 2 at lex when bare, and `docs/ir.md`'s `mk` row names
   both keys
 - `message_events` joins the registry beside the message checks: the
-  registry holds **76 checks**, and 4.1's sentence, the README's Checks
+  registry holds **77 checks**, and 4.1's sentence, the README's Checks
   line and `test_cli`'s verdict regex move with it. `missing_images`
   learns to scan lines for `/image` the way `missing_sfx` scans for
   `/sfx`, so a missing picture fails the build naming its line
@@ -4155,7 +4155,7 @@ drawn:   (none) --/message, /image--> sent --/edit--> sent (edited)
 - Baseline warnings stay four: no colour pair, no bad link, no `/set`
   under an `/if` on the new page; a `choices_from` page joins the
   escapable-loop set as one more of that same warning type
-- registry 76 in all three places (4.1, README, `test_cli`)
+- registry 77 in all three places (4.1, README, `test_cli`)
 - pytest green with new `message_events` cases, generator exit 0 with
   the four baseline warnings, `static_test` and every driver mode
   unchanged, `deno check site/script.js`

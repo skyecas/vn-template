@@ -20,12 +20,20 @@ autoAdvance: 800
 
 # the bottom bar's contents: listed vars show as "name: value" once the
 # story has set them; a node's chapter: label rides along on its own
-hud: [score]
+# mood/relationship system: display classified emotion/status
+hud: []
 
 # vars drawn as progress bars in the bottom bar: name -> the number that
 # fills the bar, after the hud: text entries (design 4.30)
 hud_bars:
     coins: 50
+
+# choice consequence hints: a muted sub-line under choices whose effects
+# move moods or relationships ("Skye feels happier; fewer unsaid things
+# between Skye and Nev"). Derived from the mood/relationship effects on
+# the choice; flags, unlocks and raw vars never hint, so medium and
+# large consequences keep their surprise. Absent/false hides them.
+choiceHints: true
 
 # the toolbar's Title button: its label, or false to leave it off the bar;
 # it parks the run behind the title screen (design 4.5)
@@ -55,6 +63,7 @@ achievements:
 # block declares fails the build
 unlocks:
   secret-door: "The secret door"
+  first_vulnerability: "First vulnerability"
 
 theme:
   font: "Literata, Georgia, 'Iowan Old Style', serif"           # story text (Literata bundled, 4.25)
@@ -85,3 +94,166 @@ theme:
 povCaseInsensitive: true
 povColours:
   You: mediumpurple
+
+# mood & relationship system: 5D classification space
+# axes are -10 to +10, 0 = neutral; centroids only affect relevant axes
+# +emotion moves toward the centroid (no delta table needed)
+mood:
+  axes: [valence, arousal, agency, certainty, connection]
+  threshold: 15
+  step: 0.3
+  emotions:
+    happy:
+      centroid: [7, 5, 0, 0, 0]
+      emoji: "😊"
+    sad:
+      centroid: [-7, -5, 0, 0, 0]
+      emoji: "😢"
+    angry:
+      centroid: [-5, 7, 6, 0, 0]
+      emoji: "😠"
+    anxious:
+      centroid: [-5, 7, 0, -6, 0]
+      emoji: "😰"
+    calm:
+      centroid: [5, -6, 0, 0, 0]
+      emoji: "😌"
+    content:
+      centroid: [6, -4, 0, 7, 0]
+      emoji: "😊"
+    excited:
+      centroid: [7, 8, 0, 0, 0]
+      emoji: "🤩"
+    confused:
+      centroid: [-2, 2, 0, -8, 0]
+      emoji: "😕"
+    frustrated:
+      centroid: [-5, 5, 0, -4, 0]
+      emoji: "😤"
+    lonely:
+      centroid: [-5, -3, 0, 0, -8]
+      emoji: "😔"
+    determined:
+      centroid: [4, 5, 7, 8, 0]
+      emoji: "💪"
+    powerless:
+      centroid: [-6, -2, -8, 0, 0]
+      emoji: "😞"
+    confident:
+      centroid: [6, 4, 7, 8, 0]
+      emoji: "😎"
+    surprised:
+      centroid: [3, 8, 0, -5, 0]
+      emoji: "😲"
+    disgusted:
+      centroid: [-7, 4, 0, 5, -5]
+      emoji: "🤢"
+    trusting:
+      centroid: [6, -2, 0, 0, 8]
+      emoji: "🤝"
+  custom_axes:
+    small: {agency: -1, certainty: -1, connection: -1}
+    possessive: {arousal: 1, connection: -1, agency: 1}
+
+relationship:
+  axes: [closeness, power, affect, stability, clarity]
+  threshold: 15
+  step: 0.3
+  # identity statuses are what a pair is called and may gate on flags
+  # (`requires`): warm axes alone cannot earn a label the story has not
+  # enacted. quality statuses describe how things currently stand and
+  # coexist with any identity (lovers and distant at once).
+  statuses:
+    close_friends:
+      centroid: [8, 0, 8, 0, 0]
+      emoji: "💕"
+      kind: identity
+    dating:
+      centroid: [6, 0, 7, 2, 3]
+      emoji: "🌱"
+      kind: identity
+      requires: [started_dating]
+    situationship:
+      centroid: [9, 1, 9, -3, -5]
+      emoji: "💭"
+      kind: identity
+      requires: [first_part_attempted]
+    lovers:
+      centroid: [9, 0, 9, 0, 0]
+      emoji: "❤️"
+      kind: identity
+      requires: [named_the_relationship]
+    partners:
+      centroid: [9, 0, 9, 6, 6]
+      emoji: "🏡"
+      kind: identity
+      requires: [named_the_relationship, moved_in]
+    engaged:
+      centroid: [9, 0, 9, 7, 7]
+      emoji: "💎"
+      kind: identity
+      requires: [named_the_relationship, engaged]
+    married:
+      centroid: [9, 0, 9, 8, 7]
+      emoji: "💍"
+      kind: identity
+      requires: [named_the_relationship, married]
+    open:
+      centroid: [9, 0, 9, 3, 7]
+      emoji: "👐"
+      kind: identity
+      requires: [opened_relationship]
+    exes:
+      centroid: [-2, 0, -3, 4, 6]
+      emoji: "💔"
+      kind: identity
+      requires: [relationship_ended]
+    estranged:
+      centroid: [-4, 0, -2, 3, -2]
+      emoji: "🧊"
+      kind: identity
+      requires: [relationship_ended]
+    enemies:
+      centroid: [-8, 0, -8, 0, 0]
+      emoji: "💢"
+    strangers:
+      centroid: [-7, 0, 0, 0, 0]
+      emoji: "👋"
+    acquaintances:
+      centroid: [-3, 0, 3, 0, 0]
+      emoji: "👥"
+    family:
+      centroid: [7, 0, 6, 8, 0]
+      emoji: "👨‍👩‍👧"
+      kind: identity
+      requires: [became_family]
+    rivals:
+      centroid: [-4, 6, -3, 0, 0]
+      emoji: "⚔️"
+    allies:
+      centroid: [5, 0, 5, 0, 0]
+      emoji: "🤝"
+    complicated:
+      centroid: [4, 4, 2, -4, -3]
+      emoji: "🤷"
+      kind: quality
+    equal:
+      centroid: [7, 0, 7, 0, 0]
+      emoji: "⚖️"
+      kind: quality
+    distant:
+      centroid: [-5, 0, 2, 0, -4]
+      emoji: "🌌"
+      kind: quality
+    volatile:
+      centroid: [3, 6, 3, -6, 0]
+      emoji: "🌪️"
+      kind: quality
+    thriving:
+      centroid: [8, 0, 8, 6, 6]
+      emoji: "🌿"
+      kind: quality
+    codependent:
+      centroid: [8, 6, 6, -2, -4]
+      emoji: "🪢"
+      kind: quality

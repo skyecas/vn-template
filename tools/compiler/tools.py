@@ -28,6 +28,7 @@ from .checks import (
     unreachable_nodes,
     variant_conds,
 )
+from .emit import node_title
 from .ir import NodeIR, Suppression
 from .patterns import CLEAR_VALUES, SFX_PATTERN
 
@@ -83,6 +84,9 @@ def write_graphs(parts: dict[str, NodeIR]) -> list[Path]:
     dot = ["digraph story {", "    rankdir=LR;", "    node [shape=ellipse];"]
     for name, node in sorted(parts.items()):
         attrs = []
+        title = node_title(node)
+        if title and title != name:
+            attrs.append(f'label="{_dot_escape(name + chr(10) + title)}"')
         if node.is_end:
             attrs.append("shape=box")
         if node.is_start:
@@ -119,7 +123,9 @@ def write_graphs(parts: dict[str, NodeIR]) -> list[Path]:
         suffix = ":::end" if node.is_end else ""
         if node.is_start:
             suffix = ":::start"
-        mmd.append(f'    {mid(name)}["{_dot_escape(name)}"]{suffix}')
+        title = node_title(node)
+        label = name if not title or title == name else f"{name}<br/>{title}"
+        mmd.append(f'    {mid(name)}["{_dot_escape(label)}"]{suffix}')
     mmd.append(f'    {mid(RETURN_NODE)}(["return to caller"])')
     for source, target, label, style in edges:
         quoted = f'"{label.replace(chr(34), chr(39))}"'
@@ -201,6 +207,8 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   .node { cursor: pointer; }
   .node .label { font: 12px system-ui, sans-serif; fill: #222;
                  pointer-events: none; }
+  .node .label-id { font-weight: bold; }
+  .node .label2 { fill: #555; font-size: 11px; }
   .node .count { font: bold 11px system-ui, sans-serif; fill: #fff;
                  pointer-events: none; }
   .node ellipse, .node rect, .node polygon { fill: #fff; stroke: #444; }
@@ -238,47 +246,82 @@ const NS = "http://www.w3.org/2000/svg";
 const byId = {};
 DATA.nodes.forEach(n => byId[n.id] = n);
 
-// --- layout: circle seed, then force ticks (one pass, deterministic) ---
-const W = 2400, H = 1600, R = Math.min(W, H) * 0.4;
-DATA.nodes.forEach((n, i) => {
-  const a = 2 * Math.PI * i / DATA.nodes.length;
-  n.x = W / 2 + Math.cos(a) * R;
-  n.y = H / 2 + Math.sin(a) * R;
-  n.vx = 0; n.vy = 0;
-  n.rx = Math.min(130, Math.max(42, n.id.length * 3.6 + 14));
-  n.ry = 20;
-});
-const springs = DATA.edges
-  .map(e => ({s: byId[e.from], t: byId[e.to], w: e.style === "next" ? 70 : 100}))
-  .filter(s => s.s && s.t);
-for (let tick = 0; tick < 400; tick++) {
-  for (let i = 0; i < DATA.nodes.length; i++) {
-    for (let j = i + 1; j < DATA.nodes.length; j++) {
-      const a = DATA.nodes[i], b = DATA.nodes[j];
-      let dx = a.x - b.x, dy = a.y - b.y;
-      const d2 = dx * dx + dy * dy || 1;
-      const d = Math.sqrt(d2);
-      const f = 4000 / d2;
-      dx /= d; dy /= d;
-      a.vx += dx * f; a.vy += dy * f;
-      b.vx -= dx * f; b.vy -= dy * f;
-    }
-  }
-  springs.forEach(s => {
-    let dx = s.t.x - s.s.x, dy = s.t.y - s.s.y;
-    const d = Math.sqrt(dx * dx + dy * dy) || 1;
-    const f = (d - s.w) * 0.02;
-    dx /= d; dy /= d;
-    s.s.vx += dx * f; s.s.vy += dy * f;
-    s.t.vx -= dx * f; s.t.vy -= dy * f;
-  });
-  DATA.nodes.forEach(n => {
-    n.vx += (W / 2 - n.x) * 0.002;
-    n.vy += (H / 2 - n.y) * 0.002;
-    n.vx *= 0.85; n.vy *= 0.85;
-    n.x += n.vx; n.y += n.vy;
+// --- layout: fixed chapter rows: every node sits 260px below the
+// previous chapter number, and all nodes sharing a chapter number
+// share one row (width carries the route spread). Within a row,
+// barycenter sweeps (neighbours in the rows above/below pull the
+// order) minimise crossings; unnumbered nodes fall back to their
+// longest-path depth as the row index ---
+const depth = {};
+const queue = [];
+DATA.nodes.filter(n => n.start).forEach(n => { depth[n.id] = 0; queue.push(n.id); });
+let guard = 0;
+while (queue.length && guard++ < 10000) {
+  const id = queue.shift();
+  DATA.edges.forEach(e => {
+    if (e.from !== id) return;
+    const nd = depth[id] + 1;
+    if (depth[e.to] === undefined || nd > depth[e.to]) { depth[e.to] = nd; queue.push(e.to); }
   });
 }
+const reachedDepth = Math.max(0, ...Object.values(depth));
+DATA.nodes.forEach(n => { if (depth[n.id] === undefined) depth[n.id] = reachedDepth + 1; });
+DATA.nodes.forEach(n => {
+  const m = /^ch-(\\d+)/.exec(n.id);
+  n.row = m ? Number(m[1]) : depth[n.id];
+});
+const layers = {};
+DATA.nodes.forEach(n => { (layers[n.row] ??= []).push(n); });
+Object.values(layers).forEach(ns =>
+  ns.sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true})));
+const rowKeys = Object.keys(layers).map(Number).sort((a, b) => a - b);
+const maxLayer = Math.max(1, ...Object.values(layers).map(ns => ns.length));
+const minRow = rowKeys.length ? rowKeys[0] : 0;
+const maxRow = rowKeys.length ? rowKeys[rowKeys.length - 1] : 0;
+const W = Math.max(760, maxLayer * 340 + 220);
+const ROW_H = 150;
+const H = 200 + (maxRow - minRow + 1) * ROW_H;
+DATA.nodes.forEach(n => {
+  const longest = Math.max(n.id.length, (n.title || "").length);
+  n.rx = Math.min(170, Math.max(64, longest * 3.4 + 16));
+  n.ry = n.title ? 30 : 20;
+});
+// barycenter ordering: alternate top-down (predecessor pull) and
+// bottom-up (successor pull) sweeps over the initial id order
+const preds = {}, succs = {};
+DATA.edges.forEach(e => {
+  if (!byId[e.from] || !byId[e.to]) return;
+  (succs[e.from] ??= []).push(e.to);
+  (preds[e.to] ??= []).push(e.from);
+});
+function rowPositions() {
+  const pos = {};
+  Object.values(layers).forEach(ns => ns.forEach((n, i) => { pos[n.id] = i; }));
+  return pos;
+}
+function barycenterSort(row, neighbours) {
+  const pos = rowPositions();
+  const centre = (row.length - 1) / 2;
+  row.sort((a, b) => {
+    const avg = n => {
+      const ns = neighbours[n.id] || [];
+      return ns.length
+        ? ns.reduce((s, id) => s + (pos[id] ?? centre), 0) / ns.length
+        : pos[n.id];
+    };
+    return avg(a) - avg(b);
+  });
+}
+for (let sweep = 0; sweep < 3; sweep++) {
+  rowKeys.forEach(r => barycenterSort(layers[r], preds));
+  [...rowKeys].reverse().forEach(r => barycenterSort(layers[r], succs));
+}
+Object.entries(layers).forEach(([d, ns]) => {
+  ns.forEach((n, i) => {
+    n.y = 150 + (Number(d) - minRow) * ROW_H;
+    n.x = W / 2 + (i - (ns.length - 1) / 2) * 340;
+  });
+});
 
 // --- render ---
 const svg = document.getElementById("canvas");
@@ -303,7 +346,7 @@ DATA.edges.forEach(e => {
   const label = document.createElementNS(NS, "text");
   label.setAttribute("class", "edge-label");
   label.setAttribute("text-anchor", "middle");
-  label.textContent = e.label;
+  label.textContent = e.style === "next" ? "" : e.label;
   vp.appendChild(line);
   vp.appendChild(label);
   edgeEls.push({e, line, label});
@@ -335,8 +378,20 @@ DATA.nodes.forEach(n => {
   const label = document.createElementNS(NS, "text");
   label.setAttribute("class", "label");
   label.setAttribute("text-anchor", "middle");
-  label.setAttribute("y", n.ry + 14);
-  label.textContent = n.id;
+  const labelLines = [n.id];
+  if (n.title && n.title !== n.id) labelLines.push(n.title.length > 30 ? n.title.slice(0, 29) + "\u2026" : n.title);
+  const meta = [n.chapter, n.pov].filter(Boolean).join(" \u00b7 ") +
+    ((n.choices || []).length ? ` \u00b7 ${n.choices.length} choice${n.choices.length > 1 ? "s" : ""}` : "");
+  if (meta) labelLines.push(meta);
+  label.setAttribute("y", -((labelLines.length - 1) * 7));
+  labelLines.forEach((text, li) => {
+    const tsp = document.createElementNS(NS, "tspan");
+    tsp.setAttribute("class", li === 0 ? "label-id" : "label2");
+    tsp.setAttribute("x", 0);
+    tsp.setAttribute("dy", li === 0 ? 0 : 14);
+    tsp.textContent = text;
+    label.appendChild(tsp);
+  });
   g.appendChild(label);
   if (n.records.length) {
     const badge = document.createElementNS(NS, "circle");
@@ -380,6 +435,33 @@ document.getElementById("counts").textContent =
 
 // --- panel ---
 const panel = document.getElementById("panel");
+function hintOf(choice) {
+  const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  const words = {happy:"happier",sad:"sadder",angry:"angrier",anxious:"more anxious",calm:"calmer",content:"more content",excited:"more excited",confused:"more confused",frustrated:"more frustrated",lonely:"lonelier",determined:"more determined",powerless:"more powerless",confident:"more confident",surprised:"more surprised",disgusted:"more disgusted",trusting:"more trusting",submitting:"more submissive",resisting:"more resistant",horny:"hornier"};
+  const hints = [];
+  const seenMood = new Set(), seenRel = new Set();
+  for (const fx of choice.effects || []) {
+    if (fx.op === "mood_delta" && !seenMood.has(fx.char)) {
+      seenMood.add(fx.char);
+      hints.push(`${cap(fx.char)} feels ${words[fx.emotion] || ("more " + fx.emotion)}`);
+    } else if (fx.op === "rel_axis_add") {
+      const pair = fx.a + "." + fx.b;
+      if (seenRel.has(pair)) continue;
+      seenRel.add(pair);
+      const A = cap(fx.a), B = cap(fx.b), up = fx.val >= 0;
+      const phrases = {
+        closeness: up ? `${A} feels closer to ${B}` : `${A} feels more distant from ${B}`,
+        clarity: up ? `${A} has fewer unsaid things with ${B}` : `${A} has more unsaid things with ${B}`,
+        stability: up ? `${A}'s trust in ${B} steadies` : `${A}'s trust in ${B} wobbles`,
+        affect: up ? `${A} feels warmer toward ${B}` : `${A} feels cooler toward ${B}`,
+        power: up ? `${B} holds more power` : `${A} holds more power`,
+      };
+      if (phrases[fx.axis]) hints.push(phrases[fx.axis]);
+    }
+    if (hints.length >= 3) break;
+  }
+  return hints.join("; ");
+}
 function select(n) {
   panel.innerHTML = "";
   const h = document.createElement("h2");
@@ -404,6 +486,52 @@ function select(n) {
     tags.appendChild(w);
   }
   panel.appendChild(tags);
+  const meta = document.createElement("p");
+  meta.className = "muted";
+  meta.textContent = [n.title, n.chapter, n.pov].filter(Boolean).join(" \u00b7 ");
+  if (meta.textContent) panel.appendChild(meta);
+  const outs = DATA.edges.filter(e => e.from === n.id);
+  if (outs.length) {
+    const h = document.createElement("h3");
+    h.textContent = "exits";
+    panel.appendChild(h);
+    const ul = document.createElement("ul");
+    outs.forEach(e => {
+      const li = document.createElement("li");
+      li.textContent = `${e.label} \u2192 ${e.to}`;
+      ul.appendChild(li);
+    });
+    panel.appendChild(ul);
+  }
+  if ((n.choices || []).length) {
+    const h = document.createElement("h3");
+    h.textContent = "choices here";
+    panel.appendChild(h);
+    const ul = document.createElement("ul");
+    n.choices.forEach(c => {
+      const li = document.createElement("li");
+      let text = c.label + (c.to ? " \u2192 " + c.to : " (inline, reconvenes)");
+      if (c.cond) text += "  [" + c.cond + "]";
+      if (c.lock) text += "  lock: " + c.lock;
+      const hint = hintOf(c);
+      if (hint) text += "  \u00b7 " + hint;
+      li.textContent = text;
+      ul.appendChild(li);
+    });
+    panel.appendChild(ul);
+  }
+  if ((n.spends || []).length) {
+    const h = document.createElement("h3");
+    h.textContent = "state spent here";
+    panel.appendChild(h);
+    const ul = document.createElement("ul");
+    n.spends.forEach(s => {
+      const li = document.createElement("li");
+      li.textContent = s;
+      ul.appendChild(li);
+    });
+    panel.appendChild(ul);
+  }
   const src = document.createElement("p");
   src.className = "muted";
   src.textContent = n.file ? n.file + ":" + n.line : "synthetic node";
@@ -426,13 +554,29 @@ let tx = 0, ty = 0, k = 1;
 function apply() {
   vp.setAttribute("transform", `translate(${tx},${ty}) scale(${k})`);
 }
-function centre() {
+function fitView() {
   const rect = svg.getBoundingClientRect();
-  tx = rect.width / 2 - (W / 2) * k;
-  ty = rect.height / 2 - (H / 2) * k;
+  const fitK = Math.min(rect.width / W, rect.height / H);
+  // a long linear story fits only at unreadable scale: prefer reading
+  // size centred on the start and let the author pan/zoom out
+  k = fitK >= 0.45 ? Math.min(1, fitK) : 1;
+  const anchor = DATA.nodes.find(n => n.start) || DATA.nodes[0];
+  const ax = k < 1 ? W / 2 : (anchor ? anchor.x : W / 2);
+  const ay = k < 1 ? H / 2 : (anchor ? anchor.y : H / 2);
+  tx = rect.width / 2 - ax * k;
+  ty = rect.height / 2 - ay * k;
   apply();
 }
-centre();
+fitView();
+const wanted = new URLSearchParams(location.search).get("node");
+if (wanted && byId[wanted]) {
+  const n = byId[wanted];
+  const rect = svg.getBoundingClientRect();
+  tx = rect.width / 2 - n.x * k;
+  ty = rect.height / 2 - n.y * k;
+  apply();
+  select(n);
+}
 
 svg.addEventListener("wheel", e => {
   e.preventDefault();
@@ -486,7 +630,7 @@ svg.addEventListener("pointerup", e => {
 document.getElementById("filter").addEventListener("input", e => {
   const q = e.target.value.trim().toLowerCase();
   const match = {};
-  DATA.nodes.forEach(n => match[n.id] = q && n.id.toLowerCase().includes(q));
+  DATA.nodes.forEach(n => match[n.id] = q && [n.id, n.title, n.chapter, n.pov].filter(Boolean).join(" ").toLowerCase().includes(q));
   Object.entries(nodeEls).forEach(([id, {g}]) => {
     g.classList.toggle("dim", !!q && !match[id]);
     g.classList.toggle("match", !!match[id]);
@@ -511,6 +655,8 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
     """
     from json import dumps
 
+    from .emit import node_title
+
     edges = _graph_edges(parts)
     badges = _record_nodes(parts, records)
 
@@ -521,6 +667,32 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
             if node.variants
             else []
         )
+        spends: list[str] = []
+        for variant in node.variants:
+            for _, line_text in variant.src:
+                stripped = line_text.strip()
+                if stripped.startswith(("/mood ", "/rel ")):
+                    cleaned = stripped.lstrip("/").strip()
+                    # /choices then-block lines arrive indented; the strip
+                    # above already handles the common flush forms
+                    if cleaned not in spends:
+                        spends.append(cleaned)
+        choices_payload = []
+        for variant in node.variants:
+            for choice in all_choices(variant):
+                if not choice.label:
+                    continue
+                choices_payload.append(
+                    {
+                        "label": choice.label,
+                        "to": choice.target,
+                        "cond": _cond_source(choice.cond)
+                        if getattr(choice, "cond", None)
+                        else "",
+                        "lock": getattr(choice, "lock", None) or "",
+                        "effects": choice.effects or [],
+                    }
+                )
         nodes.append(
             {
                 "id": name,
@@ -528,6 +700,11 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                 "line": node.line,
                 "start": node.is_start,
                 "end": node.is_end,
+                "title": node_title(node),
+                "chapter": node.chapter,
+                "pov": node.variants[0].pov if node.variants else None,
+                "choices": choices_payload,
+                "spends": spends,
                 "excerpt": excerpt,
                 "records": badges.get(name, []),
             }
@@ -621,15 +798,41 @@ def _asset_refs(parts: dict[str, NodeIR]) -> dict[str, dict[Path, int]]:
     return refs
 
 
-def _table(headers: list[str], rows: list[list[str]]) -> str:
+def _table(headers: list[str], rows: list) -> str:
     if not rows:
         return '<p class="muted">none</p>'
     head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
+
+    def cell_html(cell):
+        if isinstance(cell, tuple) and len(cell) == 2 and cell[0] == "html":
+            return cell[1]
+        return html.escape(str(cell))
+
     body = "".join(
-        "<tr>" + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in row) + "</tr>"
+        "<tr>" + "".join(f"<td>{cell_html(cell)}</td>" for cell in row) + "</tr>"
         for row in rows
     )
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def _share_bar(pct: float) -> str:
+    """visual share: a 0..100% track filled to the classification share"""
+    return (
+        '<span class="sharebar"><i style="width:'
+        f"{max(0.0, min(1.0, pct)) * 100:.0f}%"
+        '"></i></span>'
+    )
+
+
+def _range_bar(lo: float, hi: float) -> str:
+    """visual axis range: a -10..+10 track with the observed span filled"""
+    left = (max(-10.0, lo) + 10) / 20 * 100
+    width = max(0.0, (min(10.0, hi) - max(-10.0, lo)) / 20 * 100)
+    return (
+        '<span class="rangebar"><i style="left:'
+        f"{left:.0f}%;width:{width:.0f}%"
+        '"></i></span>'
+    )
 
 
 def write_report(
@@ -668,6 +871,193 @@ def write_report(
         f"{dead} hit a dead end, {sum(capped_at.values())} capped"
     )
     sections.append(f'<p class="verdict">{html.escape(verdict)}</p>')
+
+    # -- author summary: the questions an author actually asks first ------
+    _pending: dict[str, list[str]] = {}
+    for _part, _names in _dead_name_rows(parts):
+        for _name in _names.split(", "):
+            _pending.setdefault(_name.strip(), []).append(_part)
+    _gate_kinds = {
+        "mood_axis": "mood axis",
+        "rel_axis": "relationship axis",
+        "mood_near": "mood status",
+        "rel_near": "relationship status",
+    }
+    _gates: list[list[str]] = []
+    _gate_seen: set[tuple[str, str]] = set()
+
+    def _gate_ops(cond):
+        found = []
+        if isinstance(cond, dict):
+            if cond.get("op") in _gate_kinds:
+                found.append(cond["op"])
+            for _v in cond.values():
+                found.extend(_gate_ops(_v))
+        elif isinstance(cond, list):
+            for _v in cond:
+                found.extend(_gate_ops(_v))
+        return found
+
+    def _collect_roots(obj, where):
+        if isinstance(obj, dict):
+            cond = obj.get("cond")
+            if isinstance(cond, dict) and cond:
+                ops = _gate_ops(cond)
+                if ops:
+                    src = _cond_source(cond)
+                    key = (where, src)
+                    if key not in _gate_seen:
+                        _gate_seen.add(key)
+                        _gates.append([where, src, _gate_kinds[ops[0]]])
+            for _v in obj.values():
+                _collect_roots(_v, where)
+        elif isinstance(obj, list):
+            for _v in obj:
+                _collect_roots(_v, where)
+
+    _total_choices = 0
+    _with_effects = 0
+    _locked = 0
+    _pov_counts: Counter[str] = Counter()
+    for _nid, _node in sorted(parts.items()):
+        if _node.variants:
+            _pov_counts[_node.variants[0].pov or "(none)"] += 1
+        if _node.next_if:
+            _collect_roots(_node.next_if, _nid)
+        for _part in _node.variants:
+            _collect_roots(_part.lines, _nid)
+            for _choice in all_choices(_part):
+                if not _choice.label:
+                    continue
+                _total_choices += 1
+                if _choice.effects:
+                    _with_effects += 1
+                if getattr(_choice, "lock", None):
+                    _locked += 1
+                if getattr(_choice, "cond", None):
+                    _collect_roots({"cond": _choice.cond}, _nid)
+    _missing = [
+        record["message"]
+        for record in records
+        if record.get("check") == "invalid_links"
+    ]
+    # -- findings: synthesized conclusions the tables below support ----
+    _findings: list[str] = []
+    if _pending:
+        _findings.append(
+            f"{len(_pending)} flag(s) set but never read anywhere \u2014 payoffs pending or dead code: "
+            + ", ".join(sorted(_pending)[:10])
+        )
+    if _missing:
+        _findings.append(
+            f"{len(_missing)} missing link(s) \u2014 chapters referenced but not yet written: "
+            + "; ".join(_missing)
+        )
+    _ns = result.get("node_states") or {}
+    if _ns:
+        for _node_id in sorted(_ns):
+            _entry = _ns[_node_id]
+            if _entry["walks"] < 20:
+                continue
+            for _char, _counts in sorted(_entry["mood"].items()):
+                _top, _n = _counts.most_common(1)[0]
+                if _n / _entry["walks"] >= 0.95:
+                    _findings.append(
+                        f"{_char}'s mood has converged at {_node_id} ({_top} {_n / _entry['walks']:.0%}) \u2014 a mood gate there would be token"
+                    )
+                    break
+        _rel_totals: Counter[str] = Counter()
+        _rel_walks = 0
+        for _entry in _ns.values():
+            _rel_walks += _entry["walks"]
+            for _pair, _counts in _entry["rel"].items():
+                for _name, _n in _counts.items():
+                    _rel_totals[f"{_pair}:{_name}"] += _n
+        for _key, _top_n in list(_rel_totals.items()):
+            _pair, _, _status = _key.partition(":")
+            if _rel_walks and _top_n / _rel_walks >= 0.95:
+                _findings.append(
+                    f"{_pair} classifies as {_status} on {_top_n / _rel_walks:.0%} of arrivals \u2014 status gates there would be token until labels unlock"
+                )
+        _axis_spans: dict[str, tuple[float, float]] = {}
+        for _entry in _ns.values():
+            for _group in (_entry["mood_axes"], _entry["rel_axes"]):
+                for _owner, _axes in _group.items():
+                    for _axis, (_lo, _hi) in _axes.items():
+                        _k = f"{_owner}.{_axis}"
+                        _old = _axis_spans.get(_k)
+                        _axis_spans[_k] = (
+                            (_lo, _hi)
+                            if _old is None
+                            else (min(_old[0], _lo), max(_old[1], _hi))
+                        )
+        for _k in sorted(_axis_spans):
+            _lo, _hi = _axis_spans[_k]
+            if _hi - _lo < 0.01:
+                _findings.append(
+                    f"{_k} never moves anywhere in the sim (stuck at {_lo:.1f})"
+                )
+    _picked = set(result.get("heat") or {})
+    _never = [
+        f"{_nid}: {_choice.label}"
+        for _nid, _node in sorted(parts.items())
+        for _part in _node.variants
+        for _choice in all_choices(_part)
+        if _choice.label and (_nid, _choice.label) not in _picked
+    ]
+    if _never:
+        _findings.append(
+            f"{len(_never)} choice(s) never picked in {walks} sim walks: "
+            + "; ".join(_never[:6])
+        )
+    else:
+        _findings.append(f"every choice was picked at least once in {walks} sim walks")
+    if _findings:
+        sections.append("<h2>Findings</h2>")
+        sections.append(
+            '<ul class="findings">'
+            + "".join(
+                f'<li class="f-bad">{html.escape(f)}</li>'
+                if ("never read" in f or "missing link" in f)
+                else f'<li class="f-warn">{html.escape(f)}</li>'
+                if ("converged" in f or "token" in f or "never moves" in f)
+                else f'<li class="f-ok">{html.escape(f)}</li>'
+                if "every choice" in f
+                else f"<li>{html.escape(f)}</li>"
+                for f in _findings
+            )
+            + "</ul>"
+        )
+    sections.append("<h2>Author summary</h2>")
+    sections.append(
+        '<div class="statcards">'
+        f'<div class="statcard"><b>{len(parts)}</b><span>nodes</span></div>'
+        f'<div class="statcard"><b>{_total_choices}</b><span>choices ({_with_effects} with effects, {_locked} locked)</span></div>'
+        f'<div class="statcard"><b>{len(_pending)}</b><span>pending payoffs (set, never read)</span></div>'
+        f'<div class="statcard"><b>{len(_missing)}</b><span>missing links</span></div>'
+        '<div class="statcard"><b>'
+        + ", ".join(
+            f"{html.escape(str(pov))} x{n}" for pov, n in _pov_counts.most_common()
+        )
+        + "</b><span>POV split</span></div>"
+        "</div>"
+    )
+    if _pending:
+        sections.append(
+            _table(
+                ["set but never read (payoff pending or dead)", "set in"],
+                [
+                    [name, ", ".join(sorted(set(where)))]
+                    for name, where in sorted(_pending.items())
+                ],
+            )
+        )
+    if _missing:
+        sections.append("<h3>Missing links</h3>")
+        sections.append(_table(["warning"], [[m] for m in _missing]))
+    if _gates:
+        sections.append("<h3>Gates in this story (mood / relationship conditions)</h3>")
+        sections.append(_table(["where", "condition", "kind"], _gates))
 
     # -- problems: every hit the checks produced, one row each ------------
     sections.append("<h2>Problems</h2>")
@@ -792,7 +1182,17 @@ def write_report(
         _table(
             ["node", "choice", "picks"],
             [
-                [node_id, label, count]
+                [
+                    node_id,
+                    label,
+                    (
+                        "html",
+                        f'<span class="raw-count">{count}</span>'
+                        f'<span class="ratio-only">{count / walks:.0%}</span>'
+                        if walks
+                        else str(count),
+                    ),
+                ]
                 for (node_id, label), count in heat.most_common(30)
             ],
         )
@@ -867,6 +1267,166 @@ def write_report(
         sections.append("<h2>Locked choices</h2>")
         sections.append(_table(["where", "condition", "reason"], lock_rows))
 
+    # -- state at nodes + never-picked choices (sim first arrivals) ----------
+    def _entity_card(title, counts, axes, total):
+        parts = [
+            f'<div class="entity"><div class="entity-head">{html.escape(title)}</div>'
+        ]
+        for name, n in counts.most_common(3):
+            human = name.replace("_", " ")
+            parts.append(
+                f'<div class="shareline"><span class="share-name">{html.escape(human)}</span>'
+                f"{_share_bar(n / total)}<span>{n / total:.0%}</span>"
+                f"<span class='raw-count'>(x{n})</span></div>"
+            )
+        for axis, (lo, hi) in sorted(axes.items()):
+            parts.append(
+                f'<div class="axisline">{axis} {_range_bar(lo, hi)} {lo:.1f}..{hi:.1f}</div>'
+            )
+        parts.append("</div>")
+        return "".join(parts)
+
+    node_states = result.get("node_states") or {}
+    if node_states:
+        cards = []
+        for idx, node_id in enumerate(sorted(node_states)):
+            entry = node_states[node_id]
+            total = entry["walks"] or 1
+            tops = []
+            for char, counts in sorted(entry["mood"].items()):
+                top, n = counts.most_common(1)[0]
+                tops.append(f"{char}: {top.replace('_', ' ')} {n / total:.0%}")
+            for pair, counts in sorted(entry["rel"].items()):
+                top, n = counts.most_common(1)[0]
+                tops.append(f"{pair}: {top.replace('_', ' ')} {n / total:.0%}")
+            body_html = "".join(
+                [
+                    _entity_card(char, counts, entry["mood_axes"].get(char, {}), total)
+                    for char, counts in sorted(entry["mood"].items())
+                ]
+                + [
+                    _entity_card(pair, counts, entry["rel_axes"].get(pair, {}), total)
+                    for pair, counts in sorted(entry["rel"].items())
+                ]
+            )
+            cards.append(
+                f'<details class="nodecard"{" open" if idx == 0 else ""}>'
+                f"<summary><b>{html.escape(node_id)}</b> \u00b7 {entry['walks']} arrivals"
+                f" \u00b7 {' \u00b7 '.join(html.escape(x) for x in tops)}</summary>"
+                f"{body_html}</details>"
+            )
+        sections.append("<h2>State ranges at nodes (first arrival, sim)</h2>")
+        sections.append("".join(cards))
+
+    picked = set(heat)
+    never_rows = [
+        [
+            node_id,
+            choice.label,
+            _cond_source(choice.cond) if getattr(choice, "cond", None) else "-",
+            getattr(choice, "lock", None) or "-",
+        ]
+        for node_id, node in sorted(parts.items())
+        for part in node.variants
+        for choice in all_choices(part)
+        if choice.label and (node_id, choice.label) not in picked
+    ]
+    if never_rows:
+        sections.append("<h2>Never-picked choices (sim)</h2>")
+        sections.append(_table(["where", "choice", "condition", "lock"], never_rows))
+
+    # -- achievements & threads in the sim ---------------------------------
+    ach_summary = result.get("achievements_summary") or {}
+    if ach_summary:
+        grant_sites: dict[str, list[str]] = {}
+        for node_id, node in sorted(parts.items()):
+            for part in node.variants:
+                for fx in part.effects or []:
+                    if fx.get("op") == "unlock":
+                        grant_sites.setdefault(fx.get("id", ""), []).append(node_id)
+                for choice in all_choices(part):
+                    for fx in choice.effects or []:
+                        if fx.get("op") == "unlock":
+                            grant_sites.setdefault(fx.get("id", ""), []).append(node_id)
+        ach_rows = [
+            [
+                aid,
+                ", ".join(sorted(set(grant_sites.get(aid, [])))) or "-",
+                f"{entry['walks']}/{walks} ({entry['walks'] / walks:.0%})"
+                if walks
+                else str(entry["walks"]),
+                ", ".join(f"{k} x{n}" for k, n in entry["outcomes"].most_common(3)),
+            ]
+            for aid, entry in sorted(ach_summary.items())
+        ]
+        sections.append("<h2>Achievements earned in sim</h2>")
+        sections.append(
+            _table(["achievement", "granted in", "walks earned", "outcomes"], ach_rows)
+        )
+
+    thr_summary = result.get("threads_summary") or {}
+    if thr_summary:
+        open_sites: dict[str, list[str]] = {}
+        for node_id, node in sorted(parts.items()):
+            for part in node.variants:
+                for fx in part.effects or []:
+                    if fx.get("op") == "thread_open":
+                        open_sites.setdefault(fx.get("name", ""), []).append(node_id)
+        thr_rows = [
+            [
+                name,
+                ", ".join(sorted(set(open_sites.get(name, [])))) or "-",
+                f"{entry['walks']}/{walks} ({entry['walks'] / walks:.0%})"
+                if walks
+                else str(entry["walks"]),
+                f"{entry['done']} ({entry['done'] / walks:.0%})"
+                if walks
+                else str(entry["done"]),
+                ", ".join(f"n={n} x{c}" for n, c in entry["n_values"].most_common(3)),
+            ]
+            for name, entry in sorted(thr_summary.items())
+        ]
+        sections.append("<h2>Threads in sim</h2>")
+        sections.append(
+            _table(
+                ["thread", "opened in", "walks open", "walks done", "common beats"],
+                thr_rows,
+            )
+        )
+
+    # -- moods & relationships at endings (sim final states) ----------------
+    mood_summary = result.get("mood_summary") or {}
+    if mood_summary:
+        outcome_cards = []
+        for idx, key in enumerate(sorted(mood_summary)):
+            entry = mood_summary[key]
+            total = entry["walks"] or 1
+            tops = []
+            for char, counts in sorted(entry["mood"].items()):
+                top, n = counts.most_common(1)[0]
+                tops.append(f"{char}: {top.replace('_', ' ')} {n / total:.0%}")
+            for pair, counts in sorted(entry["rel"].items()):
+                top, n = counts.most_common(1)[0]
+                tops.append(f"{pair}: {top.replace('_', ' ')} {n / total:.0%}")
+            body_html = "".join(
+                [
+                    _entity_card(char, counts, entry["mood_axes"].get(char, {}), total)
+                    for char, counts in sorted(entry["mood"].items())
+                ]
+                + [
+                    _entity_card(pair, counts, entry["rel_axes"].get(pair, {}), total)
+                    for pair, counts in sorted(entry["rel"].items())
+                ]
+            )
+            outcome_cards.append(
+                f'<details class="nodecard"{" open" if idx == 0 else ""}>'
+                f"<summary><b>{html.escape(key)}</b> \u00b7 {entry['walks']} walks"
+                f" \u00b7 {' \u00b7 '.join(html.escape(x) for x in tops)}</summary>"
+                f"{body_html}</details>"
+            )
+        sections.append("<h2>Moods &amp; relationships at endings</h2>")
+        sections.append("".join(outcome_cards))
+
     # -- suppressions (4.1) ------------------------------------------------
     if suppressions:
         sections.append("<h2>Suppressions</h2>")
@@ -887,27 +1447,148 @@ def write_report(
 <meta charset="utf-8">
 <title>vn-template story report</title>
 <style>
-  body {{ font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 70rem;
-         padding: 0 1rem; color: #222; background: #fafafa; }}
-  h1 {{ border-bottom: 2px solid #444; }}
-  h2 {{ margin-top: 2rem; border-bottom: 1px solid #ccc; }}
-  .verdict {{ font-size: 16px; font-weight: 600; color: #234;
-              background: #eef3f8; border: 1px solid #ccd;
-              border-radius: 4px; padding: .6rem .8rem; }}
-  table {{ border-collapse: collapse; width: 100%; margin: .5rem 0; }}
-  th, td {{ border: 1px solid #ddd; padding: .35rem .6rem; text-align: left;
-           vertical-align: top; font-size: 14px; }}
-  th {{ background: #eee; }}
-  .muted {{ color: #777; font-style: italic; }}
-  footer {{ margin-top: 3rem; color: #777; font-size: 13px; }}
+  :root {{ color-scheme: dark; }}
+  body {{ font: 15px/1.55 system-ui, sans-serif; margin: 0 auto; max-width: 72rem;
+         padding: 2rem 1.2rem 3rem; color: #e9ebf2; background: #101218; }}
+  ::selection {{ background: #6d5bd0; color: #fff; }}
+  h1 {{ font-size: 1.7rem; letter-spacing: .01em; border-bottom: 2px solid #2c3348;
+       padding-bottom: .5rem; margin-top: 0; }}
+  h2 {{ margin-top: 2.4rem; border-bottom: 1px solid #262d3d; padding-bottom: .35rem;
+       font-size: 1.15rem; color: #cfd6e8; scroll-margin-top: 5.5rem; }}
+  h3 {{ color: #aab4cc; margin-top: 1.4rem; }}
+  a {{ color: #b7a6ff; }}
+  .verdict {{ font-size: 15px; font-weight: 600; color: #e9ebf2;
+             background: linear-gradient(90deg, #1d2233, #171b26);
+             border: 1px solid #2c3348; border-left: 4px solid #b7a6ff;
+             border-radius: 8px; padding: .8rem 1rem; }}
+  table {{ border-collapse: collapse; width: 100%; margin: .6rem 0 1.2rem;
+          background: #141824; border: 1px solid #262d3d; border-radius: 8px;
+          overflow: hidden; font-size: 13.5px; }}
+  th, td {{ border-bottom: 1px solid #222839; padding: .45rem .7rem; text-align: left;
+           vertical-align: top; }}
+  th {{ background: #1d2233; color: #9aa7c7; text-transform: uppercase;
+       font-size: 11px; letter-spacing: .08em; }}
+  tbody tr:nth-child(even) {{ background: #171b28; }}
+  tbody tr:hover {{ background: #1f2536; }}
+  .muted {{ color: #8b94a9; font-style: italic; }}
+  .statcards {{ display: flex; gap: .7rem; flex-wrap: wrap; margin: .8rem 0 1.2rem; }}
+  .statcard {{ background: #171b28; border: 1px solid #2c3348; border-radius: 8px;
+              padding: .7rem 1rem; min-width: 9rem; }}
+  .statcard b {{ display: block; font-size: 1.5rem; color: #b7a6ff; line-height: 1.2; }}
+  .statcard span {{ color: #8b94a9; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; }}
+  .findings {{ list-style: none; padding: 0; margin: .6rem 0 1.2rem; }}
+  .findings li {{ margin: .45rem 0; padding: .55rem .9rem; border-radius: 6px;
+                 border-left: 4px solid #3a4358; background: #171b28; font-size: 14px; }}
+  .findings li.f-bad {{ border-left-color: #e5534b; background: #241a22; }}
+  .findings li.f-warn {{ border-left-color: #d29922; background: #221e16; }}
+  .findings li.f-ok {{ border-left-color: #3fb68b; background: #16211d; }}
+  .sharebar {{ position: relative; display: inline-block; width: 5.5rem; height: .5rem;
+              background: #262d3d; border-radius: 99px; vertical-align: middle; margin: 0 .35rem; }}
+  .sharebar i {{ position: absolute; left: 0; top: 0; bottom: 0; background: #b7a6ff; border-radius: 99px; }}
+  .rangebar {{ position: relative; display: inline-block; width: 8.5rem; height: .55rem;
+              background: #262d3d; border-radius: 99px; vertical-align: middle; margin: 0 .3rem; }}
+  .rangebar i {{ position: absolute; top: 0; bottom: 0; background: #6ee7c8; border-radius: 99px; }}
+  .rangebar::after {{ content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: #6b7690; }}
+  .axisline {{ white-space: nowrap; font-size: 12.5px; color: #c6cede; }}
+  .nodecard {{ background: #141824; border: 1px solid #262d3d; border-radius: 8px;
+               margin: .7rem 0; padding: .55rem .9rem; }}
+  .nodecard summary {{ cursor: pointer; color: #cfd6e8; }}
+  .nodecard summary:hover {{ color: #fff; }}
+  .entity {{ margin: .7rem 0; padding-top: .6rem; border-top: 1px solid #222839; }}
+  .entity-head {{ font-weight: 600; color: #aab4cc; margin-bottom: .35rem; }}
+  .shareline {{ display: flex; align-items: center; gap: .45rem; margin: .22rem 0; }}
+  .share-name {{ min-width: 10rem; }}
+  .report-tools {{ display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;
+                   position: sticky; top: 0; background: rgba(16,18,24,.94); backdrop-filter: blur(8px);
+                   padding: .65rem 0; z-index: 3; border-bottom: 1px solid #262d3d; }}
+  .report-tools input {{ padding: .45rem .7rem; border: 1px solid #39415a; border-radius: 6px;
+                        background: #171b28; color: #e9ebf2; font-size: 14px; min-width: 16rem; }}
+  .report-tools button {{ padding: .45rem .9rem; border: 1px solid #4a5470; border-radius: 6px;
+                         background: #1d2233; color: #cfd6e8; cursor: pointer; font-size: 14px; }}
+  .report-tools button:hover {{ border-color: #b7a6ff; color: #fff; }}
+  .report-nav {{ display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin: .5rem 0 1rem; font-size: 13px; }}
+  .report-nav a {{ color: #b7a6ff; text-decoration: none; padding: .15rem .4rem; border-radius: 4px; }}
+  .report-nav a:hover {{ background: #1d2233; text-decoration: none; }}
+  th[data-sortable] {{ cursor: pointer; }}
+  body.ratio-mode .raw-count {{ display: none; }}
+  body:not(.ratio-mode) .ratio-only {{ display: none; }}
+  tr.row-bad {{ background: #2b1b22 !important; }}
+  tr.row-good {{ background: #16241d !important; }}
+  footer {{ margin-top: 3rem; color: #6b7690; font-size: 13px; border-top: 1px solid #262d3d; padding-top: .8rem; }}
+
 </style>
 </head>
 <body>
 <h1>Story report</h1>
 <p class="muted">generated {generated} - {len(parts)} nodes,
-{sum(1 for n in parts.values() for v in n.variants for c in v.choices if not c.heading)} choices</p>
+{sum(1 for n in parts.values() for v in n.variants for c in all_choices(v) if not getattr(c, "heading", False))} choices</p>
+<div class="report-tools">
+  <input id="report-filter" type="search" placeholder="Filter rows\u2026" aria-label="Filter report rows">
+  <button id="ratio-toggle" type="button" aria-pressed="false">Show ratios instead of counts</button>
+  <span class="muted">click a column heading to sort</span>
+</div>
+<nav class="report-nav" id="report-nav" aria-label="Report sections"></nav>
 {"".join(sections)}
 <footer>vn-template compiler - design 4.2</footer>
+<script>
+// contents nav with anchor ids
+(function () {{
+  const nav = document.getElementById("report-nav");
+  document.querySelectorAll("h2").forEach(h => {{
+    const slug = h.textContent.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    h.id = slug;
+    const a = document.createElement("a");
+    a.href = "#" + slug;
+    a.textContent = h.textContent.trim();
+    nav.appendChild(a);
+  }});
+  // colour dead-end / ending rows by their first cell
+  document.querySelectorAll("tbody tr").forEach(tr => {{
+    const first = (tr.cells[0]?.textContent || "").trim();
+    if (first.startsWith("stuck:") || first.includes("dead end")) tr.classList.add("row-bad");
+  }});
+  // filter rows across every table
+  const filter = document.getElementById("report-filter");
+  filter.addEventListener("input", () => {{
+    const q = filter.value.trim().toLowerCase();
+    document.querySelectorAll("tbody tr").forEach(tr => {{
+      tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? "" : "none";
+    }});
+  }});
+  // count <-> ratio display
+  const toggle = document.getElementById("ratio-toggle");
+  toggle.addEventListener("click", () => {{
+    const on = document.body.classList.toggle("ratio-mode");
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.textContent = on ? "Showing ratios \u00b7 click for counts" : "Show ratios instead of counts";
+  }});
+  // sortable column headers (numeric-aware)
+  document.querySelectorAll("th").forEach(th => {{
+    th.dataset.sortable = "1";
+    th.title = "click to sort";
+    th.addEventListener("click", () => {{
+      const table = th.closest("table");
+      const idx = th.cellIndex;
+      const tbody = table.tBodies[0];
+      const dir = th.dataset.dir === "asc" ? "desc" : "asc";
+      table.querySelectorAll("th").forEach(o => delete o.dataset.dir);
+      th.dataset.dir = dir;
+      const num = s => {{
+        const m = s.replace(/,/g, "").match(/-?\\d+(\\.\\d+)?/);
+        return m ? parseFloat(m[0]) : NaN;
+      }};
+      const rows = [...tbody.rows];
+      rows.sort((a, b) => {{
+        const av = a.cells[idx]?.textContent || "", bv = b.cells[idx]?.textContent || "";
+        const an = num(av), bn = num(bv);
+        const cmp = !isNaN(an) && !isNaN(bn) ? an - bn : av.localeCompare(bv, undefined, {{numeric: true}});
+        return dir === "asc" ? cmp : -cmp;
+      }});
+      rows.forEach(r => tbody.appendChild(r));
+    }});
+  }});
+}})();
+</script>
 </body>
 </html>
 """
@@ -1361,6 +2042,20 @@ def _cond_source(cond: dict | None) -> str:
         return f"{prefix}({cond.get('id', '')})"
     if op == "unlocked":
         return f"unlocked({cond.get('id', '')})"
+    if op == "mood_near":
+        base = f"{cond.get('char', '')} is near {cond.get('emotion', '')}"
+        return base + (
+            f" (gradation > {cond['threshold']})" if cond.get("threshold") else ""
+        )
+    if op == "rel_near":
+        base = f"{cond.get('a', '')} towards {cond.get('b', '')} is near {cond.get('status', '')}"
+        return base + (
+            f" (gradation > {cond['threshold']})" if cond.get("threshold") else ""
+        )
+    if op == "mood_axis":
+        return f"{cond.get('char', '')}.{cond.get('axis', '')}"
+    if op == "rel_axis":
+        return f"{cond.get('a', '')}.{cond.get('b', '')}.{cond.get('axis', '')}"
     if op == "cmp":
         return (
             f"{_cond_side(cond.get('lhs'))} {cond.get('cmp', '')} "
@@ -1666,7 +2361,7 @@ def _rebuild(cmd: list[str], hub: _ReloadHub) -> bool:
 
 def _watched_files(story_dir: Path) -> dict[Path, float]:
     files: dict[Path, float] = {}
-    watched = list(story_dir.glob("**/*.md"))
+    watched = list(story_dir.glob("**/*.md")) + [story_dir / "config.yaml"]
     for pattern in ("config.yaml", "site/named_colours"):
         watched.extend(Path(".").glob(pattern))
     for path in watched:
