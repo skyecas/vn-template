@@ -248,7 +248,7 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   <span class="muted">generated __GENERATED__</span>
   <span class="muted" id="counts"></span>
   <span class="legend"><span class="swatch start"></span>start
-  <span class="swatch end"></span>ending, bottom row
+  <span class="swatch end"></span>ending
   <span class="swatch missing"></span>missing</span>
   <input id="filter" placeholder="filter nodes..." autocomplete="off">
 </header>
@@ -287,8 +287,6 @@ DATA.nodes.forEach(n => {
   const m = /^ch-(\\d+)/.exec(n.id);
   n.row = m ? Number(m[1]) : depth[n.id];
 });
-const endRow = Math.max(0, ...DATA.nodes.filter(n => !n.end).map(n => n.row)) + 1;
-DATA.nodes.forEach(n => { if (n.end) n.row = endRow; });
 const layers = {};
 DATA.nodes.forEach(n => { (layers[n.row] ??= []).push(n); });
 Object.values(layers).forEach(ns =>
@@ -366,7 +364,7 @@ rowKeys.forEach((r, ri) => {
   const lab = document.createElementNS(NS, "text");
   lab.setAttribute("class", "rowlabel");
   lab.setAttribute("x", 14); lab.setAttribute("y", y - ROW_H / 2 + 20);
-  lab.textContent = r === endRow ? "ENDINGS" : String(r);
+  lab.textContent = String(r);
   bandG.appendChild(lab);
 });
 vp.appendChild(bandG);
@@ -783,17 +781,8 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
         )
     # the synthetic pop target, and stubs for links no part answers to
     ids = {node["id"] for node in nodes}
-    nodes.append(
-        {
-            "id": RETURN_NODE,
-            "file": "",
-            "line": 0,
-            "start": False,
-            "end": False,
-            "excerpt": ["synthetic: pops back to the caller"],
-            "records": badges.get(RETURN_NODE, []),
-        }
-    )
+    # the synthetic pop target is not a node in the HTML graph;
+    # return edges are filtered out below (the dot graph keeps both)
     ids.add(RETURN_NODE)
     for source, target, _, _ in edges:
         for missing in (source, target):
@@ -817,6 +806,7 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
         "edges": [
             {"from": source, "to": target, "label": label, "style": style}
             for source, target, label, style in edges
+            if style != "return"
         ],
         "badges": sum(len(hit) for hit in badges.values()),
     }

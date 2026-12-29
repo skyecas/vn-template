@@ -228,7 +228,7 @@ def test_graph_writes_an_interactive_html(build) -> None:
     assert match, "the graph carries its data inline"
     data = json.loads(match.group(1))
     ids = {node["id"] for node in data["nodes"]}
-    assert {"colour-test", "__return__"} <= ids
+    assert {"colour-test"} <= ids
     assert len(data["edges"]) > 0
 
     # a baseline warning rides along as a badge on the node its line covers

@@ -1570,29 +1570,56 @@ def unreachable_nodes(parts: dict[str, NodeIR]) -> list[VariantIR]:
 
 
 def alternative_chapters(parts: dict[str, NodeIR]) -> list[VariantIR]:
-    """suffixed sibling chapters (ch-037b) must fork from a shared
-    predecessor with their base node (ch-037): alternatives are told
-    from the split, never reached only through their sibling (4.1)"""
+    """suffixed sibling chapters (ch-037b, ch-038-the-man-...) must
+    fork from a shared predecessor with a same-number sibling in
+    the same folder: alternatives are told from the split, never
+    reached only through their sibling (4.1). With a base node
+    present the shared predecessor must target the base; plain
+    next:-only continuations are exempt. Endings are exits,
+    exempt. A suffixed chapter with no same-number sibling is a
+    plain descriptive chapter, not an alternative, and is exempt."""
+    targets_of: dict[str, set[str]] = {}
+    choice_targets: set[str] = set()
+    for other in parts.values():
+        targets: set[str] = set()
+        for variant in other.variants:
+            for choice in all_choices(variant):
+                reached = choice_edges(choice)
+                targets.update(reached)
+                choice_targets.update(reached)
+        if other.next:
+            targets.add(other.next)
+        targets_of[other.id] = targets
     bad: list[VariantIR] = []
     for path in parts.values():
-        m = re.match(r"^ch-(\d+)([a-z])$", path.id)
-        if not m:
+        m = re.match(r"^ch-(\d+)([a-z]|-.*)$", path.id)
+        if not m or path.is_end:
             continue
-        base_id = f"ch-{m.group(1)}"
-        if base_id not in parts:
+        number = m.group(1)
+        folder = str(path.filepath).rsplit("/", 1)[0]
+        siblings = {
+            other.id
+            for other in parts.values()
+            if other.id != path.id
+            and str(other.filepath).rsplit("/", 1)[0] == folder
+            and (mm := re.match(r"^ch-(\d+)(?:[a-z]|-.*)?$", other.id))
+            and mm.group(1) == number
+        }
+        base_id = f"ch-{number}"
+        if m.group(2).isalpha() and base_id not in parts and not siblings:
             bad.extend(path.variants)
             continue
-        shared = False
-        for other in parts.values():
-            targets: set[str] = set()
-            for variant in other.variants:
-                for choice in all_choices(variant):
-                    targets.update(choice_edges(choice))
-            if other.next:
-                targets.add(other.next)
-            if path.id in targets and base_id in targets:
-                shared = True
-                break
+        if not siblings:
+            continue
+        # a plain continuation (reached only by next:, never by a
+        # choice offering alternatives) is not an alternative chapter
+        if path.id not in choice_targets and base_id not in parts:
+            continue
+        anchors = {base_id} if base_id in siblings else siblings
+        shared = any(
+            path.id in targets and anchors.intersection(targets)
+            for targets in targets_of.values()
+        )
         if not shared:
             bad.extend(path.variants)
     return bad
