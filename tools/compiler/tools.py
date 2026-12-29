@@ -183,7 +183,7 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
 <title>vn-template story graph</title>
 <style>
   body { font: 15px/1.5 system-ui, sans-serif; margin: 0; color: #222;
-         background: #fafafa; }
+         background: #f7f8fa; }
   header { padding: .5rem 1rem; border-bottom: 2px solid #444;
            display: flex; gap: 1rem; align-items: baseline; }
   h1 { font-size: 17px; margin: 0; }
@@ -205,27 +205,41 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   .tag.warn { background: #e55; color: #fff; }
   .hit { color: #c00; margin: .25rem 0; font-size: 13px; }
   .node { cursor: pointer; }
-  .node .label { font: 12px system-ui, sans-serif; fill: #222;
+  .node .label { font: 13px system-ui, sans-serif; fill: #1c2733;
                  pointer-events: none; }
-  .node .label-id { font-weight: bold; }
-  .node .label2 { fill: #555; font-size: 11px; }
+  .node .label-id { font-weight: 700; }
+  .node .label2 { fill: #5b6b7d; font-size: 11.5px; }
+  .node .label-end { fill: #b3261e; font-size: 11px; font-weight: 700;
+                     letter-spacing: .08em; }
+  .node .label-start { fill: #27803a; font-size: 11px; font-weight: 700;
+                       letter-spacing: .08em; }
   .node .count { font: bold 11px system-ui, sans-serif; fill: #fff;
                  pointer-events: none; }
-  .node ellipse, .node rect, .node polygon { fill: #fff; stroke: #444; }
-  .node.start ellipse { fill: #9f9; }
-  .node.end rect { stroke: #d33; stroke-width: 2; }
-  .node.missing polygon, .node.missing ellipse, .node.missing rect
-    { stroke-dasharray: 4 3; stroke: #999; fill: #f0f0f0; }
-  .node .warnbadge { fill: #e55; stroke: #a33; }
-  .edge { stroke: #888; fill: none; }
-  .edge.next { stroke-dasharray: 6 4; }
-  .edge.call { stroke-width: 2.5; }
-  .edge.return { stroke-dasharray: 2 3; }
-  .edge-label { font: 11px system-ui, sans-serif; fill: #666;
-                paint-order: stroke; stroke: #fafafa; stroke-width: 3px;
+  .node rect { fill: #ffffff; stroke: #7a8aa0; stroke-width: 1.2; }
+  .node polygon { fill: #eef1f6; stroke: #7a8aa0; }
+  .node.start rect { fill: #dcf2dc; stroke: #27803a; stroke-width: 1.6; }
+  .node.end rect { fill: #fde8e4; stroke: #c0392b; stroke-width: 2; }
+  .node.missing rect { stroke-dasharray: 5 3; stroke: #9aa3ae; fill: #f1f2f4; }
+  .node:hover rect, .node:hover polygon { stroke: #1a73e8; stroke-width: 2.4; }
+  .node .warnbadge { fill: #d64541; stroke: #a33; }
+  .rowlabel { font: 700 12px system-ui, sans-serif; fill: #9fb0c3;
+              letter-spacing: .12em; }
+  .edge { stroke: #93a5bb; fill: none; stroke-width: 1.3; }
+  .edge.next { stroke-dasharray: 6 4; stroke: #a7b6c8; }
+  .edge.call { stroke: #2563eb; stroke-width: 2.6; }
+  .edge.return { stroke-dasharray: 2 3; stroke: #c05621; }
+  .edge-label { font: 11.5px system-ui, sans-serif; fill: #51617a;
+                paint-order: stroke; stroke: #f7f8fa; stroke-width: 4px;
                 pointer-events: none; }
-  .dim { opacity: .1; }
-  .match ellipse, .match rect, .match polygon { stroke: #06c; stroke-width: 3; }
+  .dim { opacity: .07; }
+  .match rect, .match polygon { stroke: #1a73e8; stroke-width: 3; }
+  .legend { display: inline-flex; gap: .4rem; align-items: center;
+            font-size: 12px; color: #51617a; }
+  .swatch { display: inline-block; width: .8rem; height: .8rem;
+            border-radius: 3px; border: 1.5px solid #7a8aa0; background: #fff; }
+  .swatch.start { background: #dcf2dc; border-color: #27803a; }
+  .swatch.end { background: #fde8e4; border-color: #c0392b; }
+  .swatch.missing { background: #f1f2f4; border-style: dashed; }
 </style>
 </head>
 <body>
@@ -233,6 +247,9 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   <h1>Story graph</h1>
   <span class="muted">generated __GENERATED__</span>
   <span class="muted" id="counts"></span>
+  <span class="legend"><span class="swatch start"></span>start
+  <span class="swatch end"></span>ending, bottom row
+  <span class="swatch missing"></span>missing</span>
   <input id="filter" placeholder="filter nodes..." autocomplete="off">
 </header>
 <main>
@@ -270,6 +287,8 @@ DATA.nodes.forEach(n => {
   const m = /^ch-(\\d+)/.exec(n.id);
   n.row = m ? Number(m[1]) : depth[n.id];
 });
+const endRow = Math.max(0, ...DATA.nodes.filter(n => !n.end).map(n => n.row)) + 1;
+DATA.nodes.forEach(n => { if (n.end) n.row = endRow; });
 const layers = {};
 DATA.nodes.forEach(n => { (layers[n.row] ??= []).push(n); });
 Object.values(layers).forEach(ns =>
@@ -278,13 +297,14 @@ const rowKeys = Object.keys(layers).map(Number).sort((a, b) => a - b);
 const maxLayer = Math.max(1, ...Object.values(layers).map(ns => ns.length));
 const minRow = rowKeys.length ? rowKeys[0] : 0;
 const maxRow = rowKeys.length ? rowKeys[rowKeys.length - 1] : 0;
-const W = Math.max(760, maxLayer * 340 + 220);
-const ROW_H = 150;
+const W = Math.max(820, maxLayer * 400 + 280);
+const ROW_H = 170;
 const H = 200 + (maxRow - minRow + 1) * ROW_H;
 DATA.nodes.forEach(n => {
-  const longest = Math.max(n.id.length, (n.title || "").length);
-  n.rx = Math.min(170, Math.max(64, longest * 3.4 + 16));
-  n.ry = n.title ? 30 : 20;
+  const longest = Math.max(n.id.length, (n.title || "").length,
+    ((n.chapter || "") + " " + (n.pov || "")).length);
+  n.rx = Math.min(175, Math.max(70, longest * 3.6 + 18));
+  n.ry = n.title ? 40 : 30;
 });
 // barycenter ordering: alternate top-down (predecessor pull) and
 // bottom-up (successor pull) sweeps over the initial id order
@@ -319,7 +339,7 @@ for (let sweep = 0; sweep < 3; sweep++) {
 Object.entries(layers).forEach(([d, ns]) => {
   ns.forEach((n, i) => {
     n.y = 150 + (Number(d) - minRow) * ROW_H;
-    n.x = W / 2 + (i - (ns.length - 1) / 2) * 340;
+    n.x = W / 2 + (i - (ns.length - 1) / 2) * 400;
   });
 });
 
@@ -335,6 +355,21 @@ defs.innerHTML =
 svg.appendChild(defs);
 const vp = document.createElementNS(NS, "g");
 svg.appendChild(vp);
+const bandG = document.createElementNS(NS, "g");
+rowKeys.forEach((r, ri) => {
+  const y = 150 + (r - minRow) * ROW_H;
+  const band = document.createElementNS(NS, "rect");
+  band.setAttribute("x", 0); band.setAttribute("y", y - ROW_H / 2);
+  band.setAttribute("width", W); band.setAttribute("height", ROW_H);
+  band.setAttribute("fill", ri % 2 ? "#eef1f6" : "#ffffff");
+  bandG.appendChild(band);
+  const lab = document.createElementNS(NS, "text");
+  lab.setAttribute("class", "rowlabel");
+  lab.setAttribute("x", 14); lab.setAttribute("y", y - ROW_H / 2 + 20);
+  lab.textContent = r === endRow ? "ENDINGS" : String(r);
+  bandG.appendChild(lab);
+});
+vp.appendChild(bandG);
 
 const edgeEls = [];
 DATA.edges.forEach(e => {
@@ -353,6 +388,17 @@ DATA.edges.forEach(e => {
 });
 
 const nodeEls = {};
+function focusNode(id) {
+  if (document.getElementById("filter").value.trim()) return;
+  const keep = new Set(id ? [id, ...(preds[id] || []), ...(succs[id] || [])] : []);
+  Object.entries(nodeEls).forEach(([nid, {g}]) =>
+    g.classList.toggle("dim", !!id && !keep.has(nid)));
+  edgeEls.forEach(({e, line, label}) => {
+    const on = !id || e.from === id || e.to === id;
+    line.classList.toggle("dim", !!id && !on);
+    label.classList.toggle("dim", !!id && !on);
+  });
+}
 function shapeFor(n) {
   if (n.id === "__return__") {
     const poly = document.createElementNS(NS, "polygon");
@@ -366,9 +412,11 @@ function shapeFor(n) {
     rect.setAttribute("rx", 4);
     return rect;
   }
-  const ellipse = document.createElementNS(NS, "ellipse");
-  ellipse.setAttribute("rx", n.rx); ellipse.setAttribute("ry", n.ry);
-  return ellipse;
+  const rect = document.createElementNS(NS, "rect");
+  rect.setAttribute("x", -n.rx); rect.setAttribute("y", -n.ry);
+  rect.setAttribute("width", n.rx * 2); rect.setAttribute("height", n.ry * 2);
+  rect.setAttribute("rx", 10);
+  return rect;
 }
 DATA.nodes.forEach(n => {
   const g = document.createElementNS(NS, "g");
@@ -383,10 +431,16 @@ DATA.nodes.forEach(n => {
   const meta = [n.chapter, n.pov].filter(Boolean).join(" \u00b7 ") +
     ((n.choices || []).length ? ` \u00b7 ${n.choices.length} choice${n.choices.length > 1 ? "s" : ""}` : "");
   if (meta) labelLines.push(meta);
+  const outCount = (succs[n.id] || []).length;
+  if (outCount) labelLines.push(outCount + (outCount > 1 ? " exits" : " exit"));
+  if (n.end) labelLines.push("ending");
+  if (n.start) labelLines.push("start");
   label.setAttribute("y", -((labelLines.length - 1) * 7));
   labelLines.forEach((text, li) => {
     const tsp = document.createElementNS(NS, "tspan");
-    tsp.setAttribute("class", li === 0 ? "label-id" : "label2");
+    tsp.setAttribute("class", li === 0 ? "label-id"
+      : (text === "ending" ? "label-end"
+      : (text === "start" ? "label-start" : "label2")));
     tsp.setAttribute("x", 0);
     tsp.setAttribute("dy", li === 0 ? 0 : 14);
     tsp.textContent = text;
@@ -409,6 +463,8 @@ DATA.nodes.forEach(n => {
     g.appendChild(count);
   }
   g.setAttribute("transform", `translate(${n.x},${n.y})`);
+  g.addEventListener("pointerenter", () => focusNode(n.id));
+  g.addEventListener("pointerleave", () => focusNode(null));
   vp.appendChild(g);
   nodeEls[n.id] = {g, n};
 });
@@ -490,6 +546,22 @@ function select(n) {
   meta.className = "muted";
   meta.textContent = [n.title, n.chapter, n.pov].filter(Boolean).join(" \u00b7 ");
   if (meta.textContent) panel.appendChild(meta);
+  const ins = DATA.edges.filter(e => e.to === n.id);
+  if (ins.length) {
+    const h = document.createElement("h3");
+    h.textContent = "entrances";
+    panel.appendChild(h);
+    const ul = document.createElement("ul");
+    const seenFrom = new Set();
+    ins.forEach(e => {
+      if (seenFrom.has(e.from)) return;
+      seenFrom.add(e.from);
+      const li = document.createElement("li");
+      li.textContent = e.from + " \u2192 " + e.label;
+      ul.appendChild(li);
+    });
+    panel.appendChild(ul);
+  }
   const outs = DATA.edges.filter(e => e.from === n.id);
   if (outs.length) {
     const h = document.createElement("h3");
