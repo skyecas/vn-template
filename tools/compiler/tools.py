@@ -240,13 +240,8 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   .swatch.start { background: #dcf2dc; border-color: #27803a; }
   .swatch.end { background: #fde8e4; border-color: #c0392b; }
   .swatch.missing { background: #f1f2f4; border-style: dashed; }
-  .modebtn { padding: .25rem .6rem; border: 1px solid #b8c4d4; border-radius: 4px;
-             background: #fff; color: #51617a; font-size: 13px; cursor: pointer; }
-  .modebtn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
-  .state-node rect { fill: #eef4ff; stroke: #2563eb; }
-  .state-node .label { font-size: 12px; }
-  .edge.state-set { stroke: #0e9f8a; stroke-width: 1.6; }
-  .edge.state-read { stroke: #2563eb; stroke-dasharray: 5 4; }
+  .minigraph { width: 100%; }
+  .mininode.target rect { fill: #eef7ee; }
 </style>
 </head>
 <body>
@@ -258,8 +253,6 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   <span class="swatch end"></span>ending
   <span class="swatch missing"></span>missing</span>
   <input id="filter" placeholder="filter nodes..." autocomplete="off">
-  <button id="mode-chapters" class="modebtn active">Chapters</button>
-  <button id="mode-states" class="modebtn">States</button>
 </header>
 <main>
   <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -346,11 +339,10 @@ for (let sweep = 0; sweep < 3; sweep++) {
 Object.entries(layers).forEach(([d, ns]) => {
   ns.forEach(n => { n.y = 150 + (Number(d) - minRow) * ROW_H; });
 });
-// parent-anchored x: children sit beneath their parents (mean of
-// above-row predecessors), then each row is spread to the minimum
-// column spacing left-to-right and clamped into the canvas. Rows
-// are never centred as a block, so a main line runs straight down
-// and endings hang beside it instead of appearing to continue it.
+// parent-anchored placement with relaxation: each node settles at
+// the median of its neighbours, rows re-spread to minimum column
+// spacing each round. Main lines run straight, branches hang
+// beneath their parents, endings stay leaves beside the line.
 rowKeys.forEach(r => {
   const ns = layers[r];
   ns.forEach((n, i) => {
@@ -359,16 +351,38 @@ rowKeys.forEach(r => {
       ? ps.reduce((s, id) => s + byId[id].x, 0) / ps.length
       : W / 2 + (i - (ns.length - 1) / 2) * 400;
   });
+});
+function spreadRow(ns) {
   for (let i = 1; i < ns.length; i++) {
     if (ns[i].x < ns[i - 1].x + 400) ns[i].x = ns[i - 1].x + 400;
   }
-  if (ns.length) {
-    const over = ns[ns.length - 1].x - (W - 200);
-    if (over > 0) ns.forEach(n => { n.x -= over; });
-    const under = 200 - ns[0].x;
-    if (under > 0) ns.forEach(n => { n.x += under; });
+  for (let i = ns.length - 2; i >= 0; i--) {
+    if (ns[i].x > ns[i + 1].x - 400) ns[i].x = ns[i + 1].x - 400;
   }
-});
+  if (ns.length && ns[0].x < 210) {
+    const shift = 210 - ns[0].x;
+    ns.forEach(n => { n.x += shift; });
+  }
+}
+rowKeys.forEach(r => spreadRow(layers[r]));
+const anchorNode = DATA.nodes.find(n => n.start);
+const anchorX0 = anchorNode ? anchorNode.x : 0;
+for (let iter = 0; iter < 24; iter++) {
+  DATA.nodes.forEach(n => {
+    const ns = [...(preds[n.id] || []), ...(succs[n.id] || [])].filter(id => byId[id]);
+    if (!ns.length) return;
+    const xs = ns.map(id => byId[id].x).sort((a, b) => a - b);
+    n.x = xs[Math.floor(xs.length / 2)];
+  });
+  rowKeys.forEach(r => spreadRow(layers[r]));
+  if (anchorNode) {
+    const shift = anchorX0 - anchorNode.x;
+    if (shift) DATA.nodes.forEach(n => { n.x += shift; });
+  }
+}
+const minX = Math.min(...DATA.nodes.map(n => n.x));
+{ const s = 210 - minX; if (s) DATA.nodes.forEach(n => { n.x += s; }); }
+W = Math.max(W, ...DATA.nodes.map(n => n.x + 210));
 
 // --- render ---
 const svg = document.getElementById("canvas");
@@ -519,108 +533,6 @@ document.getElementById("counts").textContent =
   (DATA.badges ? ", " + DATA.badges + " warnings" : "");
 
 
-// --- states mode: flags/vars/mood-rel buckets as their own layer ---
-let viewMode = "chapters";
-const chapterW = W, chapterH = H;
-let stateBuilt = false, stateGroup = null, stateW = W, stateH = H, stateCount = 0;
-function buildStates() {
-  const names = new Set();
-  DATA.nodes.forEach(n => {
-    (n.sets || []).forEach(s => names.add(s));
-    (n.reads || []).forEach(s => names.add(s));
-  });
-  const states = [...names].sort();
-  stateCount = states.length;
-  const byDepth = {};
-  DATA.nodes.forEach(n => { const d = depth[n.id] ?? 0; (byDepth[d] ??= []).push(n); });
-  const pos = {};
-  let maxCol = 0;
-  Object.entries(byDepth).forEach(([d, ns]) => {
-    maxCol = Math.max(maxCol, ns.length);
-    ns.slice().sort((a, b) => a.id.localeCompare(b.id)).forEach((n, i) => {
-      pos[n.id] = {x: 620 + Number(d) * 380, y: 110 + i * 58};
-    });
-  });
-  states.forEach((s, i) => { pos["state:" + s] = {x: 230, y: 110 + i * 58}; });
-  stateW = 620 + Object.keys(byDepth).length * 380 + 260;
-  stateH = 220 + Math.max(states.length, maxCol) * 58;
-  const g = document.createElementNS(NS, "g");
-  const mkLine = (x1, y1, x2, y2, cls) => {
-    const line = document.createElementNS(NS, "line");
-    line.setAttribute("class", "edge " + cls);
-    line.setAttribute("x1", x1); line.setAttribute("y1", y1);
-    line.setAttribute("x2", x2); line.setAttribute("y2", y2);
-    g.appendChild(line);
-  };
-  DATA.nodes.forEach(n => {
-    const c = pos[n.id];
-    if (!c) return;
-    (n.sets || []).forEach(s => { const t2 = pos["state:" + s]; if (t2) mkLine(c.x, c.y, t2.x, t2.y, "state-set"); });
-    (n.reads || []).forEach(s => { const t2 = pos["state:" + s]; if (t2) mkLine(t2.x, t2.y, c.x, c.y, "state-read"); });
-  });
-  const mkBox = (x, y, w, h, idText, subText, cls) => {
-    const bg = document.createElementNS(NS, "g");
-    bg.setAttribute("class", cls);
-    const rect = document.createElementNS(NS, "rect");
-    rect.setAttribute("x", -w / 2); rect.setAttribute("y", -h / 2);
-    rect.setAttribute("width", w); rect.setAttribute("height", h);
-    rect.setAttribute("rx", 8);
-    bg.appendChild(rect);
-    const lab = document.createElementNS(NS, "text");
-    lab.setAttribute("class", "label");
-    lab.setAttribute("text-anchor", "middle");
-    lab.setAttribute("y", subText ? -2 : 4);
-    const idLine = document.createElementNS(NS, "tspan");
-    idLine.setAttribute("class", "label-id");
-    idLine.setAttribute("x", 0);
-    idLine.textContent = idText.length > 34 ? idText.slice(0, 33) + "\u2026" : idText;
-    lab.appendChild(idLine);
-    if (subText) {
-      const sub = document.createElementNS(NS, "tspan");
-      sub.setAttribute("class", "label2");
-      sub.setAttribute("x", 0); sub.setAttribute("dy", 14);
-      sub.textContent = subText;
-      lab.appendChild(sub);
-    }
-    bg.appendChild(lab);
-    bg.setAttribute("transform", "translate(" + x + "," + y + ")");
-    g.appendChild(bg);
-  };
-  DATA.nodes.forEach(n => {
-    const c = pos[n.id];
-    if (!c) return;
-    mkBox(c.x, c.y, 340, 44, n.id, (n.choices || []).length + " choices", "node");
-  });
-  states.forEach(s => {
-    const c = pos["state:" + s];
-    mkBox(c.x, c.y, 340, 36, s, null, "node state-node");
-  });
-  g.style.display = "none";
-  vp.appendChild(g);
-  stateGroup = g;
-}
-function setMode(m) {
-  viewMode = m;
-  document.getElementById("mode-chapters").classList.toggle("active", m === "chapters");
-  document.getElementById("mode-states").classList.toggle("active", m === "states");
-  if (m === "states" && !stateBuilt) { buildStates(); stateBuilt = true; }
-  const showStates = m === "states";
-  Object.values(nodeEls).forEach(({g}) => { g.style.display = showStates ? "none" : ""; });
-  edgeEls.forEach(({line, label}) => {
-    line.style.display = showStates ? "none" : "";
-    label.style.display = showStates ? "none" : "";
-  });
-  if (stateGroup) stateGroup.style.display = showStates ? "" : "none";
-  W = showStates ? stateW : chapterW;
-  H = showStates ? stateH : chapterH;
-  document.getElementById("counts").textContent = showStates
-    ? stateCount + " states, " + DATA.nodes.length + " chapters (teal = sets, blue dashed = reads)"
-    : DATA.nodes.length + " nodes, " + DATA.edges.length + " edges" + (DATA.badges ? ", " + DATA.badges + " warnings" : "");
-  fitView();
-}
-document.getElementById("mode-chapters").addEventListener("click", () => setMode("chapters"));
-document.getElementById("mode-states").addEventListener("click", () => setMode("states"));
-
 // --- panel ---
 const panel = document.getElementById("panel");
 function hintOf(choice) {
@@ -652,6 +564,8 @@ function hintOf(choice) {
 }
 function select(n) {
   panel.innerHTML = "";
+  Object.values(nodeEls).forEach(({g}) => g.classList.remove("match"));
+  if (nodeEls[n.id]) nodeEls[n.id].g.classList.add("match");
   const h = document.createElement("h2");
   h.textContent = n.id;
   panel.appendChild(h);
@@ -695,6 +609,66 @@ function select(n) {
     panel.appendChild(ul);
   }
   const outs = DATA.edges.filter(e => e.from === n.id);
+  const inch = n.choices || [];
+  if (inch.length) {
+    const h = document.createElement("h3");
+    h.textContent = "inside this node (" + inch.length + " choices)";
+    panel.appendChild(h);
+    const MW = 300, cardH = 52, gap = 14, topY = 70;
+    const MH = topY + inch.length * (cardH + gap) + 6;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "minigraph");
+    svg.setAttribute("viewBox", "0 0 " + MW + " " + MH);
+    const mkText = (parent, x, y, text, cls) => {
+      const tx = document.createElementNS(NS, "text");
+      tx.setAttribute("class", cls); tx.setAttribute("x", x); tx.setAttribute("y", y);
+      tx.setAttribute("text-anchor", "middle"); tx.textContent = text;
+      parent.appendChild(tx);
+    };
+    const mkBox = (x, y, w, hgt, cls) => {
+      const g = document.createElementNS(NS, "g");
+      g.setAttribute("class", cls);
+      const r = document.createElementNS(NS, "rect");
+      r.setAttribute("x", x); r.setAttribute("y", y); r.setAttribute("width", w); r.setAttribute("height", hgt); r.setAttribute("rx", 7);
+      g.appendChild(r); svg.appendChild(g); return g;
+    };
+    const centre = mkBox(20, 8, 260, 44, "node mininode");
+    mkText(centre, 150, 28, n.id.length > 36 ? n.id.slice(0, 35) + "\u2026" : n.id, "label label-id");
+    mkText(centre, 150, 44, (n.title || "") + " \u00b7 " + inch.length + " choices", "label label2");
+    inch.forEach((c, i) => {
+      const cy = topY + i * (cardH + gap);
+      const hint = hintOf(c);
+      const sub = hint || (c.cond ? "[" + c.cond + "]" : (c.lock ? "lock: " + c.lock : "reconvenes"));
+      const line = document.createElementNS(NS, "line");
+      line.setAttribute("class", "edge");
+      line.setAttribute("x1", 150); line.setAttribute("y1", 52);
+      line.setAttribute("x2", 103); line.setAttribute("y2", cy);
+      svg.appendChild(line);
+      const cg = mkBox(8, cy, 190, cardH, "node mininode");
+      const ttl = document.createElementNS(NS, "title");
+      ttl.textContent = c.label + (c.to ? " \u2192 " + c.to : " (reconvenes)") + (c.cond ? " [" + c.cond + "]" : "");
+      cg.appendChild(ttl);
+      mkText(cg, 103, cy + 22, c.label.length > 30 ? c.label.slice(0, 29) + "\u2026" : c.label, "label label-id");
+      mkText(cg, 103, cy + 39, sub.length > 34 ? sub.slice(0, 33) + "\u2026" : sub, "label label2");
+      if (c.to) {
+        const el = document.createElementNS(NS, "line");
+        el.setAttribute("class", "edge call");
+        el.setAttribute("x1", 198); el.setAttribute("y1", cy + 26);
+        el.setAttribute("x2", 208); el.setAttribute("y2", cy + 26);
+        svg.appendChild(el);
+        const tg = mkBox(208, cy, 84, cardH, "node mininode target");
+        mkText(tg, 250, cy + 22, c.to.length > 15 ? c.to.slice(0, 14) + "\u2026" : c.to, "label label-id");
+        mkText(tg, 250, cy + 39, "exit", "label label2");
+      } else {
+        const pl = document.createElementNS(NS, "polyline");
+        pl.setAttribute("class", "edge next");
+        pl.setAttribute("fill", "none");
+        pl.setAttribute("points", "198," + (cy + 26) + " 294," + (cy + 26) + " 294,30 282,30");
+        svg.appendChild(pl);
+      }
+    });
+    panel.appendChild(svg);
+  }
   if (outs.length) {
     const h = document.createElement("h3");
     h.textContent = "exits";
