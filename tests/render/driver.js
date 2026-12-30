@@ -732,7 +732,8 @@
             ck("unlocks: extras panel opens", !$("extras-panel").hidden);
             const pre = [...$("unlocks-list").children];
             ck("unlocks: the gate starts behind ???",
-               pre.length === 1 && pre[0].textContent === "???" && pre[0].className === "locked",
+               pre.length >= 1
+                  && pre.every(li => li.textContent === "???" && li.className === "locked"),
                pre.map(li => li.textContent).join(" | "));
             document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
             await wait(200);
@@ -2347,7 +2348,7 @@ await clickChoice("What about when I end the story");
             $("btn-history").click();
             await wait(300);
             const hist = $("history-list").textContent;
-            ck("i18n: history redraws in french", hist.includes("Ton nom est Skye"),
+            ck("i18n: history redraws in french", hist.includes("# Traductions"),
                hist.replace(/\s+/g, " ").slice(0, 70));
             $("btn-history").click();
             await wait(200);

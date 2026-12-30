@@ -5762,15 +5762,15 @@ function refreshHistoryList() {
     if (panel && !panel.hidden) renderHistoryList();
 }
 
-function historyFirstText(variant) {
-    for (const entry of variant?.lines || []) {
-        for (const token of entry || []) {
-            if (token.t === "lit" && token.v && token.v.trim()) {
-                const text = token.v.trim().replace(/\s+/g, " ");
-                return text.length > 110 ? `${text.slice(0, 107)}…` : text;
-            }
-        }
-        if (entry && entry.t === "if") return historyFirstText({ lines: [entry.then || []] });
+function historyFirstText(variant, ctx) {
+    for (let i = 0; i < (variant?.lines || []).length; i++) {
+        const entry = variant.lines[i];
+        if (!entry || !entry.length) continue;
+        const key = keyTokens([entry], ctx, i).trim();
+        if (!key) continue;
+        const text = t(key, ctx.state.vars).replace(/\s+/g, " ").trim();
+        if (!text) continue;
+        return text.length > 110 ? `${text.slice(0, 107)}…` : text;
     }
     return "";
 }
@@ -5830,7 +5830,14 @@ function renderHistoryList(follow = false) {
             items.push({ el: head, head: true, group });
         }
         lastChapter = node.chapter || lastChapter;
-        const summary = variant.history ? t(variant.history) : historyFirstText(variant);
+        const histCtx = {
+            state: currentState,
+            nodeId,
+            visitNumber: Math.max(0, (currentState.visits?.[nodeId] || 1) - 1),
+        };
+        const summary = variant.history
+            ? t(variant.history)
+            : historyFirstText(variant, histCtx);
         const li = document.createElement("li");
         li.classList.add("history-node");
         const title = document.createElement("span");
