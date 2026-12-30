@@ -97,6 +97,40 @@ povColours:
 # mood & relationship system: 5D classification space
 # axes are -10 to +10, 0 = neutral; centroids only affect relevant axes
 # +emotion moves toward the centroid (no delta table needed)
+
+hintWords:
+  mood: {happy: happier, sad: sadder, angry: angrier, anxious: "more anxious", calm: calmer, content: "more content", excited: "more excited", confused: "more confused", frustrated: "more frustrated", lonely: lonelier, determined: "more determined", powerless: "more powerless", confident: "more confident", surprised: "more surprised", disgusted: "more disgusted", trusting: "more trusting", submitting: "more submissive", resisting: "more resistant", horny: hornier}
+  moodAxes:
+    valence: ["feels better", "feels worse"]
+    arousal: ["feels more keyed up", "settles down"]
+    agency: ["feels more in control", "feels less in control"]
+    certainty: ["feels more certain", "feels less certain"]
+    connection: ["feels more connected", "feels more alone"]
+  relationship:
+    closeness: {up: "{a} feels closer to {b}", down: "{a} feels more distant from {b}"}
+    clarity: {up: "{a} has fewer unsaid things with {b}", down: "{a} has more unsaid things with {b}"}
+    stability: {up: "{a} trusts {b} more steadily", down: "{a}'s trust in {b} wobbles"}
+    affect: {up: "{a} feels warmer toward {b}", down: "{a} feels cooler toward {b}"}
+    power: {up: "{b} holds more power", down: "{a} holds more power"}
+  statuses:
+    close_friends: "{a} and {b} feel closer friends"
+    lovers: "{a} and {b} feel closer to lovers"
+    complicated: "{a} and {b} feel complicated"
+    owned: "{b} owns {a} more openly"
+    dominant: "{b} feels more dominant with {a}"
+    submissive: "{a} feels more submissive with {b}"
+    dating: "{a} and {b} feel like dating"
+    partners: "{a} and {b} feel more like partners"
+    engaged: "{a} and {b} feel engaged"
+    married: "{a} and {b} feel married"
+    pet: "{a} feels more like {b}'s pet"
+    exes: "{a} and {b} feel like exes"
+    estranged: "{a} and {b} feel estranged"
+    situationship: "{a} and {b} feel more like a situationship"
+    open: "{a} and {b} feel more open"
+    owner: "{b} feels more like an owner with {a}"
+    keeper: "{b} feels more like a keeper with {a}"
+
 mood:
   axes: [valence, arousal, agency, certainty, connection]
   threshold: 15

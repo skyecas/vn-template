@@ -385,7 +385,10 @@ def _classify_relationship(a: str, b: str, state: dict[str, Any]) -> dict[str, A
 
     def unlocked(data):
         reqs = data.get("requires") or []
-        return all((state.get("vars") or {}).get(flag) for flag in reqs)
+        paired = data.get("pairs")
+        return all((state.get("vars") or {}).get(flag) for flag in reqs) and (
+            not paired or f"{a}.{b}" in paired
+        )
 
     entries = []
     for name, data in (rel_cfg.get("statuses") or {}).items():
@@ -448,14 +451,14 @@ def _classify_relationship(a: str, b: str, state: dict[str, Any]) -> dict[str, A
         if r1 <= 0.6 and r2 <= 0.6:
             return {
                 "status": f"{primary['name']}-{secondary['name']}",
-                "label": primary["name"],
+                "label": f"{primary['name'].replace('_', ' ')} / {secondary['name'].replace('_', ' ')}",
                 "gradation": max(r1, r2),
                 "blend": {primary["name"]: r1, secondary["name"]: r2},
                 "qualities": qualities,
             }
     return {
         "status": primary["name"],
-        "label": primary["name"],
+        "label": primary["name"].replace("_", " "),
         "gradation": gradation,
         "blend": None,
         "qualities": qualities,

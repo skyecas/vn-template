@@ -1004,7 +1004,8 @@ function classifyRelationship(a, b, state) {
     // equal) are ungated descriptions of how things currently stand and
     // can coexist with any identity: lovers and distant at once.
     const labelUnlocked = data =>
-        !data.requires || data.requires.every(flag => state.vars && state.vars[flag]);
+        (!data.requires || data.requires.every(flag => state.vars && state.vars[flag])) &&
+        (!data.pairs || data.pairs.includes(`${a}.${b}`));
     const entries = Object.entries(statuses).map(([name, data]) => ({
         name,
         kind: data.kind === "quality" ? "quality" : "identity",
@@ -1055,7 +1056,7 @@ function classifyRelationship(a, b, state) {
         if (ratio1 <= 0.6 && ratio2 <= 0.6) {
             return {
                 status: `${primary.name}-${secondary.name}`,
-                label: primary.name,
+                label: `${primary.name.replace(/_/g, " ")} / ${secondary.name.replace(/_/g, " ")}`,
                 gradation: Math.max(ratio1, ratio2),
                 emoji: primary.emoji,
                 blend: { [primary.name]: ratio1, [secondary.name]: ratio2 },
@@ -1064,7 +1065,7 @@ function classifyRelationship(a, b, state) {
         }
     }
 
-    return { status: primary.name, label: primary.name, gradation, emoji: primary.emoji, blend: null, qualities };
+    return { status: primary.name, label: primary.name.replace(/_/g, " "), gradation, emoji: primary.emoji, blend: null, qualities };
 }
 
 // ---- pov colours -----------------------------------------------------------
@@ -4430,47 +4431,24 @@ function applyInlineRender(action) {
 // derived from the mood/relationship effects on the choice, so a player
 // can feel why a later beat forked without seeing numbers. Flags,
 // unlocks and raw vars produce no hint: their surprises stay surprises.
-const MOOD_HINT_WORDS = {
-    happy: "happier", sad: "sadder", angry: "angrier", anxious: "more anxious",
-    calm: "calmer", content: "more content", excited: "more excited",
-    confused: "more confused", frustrated: "more frustrated", lonely: "lonelier",
-    determined: "more determined", powerless: "more powerless",
-    confident: "more confident", surprised: "more surprised",
-    disgusted: "more disgusted", trusting: "more trusting",
-    submitting: "more submissive", resisting: "more resistant", horny: "hornier",
-};
+function moodHintWords() {
+    return (config.hintWords && config.hintWords.mood) || {};
+}
 function hintCap(name) {
     return name ? name.charAt(0).toUpperCase() + name.slice(1) : name;
 }
 function moodAxisHint(char, axis, val) {
     const who = hintCap(char);
-    const words = {
-        valence: ["feels better", "feels worse"],
-        arousal: ["feels more keyed up", "settles down"],
-        agency: ["feels more in control", "feels less in control"],
-        certainty: ["feels more certain", "feels less certain"],
-        connection: ["feels more connected", "feels more alone"],
-    }[axis];
+    const words = (config.hintWords?.moodAxes || {})[axis];
     return words ? `${who} ${val < 0 ? words[1] : words[0]}` : null;
 }
 function relAxisHint(a, b, axis, val) {
     const A = hintCap(a);
     const B = hintCap(b);
-    const up = val >= 0;
-    switch (axis) {
-        case "closeness":
-            return up ? `${A} feels closer to ${B}` : `${A} feels more distant from ${B}`;
-        case "clarity":
-            return up ? `${A} has fewer unsaid things with ${B}` : `${A} has more unsaid things with ${B}`;
-        case "stability":
-            return up ? `${A}'s trust in ${B} steadies` : `${A}'s trust in ${B} wobbles`;
-        case "affect":
-            return up ? `${A} feels warmer toward ${B}` : `${A} feels cooler toward ${B}`;
-        case "power":
-            return up ? `${B} holds more power` : `${A} holds more power`;
-        default:
-            return null;
-    }
+    const tpl = (config.hintWords?.relationship || {})[axis];
+    if (!tpl) return null;
+    const text = val >= 0 ? tpl.up : tpl.down;
+    return text ? text.replaceAll("{a}", A).replaceAll("{b}", B) : null;
 }
 function choiceHintText(choice) {
     if (!config.choiceHints || !choice.effects) return "";
@@ -4483,7 +4461,7 @@ function choiceHintText(choice) {
         if (fx.op === "mood_delta") {
             if (seenMood.has(fx.char)) continue;
             seenMood.add(fx.char);
-            const word = MOOD_HINT_WORDS[fx.emotion] || `more ${fx.emotion}`;
+            const word = moodHintWords()[fx.emotion] || `more ${fx.emotion}`;
             hint = `${hintCap(fx.char)} feels ${word}`;
         } else if (fx.op === "mood_axis_add") {
             if (seenMood.has(fx.char)) continue;
@@ -4498,17 +4476,10 @@ function choiceHintText(choice) {
             const pair = `${fx.a}.${fx.b}`;
             if (seenRel.has(pair)) continue;
             seenRel.add(pair);
-            const words = {
-                close_friends: "closer friends", lovers: "in love",
-                complicated: "complicated", owned: "owned",
-                dominant: "dominant", submissive: "submissive",
-                dating: "dating", partners: "partners", engaged: "engaged",
-                married: "married", pet: "pet", exes: "exes",
-                estranged: "estranged", situationship: "in a situationship",
-                open: "open", owner: "owner", keeper: "keeper",
-            };
-            const word = words[fx.status] || fx.status.replace(/_/g, " ");
-            hint = `${hintCap(fx.a)} feels more ${word} toward ${hintCap(fx.b)}`;
+            const tpl = (config.hintWords?.statuses || {})[fx.status];
+            hint = tpl
+                ? tpl.replaceAll("{a}", hintCap(fx.a)).replaceAll("{b}", hintCap(fx.b))
+                : `${hintCap(fx.a)} feels more ${fx.status.replace(/_/g, " ")} toward ${hintCap(fx.b)}`;
         }
         if (hint && !hints.includes(hint)) hints.push(hint);
     }
@@ -5715,7 +5686,7 @@ function renderHud() {
                 const entry = document.createElement("button");
                 entry.type = "button";
                 entry.className = "hud-mood";
-                entry.textContent = `${result.emoji} ${humanLabel(result.emotion)}`;
+                entry.textContent = `${hintCap(char)} ${result.emoji} ${humanLabel(result.emotion)}`;
                 entry.title = `${hintCap(char)}: ${humanLabel(result.emotion)} (${(result.gradation * 100).toFixed(0)}%)`;
                 entry.addEventListener("click", () => toggleStatePanel(`mood:${char}`));
                 rail.appendChild(entry);
@@ -5731,7 +5702,7 @@ function renderHud() {
                 const qualities = (result.qualities || [])
                     .map(q => ` · ${q.emoji} ${humanLabel(q.name)}`)
                     .join("");
-                entry.textContent = `${result.emoji} ${humanLabel(result.status)}${qualities}`;
+                entry.textContent = `${hintCap(a)} & ${hintCap(b)} · ${result.emoji} ${humanLabel(result.blend ? result.label : result.status)}${qualities}`;
                 entry.title = `${hintCap(a)} → ${hintCap(b)}: ${(result.gradation * 100).toFixed(0)}%`;
                 entry.addEventListener("click", () => toggleStatePanel(`rel:${pair}`));
                 rail.appendChild(entry);

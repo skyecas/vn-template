@@ -402,6 +402,12 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   .chips { display: inline-flex; gap: .3rem; flex-wrap: wrap; }
   .chip { border-radius: 999px; padding: .18rem .7rem; font-size: 12.5px; }
   .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .mood-chips { display: inline-flex; gap: .3rem; flex-wrap: wrap; align-items: center; }
+  .mood-chips .mood-label { font-size: 11.5px; color: var(--muted); }
+  .chip .mood-dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%;
+    border: 1px solid var(--node-stroke); margin-right: .32rem; vertical-align: -1px;
+    background: color-mix(in srgb, var(--mood) 30%, var(--node-fill)); }
+  .chip.mood-chip { display: inline-flex; align-items: center; }
   .legend { display: inline-flex; gap: .3rem .8rem; align-items: center; flex-wrap: wrap;
             font-size: 12px; color: var(--muted); margin-left: auto; }
   .legend .item { display: inline-flex; align-items: center; gap: .32rem; }
@@ -454,6 +460,8 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   .node .label-start { fill: var(--ok); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
   .node .count { font: bold 11px system-ui, sans-serif; fill: #fff; pointer-events: none; }
   .node rect { fill: var(--node-fill); stroke: var(--node-stroke); stroke-width: 1.2; }
+  .node rect.mood-node { fill: color-mix(in srgb, var(--mood) 30%, var(--node-fill));
+    stroke: color-mix(in srgb, var(--mood) 62%, var(--node-stroke)); }
   .node polygon { fill: var(--panel-2); stroke: var(--node-stroke); }
   .node.start rect { fill: var(--start-fill); stroke: var(--start-stroke); stroke-width: 1.6; }
   .node.end rect { fill: var(--end-fill); stroke: var(--end-stroke); stroke-width: 2; }
@@ -466,12 +474,13 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   .band { fill: var(--band-a); }
   .band.odd { fill: var(--band-b); }
   .rowlabel { font: 700 12px system-ui, sans-serif; fill: var(--muted); letter-spacing: .12em; }
-  .edge { stroke: var(--edge); fill: none; stroke-width: 1.3; }
+  .edge { stroke: var(--edge); fill: none; stroke-width: 1.3; pointer-events: none; }
   .edge.next { stroke-dasharray: 6 4; stroke: var(--edge-next); }
   .edge.call { stroke: var(--info); stroke-width: 2.4; }
   .edge.return { stroke-dasharray: 2 3; stroke: var(--orange); }
   .edge-label { font: 11.5px system-ui, sans-serif; fill: var(--fg-2); paint-order: stroke;
     stroke: var(--canvas); stroke-width: 4px; pointer-events: none; }
+  #canvas.hide-edge-labels .edge-label { display: none; }
   .dim { opacity: .07; }
   .hidden { display: none !important; }
   .match rect, .match polygon { stroke: var(--accent); stroke-width: 3; }
@@ -482,10 +491,11 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   .minigraph { width: 100%; height: auto; margin: .3rem 0 .2rem; }
   .mininode.target rect { fill: var(--panel-2); }
   .moodbar { display: flex; align-items: center; gap: .4rem; font-size: 12px; margin: .15rem 0; }
-  .moodbar-label { width: 5.2rem; color: #51617a; text-transform: capitalize; }
-  .moodbar-track { flex: 1; height: .55rem; background: #edf0f4; border-radius: 3px; overflow: hidden; }
-  .moodbar-fill { display: block; height: 100%; background: #7fa8c9; }
-  .moodbar-val { width: 2.4rem; text-align: right; color: #51617a; }
+  .moodbar-label { width: 5.2rem; color: var(--fg-2); text-transform: capitalize; }
+  .moodbar-track { flex: 1; height: .55rem; background: var(--bg-2); border: 1px solid var(--border-soft);
+    border-radius: 3px; overflow: hidden; }
+  .moodbar-fill { display: block; height: 100%; background: var(--info); }
+  .moodbar-val { width: 2.4rem; text-align: right; color: var(--fg-2); }
   details.more { margin: .5rem 0; }
   details.more summary { cursor: pointer; color: var(--fg-2); font-size: 13px; }
   details.more summary:hover { color: var(--fg); }
@@ -502,7 +512,6 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   svg:not(.show-diff) .node.diff-removed,
   svg:not(.show-diff) .edge.diff-removed,
   svg:not(.show-diff) .edge-label.diff-removed,
-  svg:not(.show-diff) .edge-hit.diff-removed { display: none !important; }
   .node.group rect { stroke: var(--info); stroke-width: 3px; stroke-dasharray: 2 3; }
   .node .label-group { fill: var(--info); font-size: 10.5px; font-weight: 700; }
   .launch-links { display: inline-flex; gap: .35rem; flex-wrap: wrap; }
@@ -513,7 +522,6 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   #reader .reader-head { display: flex; align-items: center; gap: .5rem; padding: .5rem .7rem;
                          border-bottom: 1px solid var(--border); font-size: 12.5px; }
   #reader iframe { flex: 1 1 auto; width: 100%; border: 0; background: #111; }
-  .edge-hit { stroke: transparent; stroke-width: 12; fill: none; cursor: pointer; }
   @media print {
     header .row:last-child, #zoom, .panel-actions, #reader { display: none; }
     main { display: block; }
@@ -539,6 +547,9 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
       <button type="button" class="chip" data-chip="end">endings</button>
       <button type="button" class="chip" data-chip="unreachable">unreachable</button>
     </span>
+    <span class="chips mood-chips" id="mood-chips" role="group" aria-label="Mood filters">
+      <span class="mood-label">mood</span>
+    </span>
     <input id="jump" list="jump-list" placeholder="Jump to node…" autocomplete="off" aria-label="Jump to node">
     <datalist id="jump-list"></datalist>
     <select id="collapse" aria-label="Collapse graph">
@@ -550,11 +561,12 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
     <button id="focus-toggle" type="button" aria-pressed="false" title="Focus the selected node's neighbourhood">focus</button>
     <button id="trace-toggle" type="button" aria-pressed="false" title="Trace everything reachable from a start">trace</button>
     <button id="diff-toggle" type="button" aria-pressed="false" title="Overlay changes since the last build">diff</button>
+    <button id="labels-toggle" type="button" aria-pressed="true" title="Show or hide edge labels (L)">labels</button>
     <label class="check"><input id="dock-reader" type="checkbox"> dock player</label>
     <span class="legend" aria-label="Legend">
       <span class="item"><span class="swatch start"></span>start</span>
       <span class="item"><span class="swatch end"></span>ending</span>
-      <span class="item"><span class="swatch missing"></span>missing <span class="muted">node tint = dominant mood (simulated walks)</span></span>
+      <span class="item"><span class="swatch missing"></span>missing <span class="muted">node tint = dominant mood (simulated walks); mood chips filter too</span></span>
       <span class="item"><span class="swatch warn"></span>warning</span>
       <span class="item"><span class="swatch add"></span>added</span>
       <span class="item"><span class="swatch change"></span>changed</span>
@@ -631,7 +643,20 @@ let currentLayout = null;
 let filterActive = false;
 let matchMap = {};
 let activeChips = new Set();
+let activeMoods = new Set();
+let edgeLabels = true;
+const SELECTED_NODE_KEY = "vn-tools-selected-node";
 let tx = 0, ty = 0, k = 1;
+
+function primaryMood(n) {
+  return n && n.moodTop ? n.moodTop.split("-")[0] : null;
+}
+function publishSelectedNode(id) {
+  try {
+    if (id) localStorage.setItem(SELECTED_NODE_KEY, id);
+    else localStorage.removeItem(SELECTED_NODE_KEY);
+  } catch (e) {}
+}
 
 function cloneNode(n) { return Object.assign({}, n); }
 function cloneEdge(e) { return Object.assign({}, e); }
@@ -714,6 +739,12 @@ function buildView() {
   return {nodes: outNodes, edges: outEdges};
 }
 
+function nodeMeta(n) {
+  const count = (n.choices || []).length;
+  return [n.chapter, n.pov].filter(Boolean).join(" · ") +
+    (count ? " · " + count + " choice" + (count > 1 ? "s" : "") : "");
+}
+
 function layoutView(nodes, edges) {
   const byId = {};
   nodes.forEach(n => { byId[n.id] = n; });
@@ -748,6 +779,11 @@ function layoutView(nodes, edges) {
   nodes.forEach(n => {
     n.row = Number.isInteger(n.graphRow) ? n.graphRow : depth[n.id];
     n.order = Number.isInteger(n.graphOrder) ? n.graphOrder : (parentOrder[n.id] ?? 1e9);
+    const longest = Math.max(n.id.length, (n.title || "").length,
+      ((n.chapter || "") + " " + (n.pov || "")).length);
+    const metaLen = Math.min(30, nodeMeta(n).length);
+    n.rx = Math.min(175, Math.max(70, Math.max(longest * 3.6, metaLen * 3.0) + 18));
+    n.ry = (n.title && !n.group) || n.group ? 46 : 34;
   });
   const rows = {};
   nodes.forEach(n => { (rows[n.row] ??= []).push(n); });
@@ -767,33 +803,38 @@ function layoutView(nodes, edges) {
     }
   });
 
-  function rowPositions() {
-    const pos = {};
-    rowKeys.forEach(r => rows[r].forEach((n, i) => { pos[n.id] = i; }));
-    return pos;
-  }
-  function barycenterSort(row, neighbours) {
-    const pos = rowPositions();
-    const centre = new Map();
-    row.forEach((n, i) => centre.set(n.id, i));
-    row.sort((a, b) => {
-      const avg = n => {
-        const ns = neighbours[n.id] || [];
-        return ns.length
-          ? ns.reduce((s, id) => s + (pos[id] ?? 0), 0) / ns.length
-          : centre.get(n.id);
-      };
-      const diff = avg(a) - avg(b);
-      if (Math.abs(diff) > 1e-6) return diff;
-      return baseSort(a, b);
+  const MAX_PER_LINE = 5;
+  const LEFT = 230;
+  const COL_GAP = 400;
+  function placeRow(items, desired) {
+    const pref = [0];
+    for (let i = 1; i < items.length; i++) {
+      pref.push(pref[i - 1] + items[i - 1].rx + items[i].rx + 56);
+    }
+    const blocks = [];
+    items.forEach((n, i) => {
+      const v = desired[i] - pref[i];
+      blocks.push({sum: v, count: 1});
+      while (blocks.length > 1) {
+        const b = blocks[blocks.length - 1], a = blocks[blocks.length - 2];
+        if (a.sum / a.count <= b.sum / b.count) break;
+        a.sum += b.sum; a.count += b.count; blocks.pop();
+      }
     });
-  }
-  for (let sweep = 0; sweep < 3; sweep++) {
-    rowKeys.forEach(r => barycenterSort(rows[r], preds));
-    [...rowKeys].reverse().forEach(r => barycenterSort(rows[r], succs));
+    const out = [];
+    let idx = 0;
+    blocks.forEach(b => {
+      const mean = b.sum / b.count;
+      for (let j = 0; j < b.count; j++) {
+        out.push(mean + pref[idx]);
+        idx++;
+      }
+    });
+    const min = out.length ? Math.min(...out) : LEFT;
+    if (min < LEFT) for (let i = 0; i < out.length; i++) out[i] += LEFT - min;
+    return out;
   }
 
-  const MAX_PER_LINE = 5;
   let nextY = 150;
   const rowInfo = {};
   rowKeys.forEach(r => {
@@ -803,59 +844,30 @@ function layoutView(nodes, edges) {
     nextY += rowInfo[r].height;
   });
   const H = nextY + 70;
-  seeds.forEach((n, i) => { if (n.x === undefined) n.x = i * 400 + 280; });
+
   rowKeys.forEach(r => {
     const ns = rows[r];
     ns.forEach((n, i) => {
-      const lane = Math.floor(i / MAX_PER_LINE);
-      n.lane = lane;
-      n.y = rowInfo[r].y + 30 + lane * 100;
-      const ps = (preds[n.id] || []).map(id => byId[id]).filter(p => p && p.row < r);
-      if (n.x === undefined) {
-        n.x = ps.length ? ps.reduce((s, p) => s + p.x, 0) / ps.length
-          : (i % MAX_PER_LINE) * 400 + 280;
+      const ps = (preds[n.id] || []).map(id => byId[id]).filter(p => p && p.row < r && p.x !== undefined);
+      n._desired = ps.length ? ps.reduce((s, p) => s + p.x, 0) / ps.length
+        : LEFT + (i % MAX_PER_LINE) * COL_GAP;
+    });
+    const lanes = [];
+    for (let i = 0; i < ns.length; i += MAX_PER_LINE) lanes.push(ns.slice(i, i + MAX_PER_LINE));
+    lanes.forEach((lane, laneIdx) => {
+      const y = rowInfo[r].y + 30 + laneIdx * 100;
+      if (lanes.length === 1) {
+        const xs = placeRow(lane, lane.map(n => n._desired));
+        lane.forEach((n, i) => { n.x = xs[i]; n.y = y; n.lane = laneIdx; });
+      } else {
+        lane.forEach((n, i) => { n.x = LEFT + i * COL_GAP; n.y = y; n.lane = laneIdx; });
       }
     });
   });
-  function spreadRow(ns) {
-    for (let i = 1; i < ns.length; i++) {
-      if (ns[i].x < ns[i - 1].x + 400) ns[i].x = ns[i - 1].x + 400;
-    }
-    for (let i = ns.length - 2; i >= 0; i--) {
-      if (ns[i].x > ns[i + 1].x - 400) ns[i].x = ns[i + 1].x - 400;
-    }
-    if (ns.length && ns[0].x < 210) {
-      const shift = 210 - ns[0].x;
-      ns.forEach(n => { n.x += shift; });
-    }
-  }
-  rowKeys.forEach(r => spreadRow(rows[r]));
-  const anchorNode = nodes.find(n => n.start);
-  const anchorX0 = anchorNode ? anchorNode.x : 0;
-  for (let iter = 0; iter < 24; iter++) {
-    nodes.forEach(n => {
-      const ns = [...new Set([...(preds[n.id] || []), ...(succs[n.id] || [])])]
-        .map(id => byId[id]).filter(Boolean);
-      if (!ns.length) return;
-      const xs = ns.map(p => p.x).sort((a, b) => a - b);
-      n.x = xs[Math.floor(xs.length / 2)];
-    });
-    rowKeys.forEach(r => spreadRow(rows[r]));
-    if (anchorNode) {
-      const shift = anchorX0 - anchorNode.x;
-      if (shift) nodes.forEach(n => { n.x += shift; });
-    }
-  }
-  const minX = nodes.length ? Math.min(...nodes.map(n => n.x)) : 0;
-  { const shift = 210 - minX; if (shift) nodes.forEach(n => { n.x += shift; }); }
-  const W = Math.max(820, ...nodes.map(n => n.x + 220));
-  nodes.forEach(n => {
-    const longest = Math.max(n.id.length, (n.title || "").length,
-      ((n.chapter || "") + " " + (n.pov || "")).length);
-    n.rx = Math.min(175, Math.max(70, longest * 3.6 + 18));
-    n.ry = (n.title && !n.group) || n.group ? 46 : 34;
-  });
-  return {byId, rows, rowKeys, rowInfo, W, H, preds, succs, anchorNode};
+  const minX = nodes.length ? Math.min(...nodes.map(n => n.x)) : LEFT;
+  if (minX < LEFT) nodes.forEach(n => { n.x += LEFT - minX; });
+  const W = Math.max(820, ...nodes.map(n => n.x + n.rx + 60));
+  return {byId, rows, rowKeys, rowInfo, W, H, preds, succs, anchorNode: nodes.find(n => n.start)};
 }
 
 function edgeUrl(n, debug) {
@@ -945,33 +957,21 @@ function renderGraph() {
     if (!s || !t) return;
     let style = ["choice", "next", "call", "return"].includes(e.style) ? e.style : "choice";
     if (e.back && style !== "return") style = "back";
-    const hit = document.createElementNS(NS, "path");
     const diffEdge = diffSets.removed.has(e.from) || diffSets.removed.has(e.to);
-    hit.setAttribute("class", "edge-hit" + (diffEdge ? " diff-removed" : ""));
-    hit.setAttribute("data-edge", e.id);
-    hit.setAttribute("aria-label", "Edge " + e.from + " to " + e.to);
-    hit.addEventListener("pointerdown", ev => ev.stopPropagation());
-    hit.addEventListener("click", ev => { ev.stopPropagation(); selectEdge(e); });
     const line = document.createElementNS(NS, "line");
     line.setAttribute("class", "edge " + style + (e.back ? " back" : "") +
       (diffEdge ? " diff-removed" : "") +
       (e.id === selectedEdgeId ? " selected" : ""));
     line.setAttribute("data-edge", e.id);
     line.setAttribute("marker-end", "url(#arrow-" + style + ")");
-    line.style.cursor = "pointer";
-    line.addEventListener("pointerdown", ev => ev.stopPropagation());
-    line.addEventListener("click", ev => { ev.stopPropagation(); selectEdge(e); });
     const label = document.createElementNS(NS, "text");
     label.setAttribute("class", "edge-label" + (diffEdge ? " diff-removed" : ""));
     label.setAttribute("data-edge", e.id);
     label.setAttribute("text-anchor", "middle");
     label.textContent = e.style === "next" ? "" : e.label;
-    label.style.cursor = "pointer";
-    label.addEventListener("click", ev => { ev.stopPropagation(); selectEdge(e); });
-    vp.appendChild(hit);
     vp.appendChild(line);
     vp.appendChild(label);
-    edgeEls.push({e, line, label, hit, style});
+    edgeEls.push({e, line, label, style});
   });
 
   const nodeEls = {};
@@ -990,9 +990,11 @@ function renderGraph() {
     g.setAttribute("aria-label", "Node " + n.id +
       (n.end ? ", ending" : "") + (n.start ? ", start" : "") +
       (n.group ? ", group of " + n.count + " nodes" : "") +
+      (n.moodTop ? ", mood " + n.moodTop : "") +
       (n.records.length ? ", " + n.records.length + " warning" + (n.records.length > 1 ? "s" : "") : ""));
     const tip = document.createElementNS(NS, "title");
-    tip.textContent = [n.id, n.title, n.chapter].filter(Boolean).join(" · ");
+    tip.textContent = [n.id, n.title, n.chapter, n.moodTop ? "mood: " + n.moodTop : ""]
+      .filter(Boolean).join(" · ");
     g.appendChild(tip);
     g.appendChild(shapeFor(n));
     const label = document.createElementNS(NS, "text");
@@ -1004,9 +1006,8 @@ function renderGraph() {
     }
     if (n.group) labelLines.push(n.count + " nodes");
     else {
-      const meta = [n.chapter, n.pov].filter(Boolean).join(" · ") +
-        ((n.choices || []).length ? ` · ${n.choices.length} choice${n.choices.length > 1 ? "s" : ""}` : "");
-      if (meta) labelLines.push(meta);
+      const meta = nodeMeta(n);
+      if (meta) labelLines.push(meta.length > 30 ? meta.slice(0, 29) + "…" : meta);
       const srCount = (n.sets || []).length + (n.reads || []).length;
       if (srCount) labelLines.push(srCount + " state touches");
       const outCount = (layout.succs[n.id] || []).length;
@@ -1074,11 +1075,11 @@ function renderGraph() {
 }
 
 const MOOD_COLORS = {
-  happy: "#d8f3dc", content: "#e3f2e1", calm: "#e6f4ea", excited: "#ffe8a3",
-  anxious: "#ffe3b3", confused: "#e4ddf5", sad: "#d6e4f0", lonely: "#cfd8e6",
-  angry: "#f8d7da", frustrated: "#f6d5c3", disgusted: "#e3e6c8", powerless: "#e8e8e8",
-  surprised: "#fff3b0", determined: "#cde7e0", confident: "#d9ecd9", trusting: "#dcefe2",
-  submitting: "#eadcf5", resisting: "#fdebd3", horny: "#fbdce5", neutral: "#ffffff",
+  happy: "#f2c14e", content: "#7ac74f", calm: "#5bc0be", excited: "#ff9f43",
+  anxious: "#d99a2b", confused: "#9b8ce8", sad: "#6495ed", lonely: "#7f8fb3",
+  angry: "#e5534b", frustrated: "#d97b4a", disgusted: "#8aa84b", powerless: "#8c8c9c",
+  surprised: "#e8c547", determined: "#2fb8a6", confident: "#3fa66b", trusting: "#58c4a0",
+  submitting: "#a77fd9", resisting: "#c97a5a", horny: "#e56b9f", neutral: "#9aa7bd",
 };
 function shapeFor(n) {
   if (n.id === "__return__") {
@@ -1094,7 +1095,8 @@ function shapeFor(n) {
   rect.setAttribute("rx", n.missing ? 4 : 10);
   const moodColor = n.moodTop ? MOOD_COLORS[n.moodTop.split("-")[0]] : null;
   if (!n.end && !n.start && !n.missing && moodColor) {
-    rect.style.fill = moodColor;
+    rect.setAttribute("class", "mood-node");
+    rect.style.setProperty("--mood", moodColor);
   }
   return rect;
 }
@@ -1102,7 +1104,7 @@ function shapeFor(n) {
 function placeEdges() {
   if (!view) return;
   const layout = view.layout;
-  view.edgeEls.forEach(({e, line, label, hit}) => {
+  view.edgeEls.forEach(({e, line, label}) => {
     const s = layout.byId[e.from], t = layout.byId[e.to];
     if (!s || !t) return;
     const dx = t.x - s.x, dy = t.y - s.y;
@@ -1112,9 +1114,6 @@ function placeEdges() {
     const x2 = t.x - ux * (t.rx + 8), y2 = t.y - uy * (t.ry + 8);
     line.setAttribute("x1", x1); line.setAttribute("y1", y1);
     line.setAttribute("x2", x2); line.setAttribute("y2", y2);
-    if (hit) {
-      hit.setAttribute("d", "M" + x1 + "," + y1 + " L" + x2 + "," + y2);
-    }
     label.setAttribute("x", (x1 + x2) / 2);
     label.setAttribute("y", (y1 + y2) / 2 - 4);
   });
@@ -1161,16 +1160,13 @@ function applyVisibility() {
     g.classList.toggle("dim", !visible);
     g.classList.toggle("hidden", !visible && hiding && filterActive);
   });
-  view.edgeEls.forEach(({e, line, label, hit}) => {
+  view.edgeEls.forEach(({e, line, label}) => {
     const filterKeep = !filterActive || (!!matchMap[e.from] && !!matchMap[e.to]);
     const modeKeep = (!focus || (focus.has(e.from) || focus.has(e.to)))
       && (!trace || (trace.has(e.from) && trace.has(e.to)));
     const visible = filterKeep && modeKeep;
-    [line, hit].forEach(el => {
-      if (!el) return;
-      el.classList.toggle("dim", !visible);
-      el.classList.toggle("hidden", !visible && hiding && filterActive);
-    });
+    line.classList.toggle("dim", !visible);
+    line.classList.toggle("hidden", !visible && hiding && filterActive);
     label.classList.toggle("dim", !visible);
     label.classList.toggle("hidden", !visible && hiding && filterActive);
   });
@@ -1179,9 +1175,9 @@ function hoverNode(id) {
   if (filterActive || focusMode || traceMode) return;
   Object.entries(view.nodeEls).forEach(([nid, {g}]) =>
     g.classList.toggle("dim", !!id && nid !== id && !(view.layout.preds[id] || []).includes(nid) && !(view.layout.succs[id] || []).includes(nid)));
-  view.edgeEls.forEach(({e, line, label, hit}) => {
+  view.edgeEls.forEach(({e, line, label}) => {
     const keep = !id || e.from === id || e.to === id;
-    [line, hit].forEach(el => { if (el) el.classList.toggle("dim", !!id && !keep); });
+    line.classList.toggle("dim", !!id && !keep);
     label.classList.toggle("dim", !!id && !keep);
   });
 }
@@ -1190,7 +1186,7 @@ function hoverNode(id) {
 const panelBody = document.getElementById("panel-body");
 function hintOf(choice) {
   const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
-  const words = {happy:"happier",sad:"sadder",angry:"angrier",anxious:"more anxious",calm:"calmer",content:"more content",excited:"more excited",confused:"more confused",frustrated:"more frustrated",lonely:"lonelier",determined:"more determined",powerless:"more powerless",confident:"more confident",surprised:"more surprised",disgusted:"more disgusted",trusting:"more trusting",submitting:"more submissive",resisting:"more resistant",horny:"hornier"};
+  const words = DATA.hintWords?.mood || {};
   const hints = [];
   const seenMood = new Set(), seenRel = new Set();
   for (const fx of choice.effects || []) {
@@ -1202,14 +1198,11 @@ function hintOf(choice) {
       if (seenRel.has(pair)) continue;
       seenRel.add(pair);
       const A = cap(fx.a), B = cap(fx.b), up = fx.val >= 0;
-      const phrases = {
-        closeness: up ? `${A} feels closer to ${B}` : `${A} feels more distant from ${B}`,
-        clarity: up ? `${A} has fewer unsaid things with ${B}` : `${A} has more unsaid things with ${B}`,
-        stability: up ? `${A}'s trust in ${B} steadies` : `${A}'s trust in ${B} wobbles`,
-        affect: up ? `${A} feels warmer toward ${B}` : `${A} feels cooler toward ${B}`,
-        power: up ? `${B} holds more power` : `${A} holds more power`,
-      };
-      if (phrases[fx.axis]) hints.push(phrases[fx.axis]);
+      const tpl = (DATA.hintWords?.relationship || {})[fx.axis];
+      if (tpl) {
+        const text = up ? tpl.up : tpl.down;
+        if (text) hints.push(text.replaceAll("{a}", A).replaceAll("{b}", B));
+      }
     }
     if (hints.length >= 3) break;
   }
@@ -1245,6 +1238,7 @@ function selectNode(n, paramId) {
     selectedParam = "";
     selectedEdgeId = null;
     clearSelectionClasses();
+    publishSelectedNode("");
     setParam("node", "");
     setParam("edge", "");
     showEmptyPanel();
@@ -1254,6 +1248,7 @@ function selectNode(n, paramId) {
   selectedId = n.id;
   selectedParam = n.group ? (paramId || "") : n.id;
   selectedEdgeId = null;
+  publishSelectedNode(n.group ? "" : n.id);
   clearSelectionClasses();
   if (view.nodeEls[n.id]) view.nodeEls[n.id].g.classList.add("match");
   setParam("node", selectedParam);
@@ -1478,7 +1473,7 @@ function selectNode(n, paramId) {
   if (shownChar && moodAvg[shownChar]) {
     const h = document.createElement("h3");
     h.textContent = "mood here (" + shownChar + (n.moodTop ? ": " + n.moodTop : "") + ", simulated walks)";
-    panel.appendChild(h);
+    panelBody.appendChild(h);
     for (const [axis, val] of Object.entries(moodAvg[shownChar])) {
       const row = document.createElement("div");
       row.className = "moodbar";
@@ -1486,7 +1481,7 @@ function selectNode(n, paramId) {
       row.innerHTML = '<span class="moodbar-label">' + axis + "</span>" +
         '<span class="moodbar-track"><span class="moodbar-fill" style="width:' + pct.toFixed(0) + '%"></span></span>' +
         '<span class="moodbar-val">' + Number(val).toFixed(1) + "</span>";
-      panel.appendChild(row);
+      panelBody.appendChild(row);
     }
   }
   for (const [title, key] of [["sets here", "sets"], ["reads here", "reads"]]) {
@@ -1550,6 +1545,7 @@ function selectEdge(e) {
   if (!view) return;
   selectedEdgeId = e.id;
   selectedId = null;
+  publishSelectedNode("");
   clearSelectionClasses();
   const entry = view.edgeEls.find(x => x.e.id === e.id);
   if (entry) {
@@ -1624,7 +1620,7 @@ function selectEdge(e) {
   applyVisibility();
 }
 
-// --- pan, zoom, drag (all in screen px; world maps as w*k + t) ---
+// --- pan and zoom (all in screen px; world maps as w*k + t) ---
 function apply() {
   vp.setAttribute("transform", `translate(${tx},${ty}) scale(${k})`);
 }
@@ -1633,7 +1629,7 @@ function fitView() {
   const rect = svg.getBoundingClientRect();
   const W = view.layout.W, H = view.layout.H;
   const fitK = Math.min(rect.width / W, rect.height / H);
-  k = fitK >= 0.45 ? Math.min(1, fitK) : 1;
+  k = Math.min(1, Math.max(0.08, fitK));
   const anchor = view.layout.anchorNode || view.nodes[0];
   const ax = k < 1 ? W / 2 : (anchor ? anchor.x : W / 2);
   const ay = k < 1 ? H / 2 : (anchor ? anchor.y : H / 2);
@@ -1648,7 +1644,7 @@ function centreOnNode(n) {
   apply();
 }
 function zoomAt(mx, my, factor) {
-  const nk = Math.min(8, Math.max(0.1, k * factor));
+  const nk = Math.min(8, Math.max(0.05, k * factor));
   tx = mx - (mx - tx) * (nk / k);
   ty = my - (my - ty) * (nk / k);
   k = nk;
@@ -1667,13 +1663,13 @@ svg.addEventListener("wheel", e => {
   zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-e.deltaY * 0.001));
 }, {passive: false});
 
-let mode = null, dragged = null, moved = 0, lastX = 0, lastY = 0;
+let mode = null, pressed = null, moved = 0, lastX = 0, lastY = 0;
 svg.addEventListener("pointerdown", e => {
   const g = e.target.closest(".node");
   lastX = e.clientX; lastY = e.clientY; moved = 0;
   if (g && view) {
     mode = "node";
-    dragged = Object.values(view.nodeEls).find(entry => entry.g === g);
+    pressed = Object.values(view.nodeEls).find(entry => entry.g === g);
     svg.setPointerCapture(e.pointerId);
   } else {
     mode = "pan";
@@ -1688,15 +1684,10 @@ svg.addEventListener("pointermove", e => {
   lastX = e.clientX; lastY = e.clientY;
   if (mode === "pan") {
     tx += dx; ty += dy; apply();
-  } else if (dragged && moved > 4) {
-    dragged.n.x += dx / k;
-    dragged.n.y += dy / k;
-    dragged.g.setAttribute("transform", `translate(${dragged.n.x},${dragged.n.y})`);
-    placeEdges();
   }
 });
 svg.addEventListener("pointerup", () => {
-  if (mode === "node" && dragged && moved <= 4) selectNode(dragged.n);
+  if (mode === "node" && pressed && moved <= 4) selectNode(pressed.n);
   else if (mode === "pan" && moved <= 4) {
     if (selectedId || selectedEdgeId) {
       selectedId = null; selectedEdgeId = null;
@@ -1704,7 +1695,7 @@ svg.addEventListener("pointerup", () => {
       showEmptyPanel(); applyVisibility();
     }
   }
-  mode = null; dragged = null;
+  mode = null; pressed = null;
   svg.classList.remove("panning");
 });
 
@@ -1726,6 +1717,10 @@ function haystackOf(n) {
 }
 function nodeMatches(n, q) {
   if (q && !haystackOf(n).includes(q)) return false;
+  if (activeMoods.size) {
+    const mood = primaryMood(n);
+    if (!mood || !activeMoods.has(mood)) return false;
+  }
   for (const chip of activeChips) {
     if (chip === "warn" && !n.records.length) return false;
     if (chip === "end" && !n.end) return false;
@@ -1733,13 +1728,43 @@ function nodeMatches(n, q) {
   }
   return true;
 }
+const moodChipsEl = document.getElementById("mood-chips");
+const moodCounts = new Map();
+DATA.nodes.forEach(n => {
+  const mood = primaryMood(n);
+  if (mood) moodCounts.set(mood, (moodCounts.get(mood) || 0) + 1);
+});
+[...moodCounts.entries()]
+  .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  .forEach(([mood, count]) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip mood-chip";
+    chip.dataset.mood = mood;
+    chip.title = count + " node" + (count === 1 ? "" : "s") + " with dominant mood " + mood;
+    chip.setAttribute("aria-pressed", "false");
+    const dot = document.createElement("span");
+    dot.className = "mood-dot";
+    dot.style.setProperty("--mood", MOOD_COLORS[mood] || "#9aa7bd");
+    chip.appendChild(dot);
+    chip.appendChild(document.createTextNode(mood));
+    chip.addEventListener("click", () => {
+      if (activeMoods.has(mood)) activeMoods.delete(mood);
+      else activeMoods.add(mood);
+      chip.classList.toggle("on", activeMoods.has(mood));
+      chip.setAttribute("aria-pressed", String(activeMoods.has(mood)));
+      applyFilter();
+    });
+    moodChipsEl.appendChild(chip);
+  });
+if (!moodCounts.size) moodChipsEl.hidden = true;
 const countsEl = document.getElementById("counts");
 let baseCounts = DATA.nodes.length + " nodes, " + DATA.edges.length + " edges" +
   (DATA.badges ? ", " + DATA.badges + " warnings" : "");
 function applyFilter() {
   if (!view) return;
   const q = filterInput.value.trim().toLowerCase();
-  const active = q !== "" || activeChips.size > 0;
+  const active = q !== "" || activeChips.size > 0 || activeMoods.size > 0;
   filterActive = active;
   matchMap = {};
   let matched = 0;
@@ -1751,6 +1776,7 @@ function applyFilter() {
   countsEl.textContent = active ? matched + " of " + view.nodes.length + " nodes match" : baseCounts;
   setParam("q", filterInput.value.trim());
   setParam("chips", [...activeChips].join(","));
+  setParam("mood", [...activeMoods].sort().join(","));
 }
 filterInput.addEventListener("input", applyFilter);
 hideBox.addEventListener("change", applyVisibility);
@@ -1767,7 +1793,12 @@ document.querySelectorAll(".chip[data-chip]").forEach(chip => {
 function clearFilter() {
   filterInput.value = "";
   activeChips.clear();
+  activeMoods.clear();
   document.querySelectorAll(".chip[data-chip]").forEach(c => {
+    c.classList.remove("on");
+    c.setAttribute("aria-pressed", "false");
+  });
+  document.querySelectorAll(".chip[data-mood]").forEach(c => {
     c.classList.remove("on");
     c.setAttribute("aria-pressed", "false");
   });
@@ -1808,6 +1839,15 @@ function applyDiffMode() {
   diffBtn.setAttribute("aria-pressed", String(diffMode));
   svg.classList.toggle("show-diff", diffMode);
 }
+const labelsBtn = document.getElementById("labels-toggle");
+function setEdgeLabels(on) {
+  edgeLabels = on;
+  svg.classList.toggle("hide-edge-labels", !on);
+  labelsBtn.classList.toggle("on", on);
+  labelsBtn.setAttribute("aria-pressed", String(on));
+  setParam("labels", on ? "" : "0");
+}
+labelsBtn.addEventListener("click", () => setEdgeLabels(!edgeLabels));
 
 // --- jump-to picker ---
 const jumpInput = document.getElementById("jump");
@@ -1849,9 +1889,10 @@ window.addEventListener("keydown", e => {
   if (e.key === "+" || e.key === "=") zoomCentre(1.25);
   else if (e.key === "-") zoomCentre(0.8);
   else if (e.key === "f" || e.key === "0") fitView();
+  else if (e.key === "l" || e.key === "L") setEdgeLabels(!edgeLabels);
   else if (e.key === "/") { e.preventDefault(); filterInput.focus(); }
   else if (e.key === "Escape") {
-    if (filterInput.value.trim() || activeChips.size) clearFilter();
+    if (filterInput.value.trim() || activeChips.size || activeMoods.size) clearFilter();
     else selectNode(null);
   } else if (e.key.startsWith("Arrow")) {
     e.preventDefault();
@@ -1889,6 +1930,8 @@ if (!["", "chapter", "folder", "choices"].includes(collapseMode)) {
 focusMode = params.get("focus") === "1";
 traceMode = params.get("trace") === "1";
 diffMode = params.get("diff") === "1" && !!diffInfo;
+const labelsParam = params.get("labels");
+edgeLabels = labelsParam !== "0" && labelsParam !== "off";
 refreshModeButtons();
 function refreshModeButtons() {
   focusBtn.classList.toggle("on", focusMode);
@@ -1896,6 +1939,9 @@ function refreshModeButtons() {
   traceBtn.classList.toggle("on", traceMode);
   traceBtn.setAttribute("aria-pressed", String(traceMode));
   applyDiffMode();
+  svg.classList.toggle("hide-edge-labels", !edgeLabels);
+  labelsBtn.classList.toggle("on", edgeLabels);
+  labelsBtn.setAttribute("aria-pressed", String(edgeLabels));
 }
 const initialQ = params.get("q");
 if (initialQ) filterInput.value = initialQ;
@@ -1906,9 +1952,17 @@ initialChips.forEach(key => {
   const chip = document.querySelector('.chip[data-chip="' + key + '"]');
   if (chip) { chip.classList.add("on"); chip.setAttribute("aria-pressed", "true"); }
 });
+const initialMoods = (params.get("mood") || "").split(",").filter(Boolean);
+initialMoods.forEach(mood => {
+  const chip = document.querySelector('.chip[data-mood="' + mood + '"]');
+  if (!chip) return;
+  activeMoods.add(mood);
+  chip.classList.add("on");
+  chip.setAttribute("aria-pressed", "true");
+});
 countsEl.textContent = baseCounts;
 renderGraph();
-if (initialQ || activeChips.size) applyFilter();
+if (initialQ || activeChips.size || activeMoods.size) applyFilter();
 const wanted = params.get("node");
 if (wanted) {
   const n = findViewNode(wanted);
@@ -1920,6 +1974,17 @@ if (wantedEdge) {
   if (edge) selectEdge(edge);
 }
 fitView();
+window.addEventListener("storage", ev => {
+  if (ev.key !== SELECTED_NODE_KEY) return;
+  const id = ev.newValue || "";
+  if (!id) {
+    if (selectedId || selectedEdgeId) selectNode(null);
+    return;
+  }
+  if (selectedId === id) return;
+  const n = findViewNode(id);
+  if (n) { centreOnNode(n); selectNode(n, n.group ? id : undefined); }
+});
 
 </script>
 </body>
@@ -1937,7 +2002,7 @@ def write_graph_html(
     Records come from the same mapping `--diagnostics` serialises, so a
     badge on a node and an editor's underline are the same hit.
     """
-    from .emit import node_title
+    from .emit import _merged_config_for_baselines, node_title
 
     edges = _graph_edges(parts)
     badges = _record_nodes(parts, records)
@@ -2079,6 +2144,7 @@ def write_graph_html(
             for index, (source, target, label, style) in enumerate(edges)
         ],
         "badges": sum(len(hit) for hit in badges.values()),
+        "hintWords": (_merged_config_for_baselines().get("hintWords") or {}),
         "diff": changes,
     }
     # `<` never survives into the script (a stray </script> in prose must
@@ -2182,6 +2248,8 @@ REPORT_TEMPLATE = r"""<!DOCTYPE html>
   .anchor:hover { color: var(--accent); }
   .node-link { text-decoration: none; border-bottom: 1px dotted var(--accent); }
   .node-link:hover { border-bottom-style: solid; }
+  .node-link.cross-hit { background: var(--accent-soft); color: var(--fg);
+    border-bottom-style: solid; border-radius: 3px; }
   .verdict { font-size: 15px; font-weight: 600; color: var(--fg);
              background: linear-gradient(90deg, var(--panel-2), var(--card));
              border: 1px solid var(--border); border-left: 4px solid var(--accent);
@@ -2554,24 +2622,56 @@ __BODY__
     closedForPrint = [];
   });
 
-  // focus a node requested by the graph's "Report row" link
+  // cross-highlight a selected graph node across every report row and link
+  let crossTargets = [];
+  function clearNodeHighlight() {
+    crossTargets.forEach(el => el.classList.remove("target-hit", "cross-hit"));
+    crossTargets = [];
+  }
+  function highlightNode(id, opts) {
+    clearNodeHighlight();
+    if (!id) return;
+    const refs = [...document.querySelectorAll("[data-node]")]
+      .filter(el => el.dataset.node === id);
+    const boxes = new Set();
+    refs.forEach(el => {
+      if (el.matches("a.node-link")) {
+        el.classList.add("cross-hit");
+        crossTargets.push(el);
+      }
+      const box = el.closest("tr, details.nodecard, .findings li, .statcard, .entity, li") || el;
+      if (box) boxes.add(box);
+    });
+    boxes.forEach(box => {
+      box.classList.add("target-hit");
+      box.classList.remove("filter-hidden");
+      crossTargets.push(box);
+      if (box.tagName === "DETAILS") box.open = true;
+      const sec = box.closest(".report-section");
+      if (sec) sec.classList.remove("filter-hidden");
+      const wrap = box.closest(".table-wrap");
+      if (wrap) wrap.classList.remove("filter-hidden");
+    });
+    if (opts && opts.scroll && boxes.size) {
+      const first = [...boxes].find(box => !box.closest(".report-section.filter-hidden")) || [...boxes][0];
+      if (first) first.scrollIntoView({ block: "center" });
+    }
+  }
+  const NODE_SYNC_KEY = "vn-tools-selected-node";
   function focusNode() {
     const wanted = params.get("node");
-    if (!wanted) return;
-    const nodes = [...document.querySelectorAll("[data-node]")];
-    const card = nodes.find(el => el.dataset.node === wanted && el.matches("details.nodecard"));
-    const target = card || nodes.find(el => el.dataset.node === wanted);
-    if (!target) return;
-    if (target.tagName === "DETAILS") target.open = true;
-    target.classList.remove("filter-hidden");
-    const sec = target.closest(".report-section");
-    if (sec) sec.classList.remove("filter-hidden");
-    const wrap = target.closest(".table-wrap");
-    if (wrap) wrap.classList.remove("filter-hidden");
-    const hit = target.closest("tr") || target;
-    hit.classList.add("target-hit");
-    hit.scrollIntoView({ block: "center" });
+    if (wanted) highlightNode(wanted, {scroll: true});
   }
+  main.addEventListener("click", ev => {
+    const a = ev.target.closest && ev.target.closest("a.node-link[data-node]");
+    if (!a) return;
+    highlightNode(a.dataset.node, {scroll: false});
+    try { localStorage.setItem(NODE_SYNC_KEY, a.dataset.node); } catch (e) {}
+  });
+  window.addEventListener("storage", ev => {
+    if (ev.key !== NODE_SYNC_KEY) return;
+    highlightNode(ev.newValue || "", {scroll: false});
+  });
 
   // keyboard: "/" focuses the filter, Escape clears it
   window.addEventListener("keydown", e => {
