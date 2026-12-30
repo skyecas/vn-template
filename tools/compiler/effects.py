@@ -42,6 +42,14 @@ _EFFECT_MOOD_AXIS = re.compile(r"^mood\s+(\w+)\s+(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$
 _EFFECT_REL_SET = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+(\w+)$")
 _EFFECT_REL_DELTA = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+\+(\w+)$")
 _EFFECT_REL_AXIS = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$")
+# temporary decay modulation: `decaymod skye arousal 0.1 10` slows
+# that axis's decay to 10% for 10 day-ticks; trailing `clear` removes it
+_EFFECT_DECAYMOD = re.compile(
+    r"^decaymod\s+(\w+)\s+(\w+)\s+(clear|\d+(?:\.\d+)?)(?:\s+(\d+))?$"
+)
+_EFFECT_DECAYMOD_REL = re.compile(
+    r"^decaymodrel\s+(\w+)\s+(\w+)\s+(\w+)\s+(clear|\d+(?:\.\d+)?)(?:\s+(\d+))?$"
+)
 # dot notation effects: mood.skye +calm, mood.skye.valence %+ 2, relationship.skye.nev.power -2
 _EFFECT_MOOD_DOT_DELTA = re.compile(r"^mood\.(\w+)\s+\+(\w+)$")
 _EFFECT_MOOD_DOT_AXIS = re.compile(r"^mood\.(\w+)\.(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$")
@@ -128,6 +136,23 @@ def parse_effect(text: str) -> dict:
     if match := _EFFECT_SET.match(raw):
         return {"op": "set", "name": match.group(1)}
     # mood/rel effects
+    if match := _EFFECT_DECAYMOD_REL.match(raw):
+        return {
+            "op": "decay_mod_rel",
+            "a": match.group(1),
+            "b": match.group(2),
+            "axis": match.group(3),
+            "mult": None if match.group(4) == "clear" else float(match.group(4)),
+            "days": int(match.group(5)) if match.group(5) else None,
+        }
+    if match := _EFFECT_DECAYMOD.match(raw):
+        return {
+            "op": "decay_mod",
+            "char": match.group(1),
+            "axis": match.group(2),
+            "mult": None if match.group(3) == "clear" else float(match.group(3)),
+            "days": int(match.group(4)) if match.group(4) else None,
+        }
     if match := _EFFECT_MOOD_DELTA.match(raw):
         return {"op": "mood_delta", "char": match.group(1), "emotion": match.group(2)}
     if match := _EFFECT_MOOD_SET.match(raw):

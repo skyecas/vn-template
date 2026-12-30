@@ -104,6 +104,7 @@ def empty_state() -> dict[str, Any]:
         "mood": {},
         "relationship": {},
         "lastDayNode": None,
+        "decayMods": {},
         "unlocks": {},
         "povColours": {},
         "later": [],
@@ -213,7 +214,8 @@ def _apply_decay(state):
                 axes_of,
                 mood_cfg.get("axes") or [],
                 _resolve_baseline("mood", char, state),
-                lambda axis, i, c=char: _decay_rate(mood_cfg.get("decay"), c, axis, i),
+                lambda axis, i, c=char, s=state: _decay_rate(mood_cfg.get("decay"), c, axis, i)
+                * ((s.get("decayMods") or {}).get(c + "." + axis, {}).get("mult", 1)),
                 lambda axis: _band_for(mood_cfg.get("deadzone"), axis),
             )
     rel_cfg = config.get("relationship") or {}
@@ -223,9 +225,16 @@ def _apply_decay(state):
                 axes_of,
                 rel_cfg.get("axes") or [],
                 _resolve_baseline("relationship", pair, state),
-                lambda axis, i, pr=pair: _decay_rate(rel_cfg.get("decay"), pr, axis, i),
+                lambda axis, i, pr=pair, s=state: _decay_rate(rel_cfg.get("decay"), pr, axis, i)
+                * ((s.get("decayMods") or {}).get(pr + "." + axis, {}).get("mult", 1)),
                 lambda axis: _band_for(rel_cfg.get("deadzone"), axis),
             )
+    for _key, _mod in list((state.get("decayMods") or {}).items()):
+        if _mod.get("days") is None:
+            continue
+        _mod["days"] -= 1
+        if _mod["days"] <= 0:
+            del state["decayMods"][_key]
 
 
 def _variant_has_day(lines):
@@ -762,6 +771,20 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         # state the unlocked() condition reads (4.3); a fresh session - and
         # so every parity walk - starts with none
         state["unlocks"][effect["id"]] = True
+    elif op == "decay_mod":
+        bucket = state.setdefault("decayMods", {})
+        key = effect["char"] + "." + effect["axis"]
+        if effect.get("mult") is None:
+            bucket.pop(key, None)
+        else:
+            bucket[key] = {"mult": effect["mult"], "days": effect.get("days")}
+    elif op == "decay_mod_rel":
+        bucket = state.setdefault("decayMods", {})
+        key = effect["a"] + "." + effect["b"] + "." + effect["axis"]
+        if effect.get("mult") is None:
+            bucket.pop(key, None)
+        else:
+            bucket[key] = {"mult": effect["mult"], "days": effect.get("days")}
     elif op in (
         "mood_set",
         "mood_delta",
@@ -1443,6 +1466,7 @@ def apply_transition(
         nxt["povColours"] = dict(config.get("povColours") or {})
         nxt["later"] = []  # a fresh run starts with nothing pending (4.15)
         nxt["lastDayNode"] = None
+        nxt["decayMods"] = {}
         seed = action.get("seed")
         nxt["rng"] = {
             "seed": seed if seed is not None else new_seed(),

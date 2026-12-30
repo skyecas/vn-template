@@ -466,7 +466,9 @@
         {"$ref": "#/$defs/fxRelDelta"},
         {"$ref": "#/$defs/fxRelAxis"},
         {"$ref": "#/$defs/fxRelAxisSet"},
-        {"$ref": "#/$defs/fxRelAxisAdd"}
+        {"$ref": "#/$defs/fxRelAxisAdd"},
+        {"$ref": "#/$defs/fxDecayMod"},
+        {"$ref": "#/$defs/fxDecayModRel"}
       ]
     },
     "afterKey": {"type": "integer", "minimum": 1},
@@ -688,6 +690,31 @@
         "b": {"type": "string"},
         "axis": {"type": "string"},
         "val": {"type": "number"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxDecayMod": {
+      "type": "object",
+      "required": ["op", "char", "axis"],
+      "properties": {
+        "op": {"const": "decay_mod"},
+        "char": {"type": "string"},
+        "axis": {"type": "string"},
+        "mult": {"type": ["number", "null"]},
+        "days": {"type": ["integer", "null"]},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxDecayModRel": {
+      "type": "object",
+      "required": ["op", "a", "b", "axis"],
+      "properties": {
+        "op": {"const": "decay_mod_rel"},
+        "a": {"type": "string"},
+        "b": {"type": "string"},
+        "axis": {"type": "string"},
+        "mult": {"type": ["number", "null"]},
+        "days": {"type": ["integer", "null"]},
         "after": {"$ref": "#/$defs/afterKey"}
       }
     },

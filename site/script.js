@@ -231,6 +231,8 @@ function emptyState() {
         mood: {},
         relationship: {},
         lastDayNode: null,
+        decayMods: {},
+        lastDayNode: null,
     };
 }
 
@@ -420,7 +422,15 @@ function sanitizeState(state) {
     }
 
     const lastDayNode = typeof state.lastDayNode === "string" ? state.lastDayNode : null;
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship, lastDayNode };
+    const decayMods = {};
+    if (state.decayMods && typeof state.decayMods === "object" && !Array.isArray(state.decayMods)) {
+        for (const [k, v] of Object.entries(state.decayMods)) {
+            if (v && typeof v === "object" && typeof v.mult === "number") {
+                decayMods[k] = { mult: v.mult, days: Number.isInteger(v.days) ? v.days : null };
+            }
+        }
+    }
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship, lastDayNode, decayMods };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -771,6 +781,20 @@ function applyEffect(effect, state) {
             if (!state.popped.includes(effect.id)) state.popped.push(effect.id);
             state.pushed = state.pushed.filter(id => id !== effect.id);
             break;
+        case "decay_mod": {
+            if (!state.decayMods) state.decayMods = {};
+            const key = effect.char + "." + effect.axis;
+            if (effect.mult === null || effect.mult === undefined) delete state.decayMods[key];
+            else state.decayMods[key] = { mult: effect.mult, days: Number.isInteger(effect.days) ? effect.days : null };
+            break;
+        }
+        case "decay_mod_rel": {
+            if (!state.decayMods) state.decayMods = {};
+            const key = effect.a + "." + effect.b + "." + effect.axis;
+            if (effect.mult === null || effect.mult === undefined) delete state.decayMods[key];
+            else state.decayMods[key] = { mult: effect.mult, days: Number.isInteger(effect.days) ? effect.days : null };
+            break;
+        }
         case "mood_set": {
             const emotion = config.mood?.emotions?.[effect.emotion];
             if (!emotion) break;
@@ -1336,15 +1360,20 @@ function applyDecay(state) {
     if (state.mood && decayOn(moodDecay)) {
         for (const [char, axesOf] of Object.entries(state.mood)) {
             decayAxes(axesOf, config.mood?.axes || [], resolveBaseline("mood", char, state),
-                (axis, i) => decayRate(moodDecay, char, axis, i), (axis) => bandFor(config.mood?.deadzone, axis));
+                (axis, i) => decayRate(moodDecay, char, axis, i) * (state.decayMods?.[char + "." + axis]?.mult ?? 1), (axis) => bandFor(config.mood?.deadzone, axis));
         }
     }
     const relDecay = config.relationship?.decay;
     if (state.relationship && decayOn(relDecay)) {
         for (const [pair, axesOf] of Object.entries(state.relationship)) {
             decayAxes(axesOf, config.relationship?.axes || [], resolveBaseline("relationship", pair, state),
-                (axis, i) => decayRate(relDecay, pair, axis, i), (axis) => bandFor(config.relationship?.deadzone, axis));
+                (axis, i) => decayRate(relDecay, pair, axis, i) * (state.decayMods?.[pair + "." + axis]?.mult ?? 1), (axis) => bandFor(config.relationship?.deadzone, axis));
         }
+    }
+    for (const [key, mod] of Object.entries(state.decayMods || {})) {
+        if (mod.days === null || mod.days === undefined) continue;
+        mod.days -= 1;
+        if (mod.days <= 0) delete state.decayMods[key];
     }
 }
 function variantHasDay(lines) {
@@ -1454,6 +1483,7 @@ function applyTransition(state, action) {
         next.mood = {}; // mood/relationship reset on fresh run
         next.relationship = {};
         next.lastDayNode = null;
+        next.decayMods = {};
         const starts = Object.keys(storyData.nodes).filter(id => storyData.nodes[id].start);
         if (!starts.length) error("No starting story nodes defined");
         // a replay can name the start node; a fresh run picks at random
