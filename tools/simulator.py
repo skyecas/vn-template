@@ -1200,13 +1200,9 @@ def enter_node(
         # origin-keyed variants (`from:`), mirroring script.js enterNode
         prev = state["path"][-2] if len(state["path"]) > 1 else None
         matches = [
-            i
-            for i, v in enumerate(node["variants"])
-            if prev in (v.get("from") or [])
+            i for i, v in enumerate(node["variants"]) if prev in (v.get("from") or [])
         ]
-        defaults = [
-            i for i, v in enumerate(node["variants"]) if not v.get("from")
-        ]
+        defaults = [i for i, v in enumerate(node["variants"]) if not v.get("from")]
         pool = matches or defaults or list(range(len(node["variants"])))
         pick = pool[int(rng_value(state) * len(pool))]
     state["variants"].append(pick)
@@ -1990,11 +1986,7 @@ def _display_lines(
             # flavors: the thread plays out, then the gather stops and
             # the transition enters the target, mirroring script.js); a
             # nested block inside it can still stop the display (1.3)
-            if (
-                choice
-                and choice.get("then")
-                and render_line_list(choice["then"])
-            ):
+            if choice and choice.get("then") and render_line_list(choice["then"]):
                 return True
             return bool(choice and (choice.get("to") or choice.get("return")))
         variant_index = variant_index_for(state, node, step)
@@ -2015,7 +2007,11 @@ def _display_lines(
     # a recorded frontmatter pick's thread draws after the node's
     # lines, mirroring script.js renderChoices
     picks = state.get("picks") or []
-    if step + 1 < len(picks) and isinstance(picks[step + 1], int) and not isinstance(picks[step + 1], bool):
+    if (
+        step + 1 < len(picks)
+        and isinstance(picks[step + 1], int)
+        and not isinstance(picks[step + 1], bool)
+    ):
         recorded_choices = variant.get("choices") or []
         if 0 <= picks[step + 1] < len(recorded_choices):
             chosen_then = recorded_choices[picks[step + 1]].get("then")
@@ -2099,6 +2095,7 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
     # first walk per stuck node: (cause, the pick that got it there, path tail)
     stuck_detail: dict[str, tuple[str, str | None, list[str]]] = {}
     capped_at: Counter[str] = Counter()
+    walk_lengths: Counter[int] = Counter()
     mood_summary: dict[str, Any] = {}
     achievements_summary: dict[str, Any] = {}
     threads_summary: dict[str, Any] = {}
@@ -2223,6 +2220,7 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
                 stuck_detail.setdefault(
                     node_id, (cause, last_pick, list(state["path"][-4:]))
                 )
+        walk_lengths[len(state["path"])] += 1
         if record:
             log.append(actions)
 
@@ -2233,6 +2231,7 @@ def simulate(walks: int, max_steps: int = 300, record: bool = False) -> dict[str
         "stuck": stuck,
         "stuck_detail": stuck_detail,
         "capped_at": capped_at,
+        "walk_lengths": walk_lengths,
         "heat": heat,
         "reached": reached,
         "capped": capped,

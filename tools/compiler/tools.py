@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from .checks import (
     STRIPPABLE_MARKERS,
@@ -177,87 +178,209 @@ def _record_nodes(
 
 
 GRAPH_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vn-template story graph</title>
+<script>
+// theme: dark by default, shared with the report page
+(function () {
+  try {
+    var t = localStorage.getItem("vn-tools-theme");
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  } catch (e) {}
+})();
+</script>
 <style>
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; color: #222;
-         background: #f7f8fa; }
-  header { padding: .5rem 1rem; border-bottom: 2px solid #444;
-           display: flex; gap: 1rem; align-items: baseline; }
-  h1 { font-size: 17px; margin: 0; }
-  .muted { color: #777; font-style: italic; font-size: 13px; }
-  #filter { padding: .3rem .5rem; border: 1px solid #ccc; border-radius: 4px;
-            font-size: 14px; }
-  main { display: flex; height: calc(100vh - 46px); }
-  #canvas { flex: 1; cursor: grab; touch-action: none; }
+  :root {
+    color-scheme: dark;
+    --bg: #0f1117; --bg-2: #131722; --panel: #151925; --panel-2: #1b2131;
+    --border: #2a3145; --border-soft: #20263a;
+    --fg: #e6e9f2; --fg-2: #bfc7dc; --muted: #8b94a9;
+    --accent: #b7a6ff; --accent-soft: rgba(183, 166, 255, .16);
+    --ok: #3fb68b; --bad: #e5534b; --warn: #d29922; --info: #6f8cff; --orange: #e08b4a;
+    --canvas: #0c0e14; --band-a: #0f1219; --band-b: #12161f;
+    --node-fill: #1b2131; --node-stroke: #4d5a75;
+    --start-fill: #12301f; --start-stroke: #3fb68b;
+    --end-fill: #35191d; --end-stroke: #e5534b;
+    --missing-fill: #171b26; --missing-stroke: #6d7990;
+    --edge: #5c6a84; --edge-next: #7c8aa3;
+    --hover: #8fa0ff;
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #f7f8fa; --bg-2: #eef1f6; --panel: #ffffff; --panel-2: #f0f3f8;
+    --border: #d3d9e4; --border-soft: #e4e8f0;
+    --fg: #1c2733; --fg-2: #3a4a5e; --muted: #637083;
+    --accent: #5a45c2; --accent-soft: rgba(90, 69, 194, .10);
+    --ok: #27803a; --bad: #c0392b; --warn: #a86400; --info: #2563eb; --orange: #c05621;
+    --canvas: #f7f8fa; --band-a: #ffffff; --band-b: #eef1f6;
+    --node-fill: #ffffff; --node-stroke: #7a8aa0;
+    --start-fill: #dcf2dc; --start-stroke: #27803a;
+    --end-fill: #fde8e4; --end-stroke: #c0392b;
+    --missing-fill: #f1f2f4; --missing-stroke: #9aa3ae;
+    --edge: #93a5bb; --edge-next: #a7b6c8;
+    --hover: #1a73e8;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
+         font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  header { padding: .55rem 1rem; background: var(--panel); border-bottom: 1px solid var(--border);
+           display: flex; flex-direction: column; gap: .5rem; }
+  header .row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+  h1 { font-size: 17px; margin: 0; letter-spacing: .01em; }
+  .spacer { flex: 1 1 auto; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  button, select { font: inherit; color: var(--fg-2); background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 6px; padding: .28rem .65rem; cursor: pointer; }
+  button:hover { border-color: var(--accent); color: var(--fg); }
+  input[type="search"], #jump { font: inherit; color: var(--fg); background: var(--bg-2);
+    border: 1px solid var(--border); border-radius: 6px; padding: .32rem .6rem; min-width: 13rem; }
+  input[type="search"]::placeholder, #jump::placeholder { color: var(--muted); }
+  .check { display: inline-flex; align-items: center; gap: .35rem; color: var(--fg-2);
+           font-size: 13px; cursor: pointer; }
+  .chips { display: inline-flex; gap: .3rem; flex-wrap: wrap; }
+  .chip { border-radius: 999px; padding: .18rem .7rem; font-size: 12.5px; }
+  .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .legend { display: inline-flex; gap: .3rem .8rem; align-items: center; flex-wrap: wrap;
+            font-size: 12px; color: var(--muted); margin-left: auto; }
+  .legend .item { display: inline-flex; align-items: center; gap: .32rem; }
+  .swatch { display: inline-block; width: .8rem; height: .8rem; border-radius: 3px;
+            border: 1.5px solid var(--node-stroke); background: var(--node-fill); }
+  .swatch.start { background: var(--start-fill); border-color: var(--start-stroke); }
+  .swatch.end { background: var(--end-fill); border-color: var(--end-stroke); }
+  .swatch.missing { background: var(--missing-fill); border-style: dashed; border-color: var(--missing-stroke); }
+  .swatch.warn { background: var(--bad); border-color: var(--bad); border-radius: 50%; }
+  .ek { display: inline-block; width: 1.4rem; height: 0; border-top: 2px solid var(--edge); }
+  .ek.next { border-top-style: dashed; border-color: var(--edge-next); }
+  .ek.call { border-color: var(--info); }
+  .ek.ret { border-top-style: dotted; border-color: var(--orange); }
+  main { flex: 1 1 auto; min-height: 0; display: flex; }
+  #stage { position: relative; flex: 1 1 auto; min-width: 0; }
+  #canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none;
+            background: var(--canvas); }
   #canvas.panning { cursor: grabbing; }
-  #panel { width: 22rem; border-left: 1px solid #ccc; background: #fff;
-           padding: 1rem; overflow: auto; font-size: 14px; }
-  #panel h2 { font-size: 16px; margin: 0 0 .5rem; word-break: break-all; }
-  pre { background: #f4f4f4; padding: .5rem; border-radius: 4px;
-        white-space: pre-wrap; font-size: 12px; }
-  .tag { display: inline-block; padding: 0 .45rem; border-radius: 8px;
-         font-size: 12px; margin: 0 .4rem .4rem 0; }
-  .tag.start { background: #9f9; }
-  .tag.end { background: #f99; }
-  .tag.warn { background: #e55; color: #fff; }
-  .hit { color: #c00; margin: .25rem 0; font-size: 13px; }
+  #zoom { position: absolute; right: .8rem; bottom: .8rem; display: flex; gap: .25rem;
+          background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: .25rem; }
+  #zoom button { padding: .12rem .5rem; min-width: 2rem; }
+  #panel { width: 23rem; max-width: 45vw; border-left: 1px solid var(--border); background: var(--panel);
+           padding: 1rem 1.1rem 2rem; overflow: auto; }
+  #panel h2 { font-size: 16px; margin: 0 0 .45rem; word-break: break-all; }
+  #panel h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+              margin: 1rem 0 .3rem; }
+  #panel ul { margin: .2rem 0; padding-left: 1.1rem; }
+  #panel li { margin: .15rem 0; }
+  #panel pre { background: var(--bg-2); border: 1px solid var(--border-soft); padding: .55rem .65rem;
+               border-radius: 6px; white-space: pre-wrap; font-size: 12px; line-height: 1.45;
+               color: var(--fg-2); }
+  .tag { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: 11.5px;
+         margin: 0 .3rem .3rem 0; border: 1px solid transparent; }
+  .tag.start { background: var(--start-fill); color: var(--start-stroke); border-color: var(--start-stroke); }
+  .tag.end { background: var(--end-fill); color: var(--end-stroke); border-color: var(--end-stroke); }
+  .tag.warn { background: var(--bad); color: #fff; }
+  .tag.unreachable { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .hit { color: var(--bad); margin: .3rem 0; font-size: 13px; }
+  .panel-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin: .3rem 0 .5rem; }
+  .panel-actions button, .panel-actions a.btn { font-size: 12.5px; padding: .2rem .6rem;
+    border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border);
+    color: var(--fg-2); cursor: pointer; }
+  .panel-actions a.btn:hover, .panel-actions button:hover { border-color: var(--accent);
+    color: var(--fg); text-decoration: none; }
   .node { cursor: pointer; }
-  .node .label { font: 13px system-ui, sans-serif; fill: #1c2733;
-                 pointer-events: none; }
+  .node .label { font: 13px system-ui, sans-serif; fill: var(--fg); pointer-events: none; }
   .node .label-id { font-weight: 700; }
-  .node .label2 { fill: #5b6b7d; font-size: 11.5px; }
-  .node .label-end { fill: #b3261e; font-size: 11px; font-weight: 700;
-                     letter-spacing: .08em; }
-  .node .label-start { fill: #27803a; font-size: 11px; font-weight: 700;
-                       letter-spacing: .08em; }
-  .node .count { font: bold 11px system-ui, sans-serif; fill: #fff;
-                 pointer-events: none; }
-  .node rect { fill: #ffffff; stroke: #7a8aa0; stroke-width: 1.2; }
-  .node polygon { fill: #eef1f6; stroke: #7a8aa0; }
-  .node.start rect { fill: #dcf2dc; stroke: #27803a; stroke-width: 1.6; }
-  .node.end rect { fill: #fde8e4; stroke: #c0392b; stroke-width: 2; }
-  .node.missing rect { stroke-dasharray: 5 3; stroke: #9aa3ae; fill: #f1f2f4; }
-  .node:hover rect, .node:hover polygon { stroke: #1a73e8; stroke-width: 2.4; }
-  .node .warnbadge { fill: #d64541; stroke: #a33; }
-  .rowlabel { font: 700 12px system-ui, sans-serif; fill: #9fb0c3;
-              letter-spacing: .12em; }
-  .edge { stroke: #93a5bb; fill: none; stroke-width: 1.3; }
-  .edge.next { stroke-dasharray: 6 4; stroke: #a7b6c8; }
-  .edge.call { stroke: #2563eb; stroke-width: 2.6; }
-  .edge.return { stroke-dasharray: 2 3; stroke: #c05621; }
-  .edge-label { font: 11.5px system-ui, sans-serif; fill: #51617a;
-                paint-order: stroke; stroke: #f7f8fa; stroke-width: 4px;
-                pointer-events: none; }
+  .node .label2 { fill: var(--muted); font-size: 11.5px; }
+  .node .label-end { fill: var(--bad); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+  .node .label-start { fill: var(--ok); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+  .node .count { font: bold 11px system-ui, sans-serif; fill: #fff; pointer-events: none; }
+  .node rect { fill: var(--node-fill); stroke: var(--node-stroke); stroke-width: 1.2; }
+  .node polygon { fill: var(--panel-2); stroke: var(--node-stroke); }
+  .node.start rect { fill: var(--start-fill); stroke: var(--start-stroke); stroke-width: 1.6; }
+  .node.end rect { fill: var(--end-fill); stroke: var(--end-stroke); stroke-width: 2; }
+  .node.missing rect { stroke-dasharray: 5 3; stroke: var(--missing-stroke); fill: var(--missing-fill); }
+  .node.unreachable rect { stroke-dasharray: 2 4; }
+  .node:hover rect, .node:hover polygon, .node:focus rect, .node:focus polygon {
+    stroke: var(--hover); stroke-width: 2.4; }
+  .node:focus { outline: none; }
+  .node .warnbadge { fill: var(--bad); stroke: rgba(0, 0, 0, .25); }
+  .band { fill: var(--band-a); }
+  .band.odd { fill: var(--band-b); }
+  .rowlabel { font: 700 12px system-ui, sans-serif; fill: var(--muted); letter-spacing: .12em; }
+  .edge { stroke: var(--edge); fill: none; stroke-width: 1.3; }
+  .edge.next { stroke-dasharray: 6 4; stroke: var(--edge-next); }
+  .edge.call { stroke: var(--info); stroke-width: 2.4; }
+  .edge.return { stroke-dasharray: 2 3; stroke: var(--orange); }
+  .edge-label { font: 11.5px system-ui, sans-serif; fill: var(--fg-2); paint-order: stroke;
+    stroke: var(--canvas); stroke-width: 4px; pointer-events: none; }
   .dim { opacity: .07; }
-  .match rect, .match polygon { stroke: #1a73e8; stroke-width: 3; }
-  .legend { display: inline-flex; gap: .4rem; align-items: center;
-            font-size: 12px; color: #51617a; }
-  .swatch { display: inline-block; width: .8rem; height: .8rem;
-            border-radius: 3px; border: 1.5px solid #7a8aa0; background: #fff; }
-  .swatch.start { background: #dcf2dc; border-color: #27803a; }
-  .swatch.end { background: #fde8e4; border-color: #c0392b; }
-  .swatch.missing { background: #f1f2f4; border-style: dashed; }
-  .minigraph { width: 100%; }
-  .mininode.target rect { fill: #eef7ee; }
+  .hidden { display: none !important; }
+  .match rect, .match polygon { stroke: var(--accent); stroke-width: 3; }
+  .arrowhead-0 { fill: var(--edge); }
+  .arrowhead-1 { fill: var(--edge-next); }
+  .arrowhead-2 { fill: var(--info); }
+  .arrowhead-3 { fill: var(--orange); }
+  .minigraph { width: 100%; height: auto; margin: .3rem 0 .2rem; }
+  .mininode.target rect { fill: var(--panel-2); }
+  details.more { margin: .5rem 0; }
+  details.more summary { cursor: pointer; color: var(--fg-2); font-size: 13px; }
+  details.more summary:hover { color: var(--fg); }
+  @media print {
+    header .row:last-child, #zoom, .panel-actions { display: none; }
+    main { display: block; }
+    #panel { width: auto; max-width: none; border-left: 0; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Story graph</h1>
-  <span class="muted">generated __GENERATED__</span>
-  <span class="muted" id="counts"></span>
-  <span class="legend"><span class="swatch start"></span>start
-  <span class="swatch end"></span>ending
-  <span class="swatch missing"></span>missing</span>
-  <input id="filter" placeholder="filter nodes..." autocomplete="off">
+  <div class="row">
+    <h1>Story graph</h1>
+    <span class="muted">generated __GENERATED__</span>
+    <span class="muted" id="counts" aria-live="polite"></span>
+    <span class="spacer"></span>
+    <a class="nav-link" href="report.html">Story report →</a>
+    <button id="theme-toggle" type="button">Light</button>
+  </div>
+  <div class="row">
+    <input id="filter" type="search" placeholder="Filter nodes, choices, state…" autocomplete="off" aria-label="Filter nodes">
+    <label class="check"><input id="hide-nonmatch" type="checkbox"> hide others</label>
+    <span class="chips" role="group" aria-label="Quick filters">
+      <button type="button" class="chip" data-chip="warn">warnings</button>
+      <button type="button" class="chip" data-chip="end">endings</button>
+      <button type="button" class="chip" data-chip="unreachable">unreachable</button>
+    </span>
+    <input id="jump" list="jump-list" placeholder="Jump to node…" autocomplete="off" aria-label="Jump to node">
+    <datalist id="jump-list"></datalist>
+    <span class="legend" aria-label="Legend">
+      <span class="item"><span class="swatch start"></span>start</span>
+      <span class="item"><span class="swatch end"></span>ending</span>
+      <span class="item"><span class="swatch missing"></span>missing</span>
+      <span class="item"><span class="swatch warn"></span>warning</span>
+      <span class="item"><span class="ek"></span>goto</span>
+      <span class="item"><span class="ek next"></span>next</span>
+      <span class="item"><span class="ek call"></span>call</span>
+      <span class="item"><span class="ek ret"></span>return</span>
+    </span>
+  </div>
 </header>
 <main>
-  <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
-  <aside id="panel"><h2>Node</h2><p class="muted">click a node: source,
-  first lines and warnings appear here</p></aside>
+  <div id="stage">
+    <svg id="canvas" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Story graph"></svg>
+    <div id="zoom" role="group" aria-label="Zoom">
+      <button type="button" id="zoom-out" title="Zoom out (-)">−</button>
+      <button type="button" id="zoom-in" title="Zoom in (+)">+</button>
+      <button type="button" id="zoom-fit" title="Fit to screen (F)">fit</button>
+    </div>
+  </div>
+  <aside id="panel" aria-label="Node details">
+    <div id="panel-body" aria-live="polite"><h2>Node</h2><p class="muted">Click a node (or tab to it and
+    press Enter): source, variants and warnings appear here.</p></div>
+  </aside>
 </main>
 <script>
 const DATA = __DATA__;
@@ -270,24 +393,23 @@ DATA.nodes.forEach(n => byId[n.id] = n);
 // share one row (width carries the route spread). Within a row,
 // barycenter sweeps (neighbours in the rows above/below pull the
 // order) minimise crossings; unnumbered nodes fall back to their
-// longest-path depth as the row index ---
+// shortest-path depth from a start as the row index ---
 const depth = {};
 const queue = [];
 DATA.nodes.filter(n => n.start).forEach(n => { depth[n.id] = 0; queue.push(n.id); });
-let guard = 0;
-while (queue.length && guard++ < 10000) {
+while (queue.length) {
   const id = queue.shift();
+  const nd = depth[id] + 1;
   DATA.edges.forEach(e => {
-    if (e.from !== id) return;
-    const nd = depth[id] + 1;
-    if (depth[e.to] === undefined || nd > depth[e.to]) { depth[e.to] = nd; queue.push(e.to); }
+    if (e.from !== id || e.style === "return") return;
+    if (depth[e.to] === undefined) { depth[e.to] = nd; queue.push(e.to); }
   });
 }
 const reachedDepth = Math.max(0, ...Object.values(depth));
 DATA.nodes.forEach(n => { if (depth[n.id] === undefined) depth[n.id] = reachedDepth + 1; });
 DATA.nodes.forEach(n => {
   const m = /^ch-(\\d+)/.exec(n.id);
-  n.row = m ? Number(m[1]) : depth[n.id];
+  n.row = m ? Number(m[1]) : (n.return ? reachedDepth + 1 : depth[n.id]);
 });
 const layers = {};
 DATA.nodes.forEach(n => { (layers[n.row] ??= []).push(n); });
@@ -389,10 +511,21 @@ const svg = document.getElementById("canvas");
 svg.setAttribute("width", "100%");
 svg.setAttribute("height", "100%");
 const defs = document.createElementNS(NS, "defs");
-defs.innerHTML =
-  '<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" ' +
-  'markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
-  '<path d="M0,0 L10,5 L0,10 z" fill="#888"/></marker>';
+[["choice", 0], ["next", 1], ["call", 2], ["return", 3]].forEach(([style, i]) => {
+  const marker = document.createElementNS(NS, "marker");
+  marker.setAttribute("id", "arrow-" + style);
+  marker.setAttribute("viewBox", "0 0 10 10");
+  marker.setAttribute("refX", "9");
+  marker.setAttribute("refY", "5");
+  marker.setAttribute("markerWidth", "7");
+  marker.setAttribute("markerHeight", "7");
+  marker.setAttribute("orient", "auto-start-reverse");
+  const head = document.createElementNS(NS, "path");
+  head.setAttribute("class", "arrowhead-" + i);
+  head.setAttribute("d", "M0,0 L10,5 L0,10 z");
+  marker.appendChild(head);
+  defs.appendChild(marker);
+});
 svg.appendChild(defs);
 const vp = document.createElementNS(NS, "g");
 svg.appendChild(vp);
@@ -402,7 +535,7 @@ rowKeys.forEach((r, ri) => {
   const band = document.createElementNS(NS, "rect");
   band.setAttribute("x", 0); band.setAttribute("y", y - ROW_H / 2);
   band.setAttribute("width", W); band.setAttribute("height", ROW_H);
-  band.setAttribute("fill", ri % 2 ? "#eef1f6" : "#ffffff");
+  band.setAttribute("class", "band" + (ri % 2 ? " odd" : ""));
   bandG.appendChild(band);
   const lab = document.createElementNS(NS, "text");
   lab.setAttribute("class", "rowlabel");
@@ -417,8 +550,9 @@ DATA.edges.forEach(e => {
   const s = byId[e.from], t = byId[e.to];
   if (!s || !t) return;
   const line = document.createElementNS(NS, "line");
-  line.setAttribute("class", "edge " + e.style);
-  line.setAttribute("marker-end", "url(#arrow)");
+  const style = ["choice", "next", "call", "return"].includes(e.style) ? e.style : "choice";
+  line.setAttribute("class", "edge " + style);
+  line.setAttribute("marker-end", "url(#arrow-" + style + ")");
   const label = document.createElementNS(NS, "text");
   label.setAttribute("class", "edge-label");
   label.setAttribute("text-anchor", "middle");
@@ -430,7 +564,7 @@ DATA.edges.forEach(e => {
 
 const nodeEls = {};
 function focusNode(id) {
-  if (document.getElementById("filter").value.trim()) return;
+  if (filterActiveNow) return;
   const keep = new Set(id ? [id, ...(preds[id] || []), ...(succs[id] || [])] : []);
   Object.entries(nodeEls).forEach(([nid, {g}]) =>
     g.classList.toggle("dim", !!id && !keep.has(nid)));
@@ -446,31 +580,35 @@ function shapeFor(n) {
     poly.setAttribute("points", "0,-24 52,0 0,24 -52,0");
     return poly;
   }
-  if (n.missing) {
-    const rect = document.createElementNS(NS, "rect");
-    rect.setAttribute("x", -n.rx); rect.setAttribute("y", -n.ry);
-    rect.setAttribute("width", n.rx * 2); rect.setAttribute("height", n.ry * 2);
-    rect.setAttribute("rx", 4);
-    return rect;
-  }
   const rect = document.createElementNS(NS, "rect");
   rect.setAttribute("x", -n.rx); rect.setAttribute("y", -n.ry);
   rect.setAttribute("width", n.rx * 2); rect.setAttribute("height", n.ry * 2);
-  rect.setAttribute("rx", 10);
+  rect.setAttribute("rx", n.missing ? 4 : 10);
   return rect;
 }
 DATA.nodes.forEach(n => {
   const g = document.createElementNS(NS, "g");
   g.setAttribute("class", "node" + (n.start ? " start" : "") +
-    (n.end ? " end" : "") + (n.missing ? " missing" : ""));
+    (n.end ? " end" : "") + (n.missing ? " missing" : "") +
+    (n.unreachable ? " unreachable" : "") + (n.return ? " return" : ""));
+  g.setAttribute("tabindex", "0");
+  g.setAttribute("role", "button");
+  g.setAttribute("aria-label", "Node " + n.id +
+    (n.end ? ", ending" : "") + (n.start ? ", start" : "") +
+    (n.records.length ? ", " + n.records.length + " warning" + (n.records.length > 1 ? "s" : "") : ""));
+  const tip = document.createElementNS(NS, "title");
+  tip.textContent = [n.id, n.title, n.chapter].filter(Boolean).join(" · ");
+  g.appendChild(tip);
   g.appendChild(shapeFor(n));
   const label = document.createElementNS(NS, "text");
   label.setAttribute("class", "label");
   label.setAttribute("text-anchor", "middle");
-  const labelLines = [n.id];
-  if (n.title && n.title !== n.id) labelLines.push(n.title.length > 30 ? n.title.slice(0, 29) + "\u2026" : n.title);
-  const meta = [n.chapter, n.pov].filter(Boolean).join(" \u00b7 ") +
-    ((n.choices || []).length ? ` \u00b7 ${n.choices.length} choice${n.choices.length > 1 ? "s" : ""}` : "");
+  const labelLines = [n.return ? "return to caller" : n.id];
+  if (!n.return && n.title && n.title !== n.id) {
+    labelLines.push(n.title.length > 30 ? n.title.slice(0, 29) + "…" : n.title);
+  }
+  const meta = [n.chapter, n.pov].filter(Boolean).join(" · ") +
+    ((n.choices || []).length ? ` · ${n.choices.length} choice${n.choices.length > 1 ? "s" : ""}` : "");
   if (meta) labelLines.push(meta);
   const srCount = (n.sets || []).length + (n.reads || []).length;
   if (srCount) labelLines.push(srCount + " state touches");
@@ -506,8 +644,17 @@ DATA.nodes.forEach(n => {
     g.appendChild(count);
   }
   g.setAttribute("transform", `translate(${n.x},${n.y})`);
-  g.addEventListener("pointerenter", () => focusNode(n.id));
-  g.addEventListener("pointerleave", () => focusNode(null));
+  g.addEventListener("pointerenter", () => { if (!selectedId) focusNode(n.id); });
+  g.addEventListener("pointerleave", () => { if (!selectedId) focusNode(null); });
+  g.addEventListener("focus", () => focusNode(n.id));
+  g.addEventListener("blur", () => { if (!selectedId) focusNode(null); });
+  g.addEventListener("keydown", ev => {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      centreOn(n);
+      select(n);
+    }
+  });
   vp.appendChild(g);
   nodeEls[n.id] = {g, n};
 });
@@ -532,9 +679,9 @@ document.getElementById("counts").textContent =
   DATA.nodes.length + " nodes, " + DATA.edges.length + " edges" +
   (DATA.badges ? ", " + DATA.badges + " warnings" : "");
 
-
 // --- panel ---
-const panel = document.getElementById("panel");
+const panelBody = document.getElementById("panel-body");
+let selectedId = null;
 function hintOf(choice) {
   const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
   const words = {happy:"happier",sad:"sadder",angry:"angrier",anxious:"more anxious",calm:"calmer",content:"more content",excited:"more excited",confused:"more confused",frustrated:"more frustrated",lonely:"lonelier",determined:"more determined",powerless:"more powerless",confident:"more confident",surprised:"more surprised",disgusted:"more disgusted",trusting:"more trusting",submitting:"more submissive",resisting:"more resistant",horny:"hornier"};
@@ -562,63 +709,112 @@ function hintOf(choice) {
   }
   return hints.join("; ");
 }
+function setParam(key, value) {
+  const url = new URL(location.href);
+  if (value) url.searchParams.set(key, value);
+  else url.searchParams.delete(key);
+  history.replaceState(null, "", url);
+}
 function select(n) {
-  panel.innerHTML = "";
+  panelBody.innerHTML = "";
   Object.values(nodeEls).forEach(({g}) => g.classList.remove("match"));
-  if (nodeEls[n.id]) nodeEls[n.id].g.classList.add("match");
+  selectedId = n ? n.id : null;
+  if (n && nodeEls[n.id]) nodeEls[n.id].g.classList.add("match");
+  setParam("node", n ? n.id : "");
+  if (!n) {
+    const h = document.createElement("h2");
+    h.textContent = "Node";
+    panelBody.appendChild(h);
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Click a node (or tab to it and press Enter): source, variants and warnings appear here.";
+    panelBody.appendChild(p);
+    return;
+  }
   const h = document.createElement("h2");
   h.textContent = n.id;
-  panel.appendChild(h);
+  panelBody.appendChild(h);
   const tags = document.createElement("p");
-  if (n.start) {
+  const addTag = (cls, text) => {
     const s = document.createElement("span");
-    s.className = "tag start"; s.textContent = "start";
+    s.className = "tag " + cls;
+    s.textContent = text;
     tags.appendChild(s);
-  }
-  if (n.end) {
-    const e = document.createElement("span");
-    e.className = "tag end"; e.textContent = "end";
-    tags.appendChild(e);
-  }
-  if (n.records.length) {
-    const w = document.createElement("span");
-    w.className = "tag warn";
-    w.textContent = n.records.length + " warning" +
-      (n.records.length > 1 ? "s" : "");
-    tags.appendChild(w);
-  }
-  panel.appendChild(tags);
+  };
+  if (n.start) addTag("start", "start");
+  if (n.end) addTag("end", "ending");
+  if (n.missing) addTag("unreachable", "missing");
+  if (n.unreachable) addTag("unreachable", "unreachable");
+  if (n.return) addTag("unreachable", "synthetic");
+  if (n.records.length) addTag("warn", n.records.length + " warning" + (n.records.length > 1 ? "s" : ""));
+  if (tags.childNodes.length) panelBody.appendChild(tags);
   const meta = document.createElement("p");
   meta.className = "muted";
-  meta.textContent = [n.title, n.chapter, n.pov].filter(Boolean).join(" \u00b7 ");
-  if (meta.textContent) panel.appendChild(meta);
+  meta.textContent = [n.title, n.chapter, n.pov].filter(Boolean).join(" · ");
+  if (meta.textContent) panelBody.appendChild(meta);
+  const actions = document.createElement("div");
+  actions.className = "panel-actions";
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.textContent = "Copy link";
+  copyBtn.addEventListener("click", () => {
+    const url = new URL(location.href);
+    url.searchParams.set("node", n.id);
+    const text = url.toString();
+    const done = () => {
+      copyBtn.textContent = "Copied";
+      setTimeout(() => { copyBtn.textContent = "Copy link"; }, 1200);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, () => {});
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (err) {}
+      ta.remove();
+    }
+  });
+  actions.appendChild(copyBtn);
+  if (n.file) {
+    const rep = document.createElement("a");
+    rep.className = "btn";
+    rep.href = "report.html?node=" + encodeURIComponent(n.id);
+    rep.target = "_blank";
+    rep.rel = "noopener";
+    rep.textContent = "Report row";
+    actions.appendChild(rep);
+  }
+  panelBody.appendChild(actions);
+
   const ins = DATA.edges.filter(e => e.to === n.id);
   if (ins.length) {
-    const h = document.createElement("h3");
-    h.textContent = "entrances";
-    panel.appendChild(h);
+    const ih = document.createElement("h3");
+    ih.textContent = "entrances";
+    panelBody.appendChild(ih);
     const ul = document.createElement("ul");
     const seenFrom = new Set();
     ins.forEach(e => {
       if (seenFrom.has(e.from)) return;
       seenFrom.add(e.from);
       const li = document.createElement("li");
-      li.textContent = e.from + " \u2192 " + e.label;
+      li.textContent = e.from + " → " + e.label;
       ul.appendChild(li);
     });
-    panel.appendChild(ul);
+    panelBody.appendChild(ul);
   }
   const outs = DATA.edges.filter(e => e.from === n.id);
   const inch = n.choices || [];
   if (inch.length) {
-    const h = document.createElement("h3");
-    h.textContent = "inside this node (" + inch.length + " choices)";
-    panel.appendChild(h);
+    const mh = document.createElement("h3");
+    mh.textContent = "inside this node (" + inch.length + " choices)";
+    panelBody.appendChild(mh);
     const MW = 300, cardH = 52, gap = 14, topY = 70;
     const MH = topY + inch.length * (cardH + gap) + 6;
-    const svg = document.createElementNS(NS, "svg");
-    svg.setAttribute("class", "minigraph");
-    svg.setAttribute("viewBox", "0 0 " + MW + " " + MH);
+    const mg = document.createElementNS(NS, "svg");
+    mg.setAttribute("class", "minigraph");
+    mg.setAttribute("viewBox", "0 0 " + MW + " " + MH);
     const mkText = (parent, x, y, text, cls) => {
       const tx = document.createElementNS(NS, "text");
       tx.setAttribute("class", cls); tx.setAttribute("x", x); tx.setAttribute("y", y);
@@ -630,11 +826,11 @@ function select(n) {
       g.setAttribute("class", cls);
       const r = document.createElementNS(NS, "rect");
       r.setAttribute("x", x); r.setAttribute("y", y); r.setAttribute("width", w); r.setAttribute("height", hgt); r.setAttribute("rx", 7);
-      g.appendChild(r); svg.appendChild(g); return g;
+      g.appendChild(r); mg.appendChild(g); return g;
     };
     const centre = mkBox(20, 8, 260, 44, "node mininode");
-    mkText(centre, 150, 28, n.id.length > 36 ? n.id.slice(0, 35) + "\u2026" : n.id, "label label-id");
-    mkText(centre, 150, 44, (n.title || "") + " \u00b7 " + inch.length + " choices", "label label2");
+    mkText(centre, 150, 28, n.id.length > 36 ? n.id.slice(0, 35) + "…" : n.id, "label label-id");
+    mkText(centre, 150, 44, (n.title || "") + " · " + inch.length + " choices", "label label2");
     inch.forEach((c, i) => {
       const cy = topY + i * (cardH + gap);
       const hint = hintOf(c);
@@ -643,79 +839,82 @@ function select(n) {
       line.setAttribute("class", "edge");
       line.setAttribute("x1", 150); line.setAttribute("y1", 52);
       line.setAttribute("x2", 103); line.setAttribute("y2", cy);
-      svg.appendChild(line);
+      mg.appendChild(line);
       const cg = mkBox(8, cy, 190, cardH, "node mininode");
       const ttl = document.createElementNS(NS, "title");
-      ttl.textContent = c.label + (c.to ? " \u2192 " + c.to : " (reconvenes)") + (c.cond ? " [" + c.cond + "]" : "");
+      ttl.textContent = c.label + (c.to ? " → " + c.to : " (reconvenes)") + (c.cond ? " [" + c.cond + "]" : "");
       cg.appendChild(ttl);
-      mkText(cg, 103, cy + 22, c.label.length > 30 ? c.label.slice(0, 29) + "\u2026" : c.label, "label label-id");
-      mkText(cg, 103, cy + 39, sub.length > 34 ? sub.slice(0, 33) + "\u2026" : sub, "label label2");
+      mkText(cg, 103, cy + 22, c.label.length > 30 ? c.label.slice(0, 29) + "…" : c.label, "label label-id");
+      mkText(cg, 103, cy + 39, sub.length > 34 ? sub.slice(0, 33) + "…" : sub, "label label2");
       if (c.to) {
         const el = document.createElementNS(NS, "line");
         el.setAttribute("class", "edge call");
         el.setAttribute("x1", 198); el.setAttribute("y1", cy + 26);
         el.setAttribute("x2", 208); el.setAttribute("y2", cy + 26);
-        svg.appendChild(el);
+        mg.appendChild(el);
         const tg = mkBox(208, cy, 84, cardH, "node mininode target");
-        mkText(tg, 250, cy + 22, c.to.length > 15 ? c.to.slice(0, 14) + "\u2026" : c.to, "label label-id");
+        mkText(tg, 250, cy + 22, c.to.length > 15 ? c.to.slice(0, 14) + "…" : c.to, "label label-id");
         mkText(tg, 250, cy + 39, "exit", "label label2");
       } else {
         const pl = document.createElementNS(NS, "polyline");
         pl.setAttribute("class", "edge next");
         pl.setAttribute("fill", "none");
         pl.setAttribute("points", "198," + (cy + 26) + " 294," + (cy + 26) + " 294,30 282,30");
-        svg.appendChild(pl);
+        mg.appendChild(pl);
       }
     });
-    panel.appendChild(svg);
+    panelBody.appendChild(mg);
   }
   if (outs.length) {
-    const h = document.createElement("h3");
-    h.textContent = "exits";
-    panel.appendChild(h);
+    const oh = document.createElement("h3");
+    oh.textContent = "exits";
+    panelBody.appendChild(oh);
     const ul = document.createElement("ul");
     outs.forEach(e => {
       const li = document.createElement("li");
-      li.textContent = `${e.label} \u2192 ${e.to}`;
+      li.textContent = `${e.label} → ${e.to}`;
       ul.appendChild(li);
     });
-    panel.appendChild(ul);
+    panelBody.appendChild(ul);
   }
-  if ((n.choices || []).length) {
-    const h = document.createElement("h3");
-    h.textContent = "choices here";
-    panel.appendChild(h);
+  if (inch.length) {
+    const det = document.createElement("details");
+    det.className = "more";
+    const sum = document.createElement("summary");
+    sum.textContent = "choice details (" + inch.length + ")";
+    det.appendChild(sum);
     const ul = document.createElement("ul");
-    n.choices.forEach(c => {
+    inch.forEach(c => {
       const li = document.createElement("li");
-      let text = c.label + (c.to ? " \u2192 " + c.to : " (inline, reconvenes)");
+      let text = c.label + (c.to ? " → " + c.to : " (inline, reconvenes)");
       if (c.cond) text += "  [" + c.cond + "]";
       if (c.lock) text += "  lock: " + c.lock;
       const hint = hintOf(c);
-      if (hint) text += "  \u00b7 " + hint;
+      if (hint) text += "  · " + hint;
       li.textContent = text;
       ul.appendChild(li);
     });
-    panel.appendChild(ul);
+    det.appendChild(ul);
+    panelBody.appendChild(det);
   }
   if ((n.spends || []).length) {
-    const h = document.createElement("h3");
-    h.textContent = "state spent here";
-    panel.appendChild(h);
+    const sh = document.createElement("h3");
+    sh.textContent = "state spent here";
+    panelBody.appendChild(sh);
     const ul = document.createElement("ul");
     n.spends.forEach(s => {
       const li = document.createElement("li");
       li.textContent = s;
       ul.appendChild(li);
     });
-    panel.appendChild(ul);
+    panelBody.appendChild(ul);
   }
   for (const [title, key] of [["sets here", "sets"], ["reads here", "reads"]]) {
     const list = (n[key] || []).slice().sort();
     if (list.length) {
-      const h = document.createElement("h3");
-      h.textContent = title + " (" + list.length + ")";
-      panel.appendChild(h);
+      const lh = document.createElement("h3");
+      lh.textContent = title + " (" + list.length + ")";
+      panelBody.appendChild(lh);
       const ul = document.createElement("ul");
       list.slice(0, 60).forEach(s => {
         const li = document.createElement("li");
@@ -727,23 +926,42 @@ function select(n) {
         li.textContent = "... and " + (list.length - 60) + " more";
         ul.appendChild(li);
       }
-      panel.appendChild(ul);
+      panelBody.appendChild(ul);
     }
   }
   const src = document.createElement("p");
   src.className = "muted";
   src.textContent = n.file ? n.file + ":" + n.line : "synthetic node";
-  panel.appendChild(src);
-  if (n.excerpt.length) {
+  panelBody.appendChild(src);
+  const excerpts = (n.excerpts && n.excerpts.length)
+    ? n.excerpts : (n.excerpt ? [n.excerpt] : []);
+  if (excerpts.length) {
+    const eh = document.createElement("h3");
+    eh.textContent = excerpts.length > 1
+      ? "excerpts (" + excerpts.length + " variants)" : "excerpt";
+    panelBody.appendChild(eh);
     const pre = document.createElement("pre");
-    pre.textContent = n.excerpt.join("\\n");
-    panel.appendChild(pre);
+    const show = i => { pre.textContent = (excerpts[i] || []).join("\\n"); };
+    if (excerpts.length > 1) {
+      const sel = document.createElement("select");
+      sel.setAttribute("aria-label", "Variant");
+      excerpts.forEach((_, i) => {
+        const o = document.createElement("option");
+        o.value = String(i);
+        o.textContent = "variant " + (i + 1);
+        sel.appendChild(o);
+      });
+      sel.addEventListener("change", () => show(Number(sel.value)));
+      panelBody.appendChild(sel);
+    }
+    show(0);
+    panelBody.appendChild(pre);
   }
   n.records.forEach(r => {
     const p = document.createElement("p");
     p.className = "hit";
     p.textContent = r.message;
-    panel.appendChild(p);
+    panelBody.appendChild(p);
   });
 }
 
@@ -765,26 +983,32 @@ function fitView() {
   ty = rect.height / 2 - ay * k;
   apply();
 }
-fitView();
-const wanted = new URLSearchParams(location.search).get("node");
-if (wanted && byId[wanted]) {
-  const n = byId[wanted];
+function centreOn(n) {
   const rect = svg.getBoundingClientRect();
   tx = rect.width / 2 - n.x * k;
   ty = rect.height / 2 - n.y * k;
   apply();
-  select(n);
 }
-
-svg.addEventListener("wheel", e => {
-  e.preventDefault();
-  const rect = svg.getBoundingClientRect();
-  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-  const nk = Math.min(8, Math.max(0.1, k * Math.exp(-e.deltaY * 0.001)));
+function zoomAt(mx, my, factor) {
+  const nk = Math.min(8, Math.max(0.1, k * factor));
   tx = mx - (mx - tx) * (nk / k);
   ty = my - (my - ty) * (nk / k);
   k = nk;
   apply();
+}
+function zoomCentre(factor) {
+  const rect = svg.getBoundingClientRect();
+  zoomAt(rect.width / 2, rect.height / 2, factor);
+}
+document.getElementById("zoom-in").addEventListener("click", () => zoomCentre(1.25));
+document.getElementById("zoom-out").addEventListener("click", () => zoomCentre(0.8));
+document.getElementById("zoom-fit").addEventListener("click", () => fitView());
+fitView();
+
+svg.addEventListener("wheel", e => {
+  e.preventDefault();
+  const rect = svg.getBoundingClientRect();
+  zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-e.deltaY * 0.001));
 }, {passive: false});
 
 let mode = null, dragged = null, moved = 0, lastX = 0, lastY = 0;
@@ -820,25 +1044,177 @@ svg.addEventListener("pointermove", e => {
 });
 svg.addEventListener("pointerup", e => {
   if (mode === "node" && dragged && moved <= 4) select(dragged.n);
+  else if (mode === "pan" && moved <= 4) select(null);
   mode = null; dragged = null;
   svg.classList.remove("panning");
 });
 
-// --- filter ---
-document.getElementById("filter").addEventListener("input", e => {
-  const q = e.target.value.trim().toLowerCase();
+// --- filter: text over ids, titles, choices, state switches and warnings,
+// plus quick chips; dims by default, optionally hides non-matches ---
+const filterInput = document.getElementById("filter");
+const hideBox = document.getElementById("hide-nonmatch");
+const activeChips = new Set();
+let filterActiveNow = false;
+function haystackOf(n) {
+  if (n._hay === undefined) {
+    n._hay = [
+      n.id, n.title, n.chapter, n.pov,
+      ...(n.choices || []).flatMap(c => [c.label, c.cond, c.lock]),
+      ...(n.spends || []), ...(n.sets || []), ...(n.reads || []),
+      ...(n.records || []).map(r => r.message),
+      ...(n.excerpts || []).flat(), ...(n.excerpt || []),
+    ].filter(Boolean).join(" ").toLowerCase();
+  }
+  return n._hay;
+}
+function nodeMatches(n, q) {
+  if (q && !haystackOf(n).includes(q)) return false;
+  for (const chip of activeChips) {
+    if (chip === "warn" && !n.records.length) return false;
+    if (chip === "end" && !n.end) return false;
+    if (chip === "unreachable" && !n.unreachable) return false;
+  }
+  return true;
+}
+const countsEl = document.getElementById("counts");
+const baseCounts = countsEl.textContent;
+function applyFilter() {
+  const q = filterInput.value.trim().toLowerCase();
+  const hiding = hideBox.checked;
+  const active = q !== "" || activeChips.size > 0;
+  filterActiveNow = active;
   const match = {};
-  DATA.nodes.forEach(n => match[n.id] = q && [n.id, n.title, n.chapter, n.pov].filter(Boolean).join(" ").toLowerCase().includes(q));
+  let matched = 0;
+  DATA.nodes.forEach(n => {
+    match[n.id] = active && nodeMatches(n, q);
+    if (match[n.id]) matched += 1;
+  });
   Object.entries(nodeEls).forEach(([id, {g}]) => {
-    g.classList.toggle("dim", !!q && !match[id]);
-    g.classList.toggle("match", !!match[id]);
+    const m = !!match[id];
+    g.classList.toggle("match", m);
+    g.classList.toggle("dim", active && !m);
+    g.classList.toggle("hidden", active && hiding && !m);
   });
   edgeEls.forEach(({e, line, label}) => {
-    const keep = !q || (match[e.from] && match[e.to]);
-    line.classList.toggle("dim", !keep);
-    label.classList.toggle("dim", !keep);
+    const keep = !active || (match[e.from] && match[e.to]);
+    line.classList.toggle("dim", active && !keep);
+    label.classList.toggle("dim", active && !keep);
+    line.classList.toggle("hidden", hiding && !keep);
+    label.classList.toggle("hidden", hiding && !keep);
+  });
+  countsEl.textContent = active ? matched + " of " + DATA.nodes.length + " nodes match" : baseCounts;
+  if (!active) focusNode(null);
+  setParam("q", filterInput.value.trim());
+  setParam("chips", [...activeChips].join(","));
+}
+filterInput.addEventListener("input", applyFilter);
+hideBox.addEventListener("change", applyFilter);
+document.querySelectorAll(".chip").forEach(chip => {
+  chip.addEventListener("click", () => {
+    const key = chip.dataset.chip;
+    if (activeChips.has(key)) activeChips.delete(key);
+    else activeChips.add(key);
+    chip.classList.toggle("on", activeChips.has(key));
+    chip.setAttribute("aria-pressed", String(activeChips.has(key)));
+    applyFilter();
   });
 });
+function clearFilter() {
+  filterInput.value = "";
+  activeChips.clear();
+  document.querySelectorAll(".chip").forEach(c => {
+    c.classList.remove("on");
+    c.setAttribute("aria-pressed", "false");
+  });
+  applyFilter();
+}
+
+// --- jump-to picker ---
+const jumpInput = document.getElementById("jump");
+const jumpList = document.getElementById("jump-list");
+DATA.nodes.forEach(n => {
+  const o = document.createElement("option");
+  o.value = n.id;
+  o.label = [n.title, n.chapter].filter(Boolean).join(" · ");
+  jumpList.appendChild(o);
+});
+function jumpTo() {
+  const q = jumpInput.value.trim().toLowerCase();
+  if (!q) return;
+  const n = DATA.nodes.find(x => x.id.toLowerCase() === q)
+    || DATA.nodes.find(x => x.id.toLowerCase().includes(q))
+    || DATA.nodes.find(x => [x.title, x.chapter].filter(Boolean).join(" ").toLowerCase().includes(q));
+  if (!n) return;
+  jumpInput.value = n.id;
+  centreOn(n);
+  select(n);
+  if (nodeEls[n.id]) nodeEls[n.id].g.focus({ preventScroll: true });
+}
+jumpInput.addEventListener("change", jumpTo);
+jumpInput.addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); jumpTo(); }
+});
+
+// --- keyboard shortcuts ---
+window.addEventListener("keydown", e => {
+  const tag = (e.target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") {
+    if (e.key === "Escape" && e.target === filterInput) {
+      clearFilter();
+      filterInput.blur();
+    }
+    return;
+  }
+  if (e.key === "+" || e.key === "=") zoomCentre(1.25);
+  else if (e.key === "-") zoomCentre(0.8);
+  else if (e.key === "f" || e.key === "0") fitView();
+  else if (e.key === "/") { e.preventDefault(); filterInput.focus(); }
+  else if (e.key === "Escape") {
+    if (filterInput.value.trim() || activeChips.size) clearFilter();
+    else select(null);
+  } else if (e.key.startsWith("Arrow")) {
+    e.preventDefault();
+    const step = e.shiftKey ? 180 : 70;
+    if (e.key === "ArrowLeft") tx += step;
+    else if (e.key === "ArrowRight") tx -= step;
+    else if (e.key === "ArrowUp") ty += step;
+    else if (e.key === "ArrowDown") ty -= step;
+    apply();
+  }
+});
+
+// --- theme toggle (shared key with the report page) ---
+const root = document.documentElement;
+const themeBtn = document.getElementById("theme-toggle");
+function syncThemeBtn() {
+  themeBtn.textContent = root.dataset.theme === "light" ? "Dark" : "Light";
+}
+themeBtn.addEventListener("click", () => {
+  const next = root.dataset.theme === "light" ? "dark" : "light";
+  root.dataset.theme = next;
+  try { localStorage.setItem("vn-tools-theme", next); } catch (e) {}
+  syncThemeBtn();
+});
+syncThemeBtn();
+
+// --- deep links: ?q= filter, ?chips= quick filters, ?node= selection ---
+const params = new URLSearchParams(location.search);
+const initialQ = params.get("q");
+if (initialQ) filterInput.value = initialQ;
+const initialChips = (params.get("chips") || "").split(",").filter(Boolean);
+initialChips.forEach(key => {
+  if (!["warn", "end", "unreachable"].includes(key)) return;
+  activeChips.add(key);
+  const chip = document.querySelector('.chip[data-chip="' + key + '"]');
+  if (chip) { chip.classList.add("on"); chip.setAttribute("aria-pressed", "true"); }
+});
+if (initialQ || activeChips.size) applyFilter();
+const wanted = params.get("node");
+if (wanted && byId[wanted]) {
+  const n = byId[wanted];
+  centreOn(n);
+  select(n);
+}
 </script>
 </body>
 </html>
@@ -857,14 +1233,15 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
 
     edges = _graph_edges(parts)
     badges = _record_nodes(parts, records)
+    unreachable_ids = {node.pathname for node in unreachable_nodes(parts)}
 
     nodes: list[dict[str, Any]] = []
     for name, node in sorted(parts.items()):
-        excerpt = (
-            [f"{line_no}: {text}" for line_no, text in node.variants[0].src[:5]]
-            if node.variants
-            else []
-        )
+        excerpts = [
+            [f"{line_no}: {text}" for line_no, text in variant.src[:20]]
+            for variant in node.variants
+        ]
+        excerpt = excerpts[0] if excerpts else []
         spends: list[str] = []
         for variant in node.variants:
             for _, line_text in variant.src:
@@ -949,7 +1326,9 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                 "spends": spends,
                 "sets": sorted(sets_all),
                 "reads": sorted(reads_all),
+                "unreachable": name in unreachable_ids,
                 "excerpt": excerpt,
+                "excerpts": excerpts,
                 "records": badges.get(name, []),
             }
         )
@@ -970,29 +1349,544 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                         "start": False,
                         "end": False,
                         "missing": True,
+                        "unreachable": False,
                         "excerpt": ["linked but not found in the story"],
+                        "excerpts": [],
                         "records": badges.get(missing, []),
                     }
                 )
+    if any(style == "return" for _, _, _, style in edges):
+        nodes.append(
+            {
+                "id": RETURN_NODE,
+                "file": "",
+                "line": 0,
+                "start": False,
+                "end": False,
+                "return": True,
+                "title": "return to caller",
+                "chapter": "",
+                "pov": "",
+                "choices": [],
+                "spends": [],
+                "sets": [],
+                "reads": [],
+                "unreachable": False,
+                "excerpt": [
+                    "synthetic node: the return choice pops back to the caller"
+                ],
+                "excerpts": [],
+                "records": badges.get(RETURN_NODE, []),
+            }
+        )
 
     payload = {
         "nodes": nodes,
         "edges": [
             {"from": source, "to": target, "label": label, "style": style}
             for source, target, label, style in edges
-            if style != "return"
         ],
         "badges": sum(len(hit) for hit in badges.values()),
     }
-    # `<` never survives into the script: a stray </script> in prose
-    # must not end the page early
-    encoded = dumps(payload).replace("<", "\\u003c")
+    # `<` never survives into the script (a stray </script> in prose must
+    # not end the page early); `};` is split so scripts that find the inline
+    # data with a non-greedy regex still match the whole object
+    encoded = dumps(payload).replace("<", "\\u003c").replace("};", "}\\u003b")
     document = GRAPH_TEMPLATE.replace("__DATA__", encoded).replace(
         "__GENERATED__", time.strftime("%Y-%m-%d %H:%M:%S")
     )
     graph_path = OUT_DIR / "graph.html"
     graph_path.write_text(document)
     return graph_path
+
+
+REPORT_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vn-template story report</title>
+<script>
+// theme: dark by default, shared with the graph page
+(function () {
+  try {
+    var t = localStorage.getItem("vn-tools-theme");
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  } catch (e) {}
+})();
+</script>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f1117; --bg-2: #131722; --panel: #151925; --panel-2: #1b2131;
+    --card: #141824;
+    --border: #2a3145; --border-soft: #20263a;
+    --fg: #e6e9f2; --fg-2: #bfc7dc; --muted: #8b94a9;
+    --accent: #b7a6ff; --accent-soft: rgba(183, 166, 255, .16);
+    --ok: #3fb68b; --bad: #e5534b; --warn: #d29922; --info: #6f8cff;
+    --row-even: #171b28; --row-hover: #1f2536;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f7f8fa; --bg-2: #eef1f6; --panel: #ffffff; --panel-2: #f0f3f8;
+    --card: #ffffff;
+    --border: #d3d9e4; --border-soft: #e4e8f0;
+    --fg: #1c2733; --fg-2: #3a4a5e; --muted: #637083;
+    --accent: #5a45c2; --accent-soft: rgba(90, 69, 194, .10);
+    --ok: #27803a; --bad: #c0392b; --warn: #a86400; --info: #2563eb;
+    --row-even: #ffffff; --row-hover: #eef2f8;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body { font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+         margin: 0 auto; max-width: 78rem; padding: 0 1.2rem 3rem;
+         color: var(--fg); background: var(--bg); }
+  ::selection { background: var(--accent); color: #fff; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .masthead { display: flex; align-items: center; justify-content: space-between;
+              gap: .8rem; flex-wrap: wrap; padding: 1.5rem 0 .8rem; }
+  .masthead h1 { font-size: 1.7rem; letter-spacing: .01em; margin: 0; }
+  .masthead .meta { margin: .2rem 0 0; }
+  .mast-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+  .btn-link { display: inline-block; padding: .32rem .7rem; border: 1px solid var(--border);
+              border-radius: 6px; background: var(--panel-2); color: var(--fg-2);
+              font-size: 13px; text-decoration: none; }
+  .btn-link:hover { border-color: var(--accent); color: var(--fg); text-decoration: none; }
+  .topbar-shell { position: sticky; top: 0; z-index: 5; margin: 0 -1.2rem;
+                  padding: .5rem 1.2rem .45rem; border-bottom: 1px solid var(--border);
+                  background: var(--bg);
+                  background: color-mix(in srgb, var(--bg) 94%, transparent);
+                  backdrop-filter: blur(8px); }
+  .report-tools { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  .report-tools input { padding: .42rem .7rem; border: 1px solid var(--border); border-radius: 6px;
+                        background: var(--bg-2); color: var(--fg); font: inherit;
+                        font-size: 14px; min-width: 16rem; }
+  .report-tools input::placeholder { color: var(--muted); }
+  .report-tools button, .mast-actions button { padding: .4rem .75rem; border: 1px solid var(--border);
+                        border-radius: 6px; background: var(--panel-2); color: var(--fg-2);
+                        cursor: pointer; font: inherit; font-size: 13px; }
+  .report-tools button:hover, .mast-actions button:hover { border-color: var(--accent); color: var(--fg); }
+  .report-tools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
+                                              background: var(--accent-soft); }
+  .report-tools .hint { margin-left: auto; font-size: 12.5px; }
+  #filter-count { font-size: 12.5px; color: var(--accent); }
+  .report-nav { display: flex; flex-wrap: wrap; gap: .15rem .4rem; margin-top: .4rem;
+                padding-top: .35rem; border-top: 1px solid var(--border-soft);
+                font-size: 12.5px; max-height: 4.5rem; overflow-y: auto; }
+  .report-nav a { color: var(--fg-2); text-decoration: none; padding: .12rem .4rem;
+                  border-radius: 4px; white-space: nowrap; }
+  .report-nav a:hover { background: var(--panel-2); color: var(--fg); }
+  .report-nav a.active { color: var(--accent); background: var(--accent-soft); }
+  h2 { margin-top: 2.4rem; border-bottom: 1px solid var(--border); padding-bottom: .35rem;
+       font-size: 1.2rem; color: var(--fg); scroll-margin-top: 8.5rem;
+       display: flex; align-items: center; gap: .4rem; }
+  h3 { color: var(--fg-2); margin-top: 1.4rem; font-size: .98rem; }
+  a { color: var(--accent); }
+  .anchor { color: var(--muted); text-decoration: none; font-size: .8em; opacity: 0;
+            padding: 0 .15rem; border-radius: 3px; }
+  h2:hover .anchor, .anchor:focus-visible, .findings li:hover .anchor { opacity: 1; }
+  .anchor:hover { color: var(--accent); }
+  .node-link { text-decoration: none; border-bottom: 1px dotted var(--accent); }
+  .node-link:hover { border-bottom-style: solid; }
+  .verdict { font-size: 15px; font-weight: 600; color: var(--fg);
+             background: linear-gradient(90deg, var(--panel-2), var(--card));
+             border: 1px solid var(--border); border-left: 4px solid var(--accent);
+             border-radius: 8px; padding: .8rem 1rem; }
+  .table-wrap { border: 1px solid var(--border); border-radius: 8px; overflow: auto;
+                max-height: 75vh; margin: .6rem 0 1.2rem; background: var(--card); }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  th, td { border-bottom: 1px solid var(--border-soft); padding: .45rem .7rem;
+           text-align: left; vertical-align: top; }
+  th { position: sticky; top: 0; z-index: 1; background: var(--panel-2);
+       color: var(--muted); text-transform: uppercase; font-size: 11px;
+       letter-spacing: .08em; white-space: nowrap; }
+  tbody tr:nth-child(even) { background: var(--row-even); }
+  tbody tr:hover { background: var(--row-hover); }
+  .muted { color: var(--muted); font-style: italic; }
+  .statcards { display: flex; gap: .7rem; flex-wrap: wrap; margin: .8rem 0 1.2rem; }
+  .statcard { background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+              padding: .7rem 1rem; min-width: 9rem; }
+  .statcard b { display: block; font-size: 1.5rem; color: var(--accent); line-height: 1.2; }
+  .statcard span { color: var(--muted); font-size: .78rem; text-transform: uppercase;
+                   letter-spacing: .06em; }
+  .dist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+               gap: .8rem; margin: .8rem 0 1.2rem; }
+  .dist-card { background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+               padding: .8rem 1rem; }
+  .dist-card h3 { margin: 0 0 .55rem; font-size: 11.5px; text-transform: uppercase;
+                  letter-spacing: .07em; color: var(--muted); }
+  .stackbar { display: flex; height: 1.1rem; border-radius: 99px; overflow: hidden;
+              background: var(--panel-2); border: 1px solid var(--border-soft); }
+  .stackbar i { display: block; height: 100%; min-width: 2px; }
+  .dist-legend { display: flex; flex-wrap: wrap; gap: .25rem .8rem; font-size: 12.5px;
+                 margin-top: .5rem; color: var(--fg-2); }
+  .dist-legend b { display: inline-block; width: .65rem; height: .65rem; border-radius: 2px;
+                   margin-right: .35rem; }
+  .minibar { display: flex; align-items: center; gap: .5rem; margin: .22rem 0;
+             font-size: 12.5px; }
+  .minibar-label { width: 4.5rem; text-align: right; color: var(--muted);
+                   font-variant-numeric: tabular-nums; }
+  .minibar-track { flex: 1; height: .5rem; background: var(--panel-2);
+                   border-radius: 99px; overflow: hidden; }
+  .minibar-track i { display: block; height: 100%; background: var(--accent);
+                     border-radius: 99px; }
+  .minibar-val { width: 5.5rem; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+  .findings { list-style: none; padding: 0; margin: .6rem 0 1.2rem; }
+  .findings li { margin: .45rem 0; padding: .55rem .9rem; border-radius: 6px;
+                 border-left: 4px solid var(--border); background: var(--card); font-size: 14px; }
+  .findings li.f-bad { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--card)); }
+  .findings li.f-warn { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--card)); }
+  .findings li.f-ok { border-left-color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--card)); }
+  .sharebar { position: relative; display: inline-block; width: 5.5rem; height: .5rem;
+              background: var(--border); border-radius: 99px; vertical-align: middle;
+              margin: 0 .35rem; }
+  .sharebar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent);
+                border-radius: 99px; }
+  .rangebar { position: relative; display: inline-block; width: 8.5rem; height: .55rem;
+              background: var(--border); border-radius: 99px; vertical-align: middle;
+              margin: 0 .3rem; }
+  .rangebar i { position: absolute; top: 0; bottom: 0; background: var(--ok); border-radius: 99px; }
+  .rangebar::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px;
+                     width: 1px; background: var(--muted); }
+  .axisline { white-space: nowrap; font-size: 12.5px; color: var(--fg-2); }
+  .nodecard { background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+              margin: .7rem 0; padding: .55rem .9rem; scroll-margin-top: 8.5rem; }
+  .nodecard summary { cursor: pointer; color: var(--fg-2); }
+  .nodecard summary:hover { color: var(--fg); }
+  .nodecard[open] { border-color: var(--border); }
+  .entity { margin: .7rem 0; padding-top: .6rem; border-top: 1px solid var(--border-soft); }
+  .entity-head { font-weight: 600; color: var(--fg-2); margin-bottom: .35rem; }
+  .shareline { display: flex; align-items: center; gap: .45rem; margin: .22rem 0; }
+  .share-name { min-width: 10rem; }
+  .static-line { display: none; margin: .6rem 0 0; padding: .45rem .6rem; border-radius: 6px;
+                 background: var(--panel-2); color: var(--muted); font-size: 12.5px; }
+  .static-tag { text-transform: uppercase; font-size: 10.5px; letter-spacing: .07em;
+                color: var(--fg-2); margin-right: .35rem; }
+  body.show-static .static-line,
+  .nodecard.all-static .static-line,
+  .nodecard.filter-hit .static-line { display: block; }
+  .filter-hidden { display: none !important; }
+  th[data-sortable] { cursor: pointer; user-select: none; }
+  th[data-sortable]:hover { color: var(--fg); }
+  th[data-dir="asc"]::after { content: " \25B2"; color: var(--accent); }
+  th[data-dir="desc"]::after { content: " \25BC"; color: var(--accent); }
+  body.ratio-mode .raw-count { display: none; }
+  body:not(.ratio-mode) .ratio-only { display: none; }
+  tr.row-bad { background: color-mix(in srgb, var(--bad) 12%, var(--card)) !important; }
+  tr.row-good { background: color-mix(in srgb, var(--ok) 12%, var(--card)) !important; }
+  .target-hit { outline: 2px solid var(--accent); outline-offset: 2px;
+                background: var(--accent-soft); }
+  footer { margin-top: 3rem; color: var(--muted); font-size: 13px;
+           border-top: 1px solid var(--border); padding-top: .8rem; }
+  @media print {
+    html, html[data-theme], html[data-theme="light"] {
+      color-scheme: light; --bg: #fff; --panel: #fff; --panel-2: #f3f4f6;
+      --card: #fff; --border: #bbb; --border-soft: #ddd; --fg: #111;
+      --fg-2: #333; --muted: #555; --accent: #4b3bb0; --row-even: #fff;
+      --row-hover: #fff;
+    }
+    body { max-width: none; padding: 0; background: #fff; color: #111; }
+    .topbar-shell, .mast-actions, #report-nav { display: none !important; }
+    .table-wrap { max-height: none; overflow: visible; border-color: #bbb; }
+    th { position: static; }
+    a { color: inherit; text-decoration: none; }
+    .report-section { break-inside: avoid; }
+    .anchor { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div>
+    <h1>Story report</h1>
+    <p class="muted meta">generated __GENERATED__ &middot; __META__</p>
+  </div>
+  <div class="mast-actions">
+    <a class="btn-link" href="graph.html">Story graph &rarr;</a>
+    <button id="theme-toggle" type="button">Light</button>
+  </div>
+</header>
+<div class="topbar-shell">
+  <div class="report-tools" role="search">
+    <input id="report-filter" type="search" placeholder="Filter report&hellip;" autocomplete="off" aria-label="Filter report">
+    <span id="filter-count" aria-live="polite"></span>
+    <button id="ratio-toggle" type="button" aria-pressed="false">Show ratios instead of counts</button>
+    <button id="static-toggle" type="button" aria-pressed="false">Show static states</button>
+    <span class="muted hint">click a column heading to sort &middot; / to search</span>
+  </div>
+  <nav class="report-nav" id="report-nav" aria-label="Report sections"></nav>
+</div>
+<main id="report-main">
+__BODY__
+</main>
+<footer>vn-template compiler - design 4.2</footer>
+<script>
+(function () {
+  "use strict";
+  const params = new URLSearchParams(location.search);
+  const root = document.documentElement;
+  const main = document.getElementById("report-main");
+  const filter = document.getElementById("report-filter");
+  const filterCount = document.getElementById("filter-count");
+
+  // group each h2 with everything up to the next h2
+  main.querySelectorAll("h2").forEach(h => {
+    const slug = h.textContent.trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    h.id = slug;
+    const section = document.createElement("section");
+    section.className = "report-section";
+    section.dataset.section = slug;
+    h.parentNode.insertBefore(section, h);
+    section.appendChild(h);
+    let next = section.nextSibling;
+    while (next && !(next.nodeType === 1 && next.tagName === "H2")) {
+      const after = next.nextSibling;
+      section.appendChild(next);
+      next = after;
+    }
+  });
+  const sections = [...main.querySelectorAll(".report-section")];
+
+  // contents nav + section anchor links
+  const nav = document.getElementById("report-nav");
+  const navLinks = new Map();
+  main.querySelectorAll("h2").forEach(h => {
+    const text = h.textContent.trim();
+    h.dataset.title = text;
+    const a = document.createElement("a");
+    a.href = "#" + h.id;
+    a.textContent = text;
+    nav.appendChild(a);
+    navLinks.set(h.id, a);
+    const anchor = document.createElement("a");
+    anchor.className = "anchor";
+    anchor.href = "#" + h.id;
+    anchor.textContent = "#";
+    anchor.setAttribute("aria-label", "Link to section: " + text);
+    h.appendChild(anchor);
+  });
+  if ("IntersectionObserver" in window) {
+    const seen = new Map();
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(e => seen.set(e.target.dataset.section, e.isIntersecting));
+      const visible = sections.filter(s => seen.get(s.dataset.section));
+      navLinks.forEach((a, id) => a.classList.toggle("active", visible.length > 0 && visible[0].dataset.section === id));
+    }, { rootMargin: "-130px 0px -65% 0px", threshold: 0 });
+    sections.forEach(s => io.observe(s));
+  }
+
+  main.querySelectorAll("tbody tr").forEach(tr => {
+    const first = (tr.cells[0] && tr.cells[0].textContent || "").trim();
+    if (first.startsWith("stuck:") || first.includes("dead end")) tr.classList.add("row-bad");
+  });
+
+  // filter: tables, findings, statcards and node cards; hide empty sections
+  const filterSelector = "tbody tr, .findings li, details.nodecard, .statcard";
+  const allItems = [...main.querySelectorAll(filterSelector)];
+  function itemText(el) {
+    return (el.dataset.search || el.textContent || "").toLowerCase();
+  }
+  function syncFilterUrl() {
+    const url = new URL(location.href);
+    const val = filter.value.trim();
+    if (val) url.searchParams.set("q", val);
+    else url.searchParams.delete("q");
+    history.replaceState(null, "", url);
+  }
+  function applyFilter() {
+    const q = filter.value.trim().toLowerCase();
+    sections.forEach(sec => {
+      const heading = sec.querySelector("h2");
+      const headingText = heading ? (heading.dataset.title || heading.textContent) : "";
+      const headingMatch = !!q && headingText.toLowerCase().includes(q);
+      let any = false;
+      sec.querySelectorAll(filterSelector).forEach(el => {
+        const show = !q || headingMatch || itemText(el).includes(q);
+        el.classList.toggle("filter-hidden", !show);
+        if (show) {
+          any = true;
+          if (q && el.matches("details.nodecard")) {
+            el.classList.add("filter-hit");
+            if (!el.open) { el.dataset.autoOpen = "1"; el.open = true; }
+          }
+        } else if (el.matches("details.nodecard")) {
+          el.classList.remove("filter-hit");
+        }
+      });
+      const showSec = !q || headingMatch || any;
+      sec.classList.toggle("filter-hidden", !showSec);
+      sec.querySelectorAll(".table-wrap").forEach(wrap => {
+        const rows = [...wrap.querySelectorAll("tbody tr")];
+        const hasVisible = rows.some(r => !r.classList.contains("filter-hidden"));
+        wrap.classList.toggle("filter-hidden", !!q && !headingMatch && rows.length > 0 && !hasVisible);
+      });
+    });
+    if (!q) {
+      main.querySelectorAll("details.nodecard[data-auto-open]").forEach(el => {
+        el.open = false;
+        delete el.dataset.autoOpen;
+        el.classList.remove("filter-hit");
+      });
+    }
+    let hidden = 0;
+    allItems.forEach(el => {
+      if (el.classList.contains("filter-hidden") || el.closest(".report-section.filter-hidden")) hidden += 1;
+    });
+    filterCount.textContent = q ? hidden + " hidden" : "";
+    syncFilterUrl();
+  }
+  filter.addEventListener("input", applyFilter);
+
+  // count <-> ratio display, remembered
+  const ratioBtn = document.getElementById("ratio-toggle");
+  function setRatio(on) {
+    document.body.classList.toggle("ratio-mode", on);
+    ratioBtn.setAttribute("aria-pressed", String(on));
+    ratioBtn.textContent = on ? "Showing ratios \u00b7 click for counts" : "Show ratios instead of counts";
+  }
+  let savedRatio = false;
+  try { savedRatio = localStorage.getItem("vn-tools-report-ratio") === "1"; } catch (e) {}
+  setRatio(savedRatio);
+  ratioBtn.addEventListener("click", () => {
+    const on = !document.body.classList.contains("ratio-mode");
+    setRatio(on);
+    try { localStorage.setItem("vn-tools-report-ratio", on ? "1" : "0"); } catch (e) {}
+  });
+
+  // static states toggle
+  const staticBtn = document.getElementById("static-toggle");
+  const staticCount = main.querySelectorAll(".static-line").length;
+  function setStatic(on) {
+    document.body.classList.toggle("show-static", on);
+    staticBtn.setAttribute("aria-pressed", String(on));
+    staticBtn.textContent = (on ? "Hide" : "Show") + " static states (" + staticCount + ")";
+  }
+  if (staticCount === 0) {
+    staticBtn.hidden = true;
+  } else {
+    let savedStatic = false;
+    try { savedStatic = localStorage.getItem("vn-tools-report-static") === "1"; } catch (e) {}
+    setStatic(savedStatic);
+    staticBtn.addEventListener("click", () => {
+      const on = !document.body.classList.contains("show-static");
+      setStatic(on);
+      try { localStorage.setItem("vn-tools-report-static", on ? "1" : "0"); } catch (e) {}
+    });
+  }
+
+  // sortable column headers (numeric-aware), skipped on single-row tables
+  function sortTable(th) {
+    const table = th.closest("table");
+    const tbody = table.tBodies[0];
+    if (!tbody || tbody.rows.length < 2) return;
+    const idx = th.cellIndex;
+    const dir = th.dataset.dir === "asc" ? "desc" : "asc";
+    table.querySelectorAll("thead th").forEach(o => {
+      if (o !== th) { delete o.dataset.dir; o.setAttribute("aria-sort", "none"); }
+    });
+    th.dataset.dir = dir;
+    th.setAttribute("aria-sort", dir === "asc" ? "ascending" : "descending");
+    const num = s => {
+      const m = s.replace(/,/g, "").match(/-?\d+(\.\d+)?/);
+      return m ? parseFloat(m[0]) : NaN;
+    };
+    const rows = [...tbody.rows];
+    rows.sort((a, b) => {
+      const av = a.cells[idx] ? a.cells[idx].textContent : "";
+      const bv = b.cells[idx] ? b.cells[idx].textContent : "";
+      const an = num(av), bn = num(bv);
+      const cmp = !isNaN(an) && !isNaN(bn) ? an - bn
+        : av.localeCompare(bv, undefined, { numeric: true });
+      return dir === "asc" ? cmp : -cmp;
+    });
+    rows.forEach(r => tbody.appendChild(r));
+  }
+  main.querySelectorAll("table").forEach(table => {
+    const rows = table.tBodies[0] ? table.tBodies[0].rows.length : 0;
+    if (rows < 2) return;
+    table.querySelectorAll("thead th").forEach(th => {
+      th.dataset.sortable = "1";
+      th.title = "click to sort";
+      th.tabIndex = 0;
+      th.setAttribute("role", "button");
+      th.setAttribute("aria-sort", "none");
+      th.addEventListener("click", () => sortTable(th));
+      th.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sortTable(th); }
+      });
+    });
+  });
+
+  // theme toggle (shared key with the graph page)
+  const themeBtn = document.getElementById("theme-toggle");
+  function syncTheme() {
+    themeBtn.textContent = root.dataset.theme === "light" ? "Dark" : "Light";
+  }
+  themeBtn.addEventListener("click", () => {
+    const next = root.dataset.theme === "light" ? "dark" : "light";
+    root.dataset.theme = next;
+    try { localStorage.setItem("vn-tools-theme", next); } catch (e) {}
+    syncTheme();
+  });
+  syncTheme();
+
+  // print: open every details first, restore afterwards
+  let closedForPrint = [];
+  window.addEventListener("beforeprint", () => {
+    closedForPrint = [...document.querySelectorAll("details:not([open])")];
+    closedForPrint.forEach(d => { d.open = true; });
+  });
+  window.addEventListener("afterprint", () => {
+    closedForPrint.forEach(d => { d.open = false; });
+    closedForPrint = [];
+  });
+
+  // focus a node requested by the graph's "Report row" link
+  function focusNode() {
+    const wanted = params.get("node");
+    if (!wanted) return;
+    const nodes = [...document.querySelectorAll("[data-node]")];
+    const card = nodes.find(el => el.dataset.node === wanted && el.matches("details.nodecard"));
+    const target = card || nodes.find(el => el.dataset.node === wanted);
+    if (!target) return;
+    if (target.tagName === "DETAILS") target.open = true;
+    target.classList.remove("filter-hidden");
+    const sec = target.closest(".report-section");
+    if (sec) sec.classList.remove("filter-hidden");
+    const wrap = target.closest(".table-wrap");
+    if (wrap) wrap.classList.remove("filter-hidden");
+    const hit = target.closest("tr") || target;
+    hit.classList.add("target-hit");
+    hit.scrollIntoView({ block: "center" });
+  }
+
+  // keyboard: "/" focuses the filter, Escape clears it
+  window.addEventListener("keydown", e => {
+    const tag = (e.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      if (e.key === "Escape" && e.target === filter) {
+        filter.value = "";
+        applyFilter();
+        filter.blur();
+      }
+      return;
+    }
+    if (e.key === "/") { e.preventDefault(); filter.focus(); }
+  });
+
+  const initialQ = params.get("q");
+  if (initialQ) {
+    filter.value = initialQ;
+    applyFilter();
+  }
+  focusNode();
+})();
+</script>
+</body>
+</html>
+"""
 
 
 # ---------------------------------------------------------------------------
@@ -1040,15 +1934,22 @@ def _table(headers: list[str], rows: list) -> str:
     head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
 
     def cell_html(cell):
-        if isinstance(cell, tuple) and len(cell) == 2 and cell[0] == "html":
-            return cell[1]
+        if isinstance(cell, tuple) and len(cell) == 2:
+            if cell[0] == "html":
+                return cell[1]
+            if cell[0] == "node":
+                return _node_link(str(cell[1]))
         return html.escape(str(cell))
 
     body = "".join(
         "<tr>" + "".join(f"<td>{cell_html(cell)}</td>" for cell in row) + "</tr>"
         for row in rows
     )
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+    return (
+        '<div class="table-wrap">'
+        f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+        "</div>"
+    )
 
 
 def _share_bar(pct: float) -> str:
@@ -1069,6 +1970,91 @@ def _range_bar(lo: float, hi: float) -> str:
         f"{left:.0f}%;width:{width:.0f}%"
         '"></i></span>'
     )
+
+
+def _node_link(node_id: str) -> str:
+    """a node id that opens the graph on that node"""
+    return (
+        f'<a class="node-link" data-node="{html.escape(node_id)}" '
+        f'href="graph.html?node={quote(node_id, safe="")}" '
+        f'target="_blank" rel="noopener">{html.escape(node_id)}</a>'
+    )
+
+
+def _entity_card(title, counts, axes, total) -> tuple[str, str | None]:
+    """(varying card html, static one-line summary) for one mood/rel entity"""
+    axis_ranges = sorted((axis, lo, hi) for axis, (lo, hi) in axes.items())
+    varying = len(counts) > 1 or any(hi - lo >= 0.01 for _, lo, hi in axis_ranges)
+    top_name, top_n = counts.most_common(1)[0] if counts else ("-", 0)
+    if not varying:
+        line = f"{title}: {top_name.replace('_', ' ')} {top_n / total:.0%}"
+        if axis_ranges:
+            line += (
+                " ("
+                + ", ".join(
+                    f"{axis} {lo:.1f}..{hi:.1f}" for axis, lo, hi in axis_ranges
+                )
+                + ")"
+            )
+        return "", line
+    parts = [f'<div class="entity"><div class="entity-head">{html.escape(title)}</div>']
+    for name, n in counts.most_common(3):
+        human = name.replace("_", " ")
+        parts.append(
+            f'<div class="shareline"><span class="share-name">{html.escape(human)}</span>'
+            f"{_share_bar(n / total)}<span>{n / total:.0%}</span>"
+            f"<span class='raw-count'>(x{n})</span></div>"
+        )
+    for axis, lo, hi in axis_ranges:
+        parts.append(
+            f'<div class="axisline">{html.escape(axis)} '
+            f"{_range_bar(lo, hi)} {lo:.1f}..{hi:.1f}</div>"
+        )
+    parts.append("</div>")
+    return "".join(parts), None
+
+
+def _state_body(entry: dict[str, Any], total: int) -> tuple[str, bool]:
+    """(card body html, has varying entities): static entities collapse to one line"""
+    varying: list[str] = []
+    static: list[str] = []
+    for group, axes_group in (
+        ("mood", entry["mood_axes"]),
+        ("rel", entry["rel_axes"]),
+    ):
+        for name, counts in sorted(entry[group].items()):
+            card, line = _entity_card(name, counts, axes_group.get(name, {}), total)
+            if card:
+                varying.append(card)
+            if line:
+                static.append(line)
+    body = "".join(varying)
+    if static:
+        body += (
+            '<div class="static-line" data-static="1">'
+            f'<span class="static-tag">static</span> {html.escape("; ".join(static))}'
+            "</div>"
+        )
+    return body, bool(varying)
+
+
+def _length_bins(lengths: Counter[int]) -> list[tuple[str, int]]:
+    """walk-length histogram rows, grouped into at most ten ranges"""
+    if not lengths:
+        return []
+    keys = sorted(lengths)
+    lo, hi = keys[0], keys[-1]
+    if hi - lo <= 11:
+        return [(str(k), lengths[k]) for k in keys]
+    span = (hi - lo + 1) / 10
+    bins: list[tuple[str, int]] = []
+    for i in range(10):
+        start = lo + int(i * span)
+        end = hi if i == 9 else lo + int((i + 1) * span) - 1
+        count = sum(c for k, c in lengths.items() if start <= k <= end)
+        if count:
+            bins.append((f"{start}-{end}", count))
+    return bins
 
 
 def write_report(
@@ -1099,12 +2085,13 @@ def write_report(
     warn_hits = sum(1 for record in records if record["severity"] == "warning")
     dead = sum(stuck.values())
     done = sum(endings.values())
+    capped = sum(capped_at.values())
     verdict = (
         f"{total_checks - failing}/{total_checks} checks pass - "
         f"{failing} failing ({warn_hits} warning hits, "
         f"{len(records) - warn_hits} error hits); "
         f"{walks} walks: {done} reached an ending ({len(endings)} distinct), "
-        f"{dead} hit a dead end, {sum(capped_at.values())} capped"
+        f"{dead} hit a dead end, {capped} capped"
     )
     sections.append(f'<p class="verdict">{html.escape(verdict)}</p>')
 
@@ -1249,21 +2236,28 @@ def write_report(
     else:
         _findings.append(f"every choice was picked at least once in {walks} sim walks")
     if _findings:
-        sections.append("<h2>Findings</h2>")
-        sections.append(
-            '<ul class="findings">'
-            + "".join(
-                f'<li class="f-bad">{html.escape(f)}</li>'
-                if ("never read" in f or "missing link" in f)
-                else f'<li class="f-warn">{html.escape(f)}</li>'
-                if ("converged" in f or "token" in f or "never moves" in f)
-                else f'<li class="f-ok">{html.escape(f)}</li>'
-                if "every choice" in f
-                else f"<li>{html.escape(f)}</li>"
-                for f in _findings
+        finding_items = []
+        for _idx, _finding in enumerate(_findings, 1):
+            _cls = (
+                "f-bad"
+                if ("never read" in _finding or "missing link" in _finding)
+                else "f-warn"
+                if (
+                    "converged" in _finding
+                    or "token" in _finding
+                    or "never moves" in _finding
+                )
+                else "f-ok"
+                if "every choice" in _finding
+                else ""
             )
-            + "</ul>"
-        )
+            finding_items.append(
+                f'<li id="finding-{_idx}" class="{_cls}">{html.escape(_finding)}'
+                f'<a class="anchor" href="#finding-{_idx}" '
+                f'aria-label="Link to finding {_idx}">#</a></li>'
+            )
+        sections.append("<h2>Findings</h2>")
+        sections.append('<ul class="findings">' + "".join(finding_items) + "</ul>")
     sections.append("<h2>Author summary</h2>")
     sections.append(
         '<div class="statcards">'
@@ -1278,6 +2272,65 @@ def write_report(
         + "</b><span>POV split</span></div>"
         "</div>"
     )
+
+    # -- distribution strip: where walks end and how long they run ---------
+    walk_lengths: Counter[int] = result.get("walk_lengths") or Counter(
+        {len(path): 1 for path in routes.values()}
+    )
+    palette = ["#b7a6ff", "#6ee7c8", "#f6a96b", "#7fb7ff", "#f58bb0", "#c7e36b"]
+    known_nodes = set(parts)
+    stack_segs: list[str] = []
+    legend_bits: list[str] = []
+    for _i, (_end, _count) in enumerate(endings.most_common()):
+        _color = palette[_i % len(palette)]
+        _pct = _count / walks * 100 if walks else 0
+        stack_segs.append(
+            f'<i style="width:{_pct:.1f}%;background:{_color}" '
+            f'title="{html.escape(_end)}: {_count} ({_pct:.1f}%)"></i>'
+        )
+        _label = _node_link(_end) if _end in known_nodes else html.escape(_end)
+        legend_bits.append(
+            f'<span><b style="background:{_color}"></b>{_label} '
+            f'<span class="muted">{_count} ({_pct:.0f}%)</span></span>'
+        )
+    if dead:
+        _pct = dead / walks * 100 if walks else 0
+        stack_segs.append(
+            f'<i style="width:{_pct:.1f}%;background:var(--bad)" '
+            f'title="dead end: {dead} ({_pct:.1f}%)"></i>'
+        )
+        legend_bits.append(
+            f'<span><b style="background:var(--bad)"></b>dead end '
+            f'<span class="muted">{dead} ({_pct:.0f}%)</span></span>'
+        )
+    if capped:
+        _pct = capped / walks * 100 if walks else 0
+        stack_segs.append(
+            f'<i style="width:{_pct:.1f}%;background:var(--warn)" '
+            f'title="capped: {capped} ({_pct:.1f}%)"></i>'
+        )
+        legend_bits.append(
+            f'<span><b style="background:var(--warn)"></b>capped '
+            f'<span class="muted">{capped} ({_pct:.0f}%)</span></span>'
+        )
+    if walks and walk_lengths:
+        _len_rows = _length_bins(walk_lengths)
+        _len_html = "".join(
+            f'<div class="minibar"><span class="minibar-label">{html.escape(_lab)}</span>'
+            f'<span class="minibar-track"><i style="width:{_cnt / walks * 100:.1f}%">'
+            f'</i></span><span class="minibar-val">{_cnt} ({_cnt / walks:.0%})</span></div>'
+            for _lab, _cnt in _len_rows
+        )
+        sections.append(
+            '<div class="dist-grid">'
+            '<div class="dist-card"><h3>Where walks end</h3>'
+            f'<div class="stackbar" role="img" aria-label="Ending distribution">'
+            f"{''.join(stack_segs)}</div>"
+            f'<div class="dist-legend">{"".join(legend_bits)}</div></div>'
+            '<div class="dist-card"><h3>Walk length (nodes visited)</h3>'
+            f'<div class="minibars">{_len_html}</div></div>'
+            "</div>"
+        )
     if _pending:
         sections.append(
             _table(
@@ -1317,7 +2370,7 @@ def write_report(
 
     # -- simulation --------------------------------------------------------
     sim_rows = [
-        [node_id, count, f"{count / walks:.1%}"]
+        [("node", node_id), count, f"{count / walks:.1%}"]
         for node_id, count in endings.most_common()
     ]
     sections.append(f"<h2>Simulation ({walks} walks)</h2>")
@@ -1326,7 +2379,9 @@ def write_report(
         detail_rows = []
         for node_id, count in stuck.most_common():
             cause, pick, tail = stuck_detail.get(node_id, ("", None, []))
-            detail_rows.append([node_id, count, cause, pick or "-", " -> ".join(tail)])
+            detail_rows.append(
+                [("node", node_id), count, cause, pick or "-", " -> ".join(tail)]
+            )
         sections.append(
             "<h3>Dead-end walks</h3>"
             + _table(
@@ -1339,7 +2394,10 @@ def write_report(
             "<h3>Capped walks</h3>"
             + _table(
                 ["node", "walks"],
-                [[node_id, count] for node_id, count in capped_at.most_common()],
+                [
+                    [("node", node_id), count]
+                    for node_id, count in capped_at.most_common()
+                ],
             )
         )
     funnels = [
@@ -1357,7 +2415,7 @@ def write_report(
             + _table(
                 ["node", "kind", "walks", "share"],
                 [
-                    [node_id, kind, count, f"{count / walks:.1%}"]
+                    [("node", node_id), kind, count, f"{count / walks:.1%}"]
                     for node_id, count, kind in funnels
                 ],
             )
@@ -1379,7 +2437,7 @@ def write_report(
         else:
             verdict = f"reachable, rare in {walks} walks"
             static = "reachable"
-        reach_rows.append([node_id, static, 0, verdict])
+        reach_rows.append([("node", node_id), static, 0, verdict])
     sections.append(_table(["node", "static", "walks", "verdict"], reach_rows))
 
     # -- ending difficulty: how far each ending sits from a start ----------
@@ -1392,7 +2450,7 @@ def write_report(
         count = endings.get(node_id, 0)
         diff_rows.append(
             [
-                node_id,
+                ("node", node_id),
                 "unreachable" if distance is None else distance,
                 count,
                 f"{count / walks:.1%}",
@@ -1419,7 +2477,7 @@ def write_report(
             ["node", "choice", "picks"],
             [
                 [
-                    node_id,
+                    ("node", node_id),
                     label,
                     (
                         "html",
@@ -1504,24 +2562,6 @@ def write_report(
         sections.append(_table(["where", "condition", "reason"], lock_rows))
 
     # -- state at nodes + never-picked choices (sim first arrivals) ----------
-    def _entity_card(title, counts, axes, total):
-        parts = [
-            f'<div class="entity"><div class="entity-head">{html.escape(title)}</div>'
-        ]
-        for name, n in counts.most_common(3):
-            human = name.replace("_", " ")
-            parts.append(
-                f'<div class="shareline"><span class="share-name">{html.escape(human)}</span>'
-                f"{_share_bar(n / total)}<span>{n / total:.0%}</span>"
-                f"<span class='raw-count'>(x{n})</span></div>"
-            )
-        for axis, (lo, hi) in sorted(axes.items()):
-            parts.append(
-                f'<div class="axisline">{axis} {_range_bar(lo, hi)} {lo:.1f}..{hi:.1f}</div>'
-            )
-        parts.append("</div>")
-        return "".join(parts)
-
     node_states = result.get("node_states") or {}
     if node_states:
         cards = []
@@ -1535,19 +2575,12 @@ def write_report(
             for pair, counts in sorted(entry["rel"].items()):
                 top, n = counts.most_common(1)[0]
                 tops.append(f"{pair}: {top.replace('_', ' ')} {n / total:.0%}")
-            body_html = "".join(
-                [
-                    _entity_card(char, counts, entry["mood_axes"].get(char, {}), total)
-                    for char, counts in sorted(entry["mood"].items())
-                ]
-                + [
-                    _entity_card(pair, counts, entry["rel_axes"].get(pair, {}), total)
-                    for pair, counts in sorted(entry["rel"].items())
-                ]
-            )
+            body_html, has_varying = _state_body(entry, total)
+            static_cls = "" if has_varying else " all-static"
             cards.append(
-                f'<details class="nodecard"{" open" if idx == 0 else ""}>'
-                f"<summary><b>{html.escape(node_id)}</b> \u00b7 {entry['walks']} arrivals"
+                f'<details class="nodecard{static_cls}" data-node="{html.escape(node_id)}"'
+                f"{' open' if idx == 0 else ''}>"
+                f"<summary><b>{_node_link(node_id)}</b> \u00b7 {entry['walks']} arrivals"
                 f" \u00b7 {' \u00b7 '.join(html.escape(x) for x in tops)}</summary>"
                 f"{body_html}</details>"
             )
@@ -1557,7 +2590,7 @@ def write_report(
     picked = set(heat)
     never_rows = [
         [
-            node_id,
+            ("node", node_id),
             choice.label,
             _cond_source(choice.cond) if getattr(choice, "cond", None) else "-",
             getattr(choice, "lock", None) or "-",
@@ -1587,7 +2620,14 @@ def write_report(
         ach_rows = [
             [
                 aid,
-                ", ".join(sorted(set(grant_sites.get(aid, [])))) or "-",
+                (
+                    "html",
+                    ", ".join(
+                        _node_link(site)
+                        for site in sorted(set(grant_sites.get(aid, [])))
+                    )
+                    or "-",
+                ),
                 f"{entry['walks']}/{walks} ({entry['walks'] / walks:.0%})"
                 if walks
                 else str(entry["walks"]),
@@ -1611,7 +2651,14 @@ def write_report(
         thr_rows = [
             [
                 name,
-                ", ".join(sorted(set(open_sites.get(name, [])))) or "-",
+                (
+                    "html",
+                    ", ".join(
+                        _node_link(site)
+                        for site in sorted(set(open_sites.get(name, [])))
+                    )
+                    or "-",
+                ),
                 f"{entry['walks']}/{walks} ({entry['walks'] / walks:.0%})"
                 if walks
                 else str(entry["walks"]),
@@ -1644,19 +2691,14 @@ def write_report(
             for pair, counts in sorted(entry["rel"].items()):
                 top, n = counts.most_common(1)[0]
                 tops.append(f"{pair}: {top.replace('_', ' ')} {n / total:.0%}")
-            body_html = "".join(
-                [
-                    _entity_card(char, counts, entry["mood_axes"].get(char, {}), total)
-                    for char, counts in sorted(entry["mood"].items())
-                ]
-                + [
-                    _entity_card(pair, counts, entry["rel_axes"].get(pair, {}), total)
-                    for pair, counts in sorted(entry["rel"].items())
-                ]
-            )
+            body_html, has_varying = _state_body(entry, total)
+            static_cls = "" if has_varying else " all-static"
+            key_html = _node_link(key) if key in known_nodes else html.escape(key)
+            node_attr = f' data-node="{html.escape(key)}"' if key in known_nodes else ""
             outcome_cards.append(
-                f'<details class="nodecard"{" open" if idx == 0 else ""}>'
-                f"<summary><b>{html.escape(key)}</b> \u00b7 {entry['walks']} walks"
+                f'<details class="nodecard{static_cls}"{node_attr}'
+                f"{' open' if idx == 0 else ''}>"
+                f"<summary><b>{key_html}</b> \u00b7 {entry['walks']} walks"
                 f" \u00b7 {' \u00b7 '.join(html.escape(x) for x in tops)}</summary>"
                 f"{body_html}</details>"
             )
@@ -1677,157 +2719,16 @@ def write_report(
         )
 
     generated = time.strftime("%Y-%m-%d %H:%M:%S")
-    document = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>vn-template story report</title>
-<style>
-  :root {{ color-scheme: dark; }}
-  body {{ font: 15px/1.55 system-ui, sans-serif; margin: 0 auto; max-width: 72rem;
-         padding: 2rem 1.2rem 3rem; color: #e9ebf2; background: #101218; }}
-  ::selection {{ background: #6d5bd0; color: #fff; }}
-  h1 {{ font-size: 1.7rem; letter-spacing: .01em; border-bottom: 2px solid #2c3348;
-       padding-bottom: .5rem; margin-top: 0; }}
-  h2 {{ margin-top: 2.4rem; border-bottom: 1px solid #262d3d; padding-bottom: .35rem;
-       font-size: 1.15rem; color: #cfd6e8; scroll-margin-top: 5.5rem; }}
-  h3 {{ color: #aab4cc; margin-top: 1.4rem; }}
-  a {{ color: #b7a6ff; }}
-  .verdict {{ font-size: 15px; font-weight: 600; color: #e9ebf2;
-             background: linear-gradient(90deg, #1d2233, #171b26);
-             border: 1px solid #2c3348; border-left: 4px solid #b7a6ff;
-             border-radius: 8px; padding: .8rem 1rem; }}
-  table {{ border-collapse: collapse; width: 100%; margin: .6rem 0 1.2rem;
-          background: #141824; border: 1px solid #262d3d; border-radius: 8px;
-          overflow: hidden; font-size: 13.5px; }}
-  th, td {{ border-bottom: 1px solid #222839; padding: .45rem .7rem; text-align: left;
-           vertical-align: top; }}
-  th {{ background: #1d2233; color: #9aa7c7; text-transform: uppercase;
-       font-size: 11px; letter-spacing: .08em; }}
-  tbody tr:nth-child(even) {{ background: #171b28; }}
-  tbody tr:hover {{ background: #1f2536; }}
-  .muted {{ color: #8b94a9; font-style: italic; }}
-  .statcards {{ display: flex; gap: .7rem; flex-wrap: wrap; margin: .8rem 0 1.2rem; }}
-  .statcard {{ background: #171b28; border: 1px solid #2c3348; border-radius: 8px;
-              padding: .7rem 1rem; min-width: 9rem; }}
-  .statcard b {{ display: block; font-size: 1.5rem; color: #b7a6ff; line-height: 1.2; }}
-  .statcard span {{ color: #8b94a9; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; }}
-  .findings {{ list-style: none; padding: 0; margin: .6rem 0 1.2rem; }}
-  .findings li {{ margin: .45rem 0; padding: .55rem .9rem; border-radius: 6px;
-                 border-left: 4px solid #3a4358; background: #171b28; font-size: 14px; }}
-  .findings li.f-bad {{ border-left-color: #e5534b; background: #241a22; }}
-  .findings li.f-warn {{ border-left-color: #d29922; background: #221e16; }}
-  .findings li.f-ok {{ border-left-color: #3fb68b; background: #16211d; }}
-  .sharebar {{ position: relative; display: inline-block; width: 5.5rem; height: .5rem;
-              background: #262d3d; border-radius: 99px; vertical-align: middle; margin: 0 .35rem; }}
-  .sharebar i {{ position: absolute; left: 0; top: 0; bottom: 0; background: #b7a6ff; border-radius: 99px; }}
-  .rangebar {{ position: relative; display: inline-block; width: 8.5rem; height: .55rem;
-              background: #262d3d; border-radius: 99px; vertical-align: middle; margin: 0 .3rem; }}
-  .rangebar i {{ position: absolute; top: 0; bottom: 0; background: #6ee7c8; border-radius: 99px; }}
-  .rangebar::after {{ content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: #6b7690; }}
-  .axisline {{ white-space: nowrap; font-size: 12.5px; color: #c6cede; }}
-  .nodecard {{ background: #141824; border: 1px solid #262d3d; border-radius: 8px;
-               margin: .7rem 0; padding: .55rem .9rem; }}
-  .nodecard summary {{ cursor: pointer; color: #cfd6e8; }}
-  .nodecard summary:hover {{ color: #fff; }}
-  .entity {{ margin: .7rem 0; padding-top: .6rem; border-top: 1px solid #222839; }}
-  .entity-head {{ font-weight: 600; color: #aab4cc; margin-bottom: .35rem; }}
-  .shareline {{ display: flex; align-items: center; gap: .45rem; margin: .22rem 0; }}
-  .share-name {{ min-width: 10rem; }}
-  .report-tools {{ display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;
-                   position: sticky; top: 0; background: rgba(16,18,24,.94); backdrop-filter: blur(8px);
-                   padding: .65rem 0; z-index: 3; border-bottom: 1px solid #262d3d; }}
-  .report-tools input {{ padding: .45rem .7rem; border: 1px solid #39415a; border-radius: 6px;
-                        background: #171b28; color: #e9ebf2; font-size: 14px; min-width: 16rem; }}
-  .report-tools button {{ padding: .45rem .9rem; border: 1px solid #4a5470; border-radius: 6px;
-                         background: #1d2233; color: #cfd6e8; cursor: pointer; font-size: 14px; }}
-  .report-tools button:hover {{ border-color: #b7a6ff; color: #fff; }}
-  .report-nav {{ display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin: .5rem 0 1rem; font-size: 13px; }}
-  .report-nav a {{ color: #b7a6ff; text-decoration: none; padding: .15rem .4rem; border-radius: 4px; }}
-  .report-nav a:hover {{ background: #1d2233; text-decoration: none; }}
-  th[data-sortable] {{ cursor: pointer; }}
-  body.ratio-mode .raw-count {{ display: none; }}
-  body:not(.ratio-mode) .ratio-only {{ display: none; }}
-  tr.row-bad {{ background: #2b1b22 !important; }}
-  tr.row-good {{ background: #16241d !important; }}
-  footer {{ margin-top: 3rem; color: #6b7690; font-size: 13px; border-top: 1px solid #262d3d; padding-top: .8rem; }}
-
-</style>
-</head>
-<body>
-<h1>Story report</h1>
-<p class="muted">generated {generated} - {len(parts)} nodes,
-{sum(1 for n in parts.values() for v in n.variants for c in all_choices(v) if not getattr(c, "heading", False))} choices</p>
-<div class="report-tools">
-  <input id="report-filter" type="search" placeholder="Filter rows\u2026" aria-label="Filter report rows">
-  <button id="ratio-toggle" type="button" aria-pressed="false">Show ratios instead of counts</button>
-  <span class="muted">click a column heading to sort</span>
-</div>
-<nav class="report-nav" id="report-nav" aria-label="Report sections"></nav>
-{"".join(sections)}
-<footer>vn-template compiler - design 4.2</footer>
-<script>
-// contents nav with anchor ids
-(function () {{
-  const nav = document.getElementById("report-nav");
-  document.querySelectorAll("h2").forEach(h => {{
-    const slug = h.textContent.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    h.id = slug;
-    const a = document.createElement("a");
-    a.href = "#" + slug;
-    a.textContent = h.textContent.trim();
-    nav.appendChild(a);
-  }});
-  // colour dead-end / ending rows by their first cell
-  document.querySelectorAll("tbody tr").forEach(tr => {{
-    const first = (tr.cells[0]?.textContent || "").trim();
-    if (first.startsWith("stuck:") || first.includes("dead end")) tr.classList.add("row-bad");
-  }});
-  // filter rows across every table
-  const filter = document.getElementById("report-filter");
-  filter.addEventListener("input", () => {{
-    const q = filter.value.trim().toLowerCase();
-    document.querySelectorAll("tbody tr").forEach(tr => {{
-      tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? "" : "none";
-    }});
-  }});
-  // count <-> ratio display
-  const toggle = document.getElementById("ratio-toggle");
-  toggle.addEventListener("click", () => {{
-    const on = document.body.classList.toggle("ratio-mode");
-    toggle.setAttribute("aria-pressed", String(on));
-    toggle.textContent = on ? "Showing ratios \u00b7 click for counts" : "Show ratios instead of counts";
-  }});
-  // sortable column headers (numeric-aware)
-  document.querySelectorAll("th").forEach(th => {{
-    th.dataset.sortable = "1";
-    th.title = "click to sort";
-    th.addEventListener("click", () => {{
-      const table = th.closest("table");
-      const idx = th.cellIndex;
-      const tbody = table.tBodies[0];
-      const dir = th.dataset.dir === "asc" ? "desc" : "asc";
-      table.querySelectorAll("th").forEach(o => delete o.dataset.dir);
-      th.dataset.dir = dir;
-      const num = s => {{
-        const m = s.replace(/,/g, "").match(/-?\\d+(\\.\\d+)?/);
-        return m ? parseFloat(m[0]) : NaN;
-      }};
-      const rows = [...tbody.rows];
-      rows.sort((a, b) => {{
-        const av = a.cells[idx]?.textContent || "", bv = b.cells[idx]?.textContent || "";
-        const an = num(av), bn = num(bv);
-        const cmp = !isNaN(an) && !isNaN(bn) ? an - bn : av.localeCompare(bv, undefined, {{numeric: true}});
-        return dir === "asc" ? cmp : -cmp;
-      }});
-      rows.forEach(r => tbody.appendChild(r));
-    }});
-  }});
-}})();
-</script>
-</body>
-</html>
-"""
+    meta = (
+        f"{len(parts)} nodes, "
+        f"{sum(1 for n in parts.values() for v in n.variants for c in all_choices(v) if not getattr(c, 'heading', False))} "
+        "choices"
+    )
+    document = (
+        REPORT_TEMPLATE.replace("__GENERATED__", generated)
+        .replace("__META__", html.escape(meta))
+        .replace("__BODY__", "".join(sections))
+    )
     report_path = OUT_DIR / "report.html"
     report_path.write_text(document)
     return report_path
