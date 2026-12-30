@@ -553,6 +553,10 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         fx = {key: value for key, value in effect.items() if key != "after"}
         state["later"].append({"n": delay, "fx": fx})
         return
+    # conditional effects: evaluated at application time (delayed
+    # conditionals therefore fire on their merits, mirroring script.js)
+    if effect.get("if") is not None and not eval_cond(effect["if"], state):
+        return
     op = effect["op"]
     if op == "set":
         state["vars"][effect["name"]] = True
@@ -1188,6 +1192,16 @@ def enter_node(
         else None
     )
     tick_later(state)  # the step landed (2.3 step 3); the queue ticks before entry
+    # mood decay (opt-in via config mood.decay), mirroring script.js
+    _mood_cfg = config.get("mood") or {}
+    _decay = _mood_cfg.get("decay") or 0
+    if _decay:
+        for _axes in (state.get("mood") or {}).values():
+            for _axis in _mood_cfg.get("axes") or []:
+                if isinstance(_axes.get(_axis), (int, float)) and not isinstance(
+                    _axes.get(_axis), bool
+                ):
+                    _axes[_axis] *= 1 - _decay
     node = story["nodes"].get(node_id)
     if node is None:
         state["variants"].append(

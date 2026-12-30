@@ -684,6 +684,9 @@ function applyEffect(effect, state) {
         state.later.push({ n: after, fx });
         return;
     }
+    // conditional effects (`if(<cond>) <effect>`): evaluated at
+    // application time, so delayed conditionals fire on their merits
+    if (effect.if && !evalCond(effect.if, state)) return;
     switch (effect.op) {
         case "set":
             state.vars[effect.name] = true;
@@ -1291,6 +1294,16 @@ function enterNode(state, nodeId, at, entryPick) {
     state.anchors.push(at || null);
     state.picks.push(Number.isInteger(entryPick) && entryPick >= 0 ? entryPick : null);
     tickLater(state); // the step landed (2.3 step 3); the queue ticks before entry
+    // mood decay (opt-in via config mood.decay): axes settle toward
+    // neutral on every entry, before this node's own effects land
+    const moodDecay = Number(config.mood?.decay) || 0;
+    if (moodDecay > 0 && state.mood) {
+        for (const axesOf of Object.values(state.mood)) {
+            for (const axis of config.mood?.axes || []) {
+                if (typeof axesOf[axis] === "number") axesOf[axis] *= 1 - moodDecay;
+            }
+        }
+    }
     const node = storyData.nodes[nodeId];
     if (!node) {
         state.variants.push(null); // the validator warns; render shows a placeholder

@@ -120,6 +120,16 @@ def variant_conds(variant: VariantIR) -> Iterator[dict]:
     for choice in iter_inline_choices(variant.lines):
         if choice.get("if"):
             yield choice["if"]
+    for effect in variant.effects or []:
+        if isinstance(effect, dict) and effect.get("if"):
+            yield effect["if"]
+    for choice in all_choices(variant):
+        for effect in getattr(choice, "effects", None) or []:
+            if isinstance(effect, dict) and effect.get("if"):
+                yield effect["if"]
+    for fx in iter_fx(variant.lines):
+        if fx.get("if"):
+            yield fx["if"]
     yield from iter_conds(variant.lines)
 
 

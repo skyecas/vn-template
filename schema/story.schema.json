@@ -423,6 +423,7 @@
     "effect": {
       "description": "node entry effects, choice effects and fx tokens share one shape (1.5); any op may carry after: N to queue itself for N turns (4.15)",
       "allOf": [{"$ref": "#/$defs/effectArms"}],
+      "properties": {"if": {"$ref": "#/$defs/condition"}},
       "unevaluatedProperties": false
     },
     "effectArms": {

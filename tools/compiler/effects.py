@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .conditions import CondError, math_term, parse_arith
+from .conditions import CondError, math_term, parse_arith, parse_condition_str
 
 # ---------------------------------------------------------------------------
 # effect grammar (design 1.5): one parser, three spellings
@@ -63,6 +63,16 @@ class EffectError(ValueError):
 
 def parse_effect(text: str) -> dict:
     raw = text.strip()
+    # conditional effects: `if(<cond>) <effect>` applies only when
+    # the condition holds at application time; composes with after:
+    if match := re.match(r"^if\((.+)\)\s+(\S.*)$", raw):
+        try:
+            cond = parse_condition_str(match.group(1))
+        except CondError as e:
+            raise EffectError(
+                f"cannot parse effect condition in {text!r}: {e}"
+            ) from e
+        return {**parse_effect(match.group(2)), "if": cond}
     if match := _EFFECT_CLEAR.match(raw):
         return {"op": "clear", "name": match.group(1)}
     if match := _EFFECT_ROLL.match(raw):

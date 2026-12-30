@@ -284,7 +284,7 @@ def parse_choices(
                 lock=str(lock) if lock is not None else None,
                 timeout=timeout,
                 timeoutTo=str(timeout_to) if timeout_to else None,
-                push=f"{push_origin(filepath)}#{i}" if push else None,
+                push=f"{push_origin(filepath)}#{entry.get('id') or i}" if push else None,
                 then=then_thread,
             )
         )
