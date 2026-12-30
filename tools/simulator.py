@@ -101,6 +101,8 @@ def empty_state() -> dict[str, Any]:
         "threads": {},
         "mood": {},
         "relationship": {},
+        "moodBaselines": {},
+        "relBaselines": {},
         "unlocks": {},
         "povColours": {},
         "later": [],
@@ -139,6 +141,45 @@ def _human_label(name: str) -> str:
         for part in name.split("-")
         for spaced in [part.replace("_", " ")]
     )
+
+
+def _decay_rate(decay, i):
+    if isinstance(decay, list):
+        v = decay[i] if i < len(decay) else 0
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+    return float(decay) if isinstance(decay, (int, float)) and not isinstance(decay, bool) else 0.0
+
+
+def _mood_baseline(char, state):
+    pick = (state.get("moodBaselines") or {}).get(char)
+    if pick is None:
+        pick = ((config.get("mood") or {}).get("baselines") or {}).get(char)
+    if isinstance(pick, list):
+        return pick
+    emo = ((config.get("mood") or {}).get("emotions") or {}).get(pick) if pick else None
+    return emo.get("centroid") if emo else None
+
+
+def _rel_baseline(pair, state):
+    pick = (state.get("relBaselines") or {}).get(pair)
+    if pick is None:
+        pick = ((config.get("relationship") or {}).get("baselines") or {}).get(pair)
+    if isinstance(pick, list):
+        return pick
+    st = ((config.get("relationship") or {}).get("statuses") or {}).get(pick) if pick else None
+    return st.get("centroid") if st else None
+
+
+def _decay_axes(bucket, axes, target, decay):
+    for i, axis in enumerate(axes or []):
+        val = bucket.get(axis)
+        if not isinstance(val, (int, float)) or isinstance(val, bool):
+            continue
+        rate = _decay_rate(decay, i)
+        if not rate:
+            continue
+        goal = float(target[i]) if target and i < len(target) and isinstance(target[i], (int, float)) else 0.0
+        bucket[axis] = val + (goal - val) * rate
 
 
 def _classify_mood(char: str, state: dict[str, Any]) -> dict[str, Any]:
@@ -620,6 +661,19 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         # state the unlocked() condition reads (4.3); a fresh session - and
         # so every parity walk - starts with none
         state["unlocks"][effect["id"]] = True
+    elif op == "mood_baseline":
+        bucket = state.setdefault("moodBaselines", {})
+        if effect["emotion"] == "none":
+            bucket.pop(effect["char"], None)
+        else:
+            bucket[effect["char"]] = effect["emotion"]
+    elif op == "rel_baseline":
+        bucket = state.setdefault("relBaselines", {})
+        pair = f"{effect['a']}.{effect['b']}"
+        if effect["status"] == "none":
+            bucket.pop(pair, None)
+        else:
+            bucket[pair] = effect["status"]
     elif op in (
         "mood_set",
         "mood_delta",
@@ -1192,16 +1246,26 @@ def enter_node(
         else None
     )
     tick_later(state)  # the step landed (2.3 step 3); the queue ticks before entry
-    # mood decay (opt-in via config mood.decay), mirroring script.js
+    # mood/relationship decay (opt-in): axes settle toward baselines
+    # on every entry, before entry effects, mirroring script.js
     _mood_cfg = config.get("mood") or {}
-    _decay = _mood_cfg.get("decay") or 0
-    if _decay:
-        for _axes in (state.get("mood") or {}).values():
-            for _axis in _mood_cfg.get("axes") or []:
-                if isinstance(_axes.get(_axis), (int, float)) and not isinstance(
-                    _axes.get(_axis), bool
-                ):
-                    _axes[_axis] *= 1 - _decay
+    _mood_decay = _mood_cfg.get("decay")
+    if isinstance(_mood_decay, list):
+        _mood_on = any(_decay_rate(_mood_decay, _i) for _i in range(len(_mood_decay)))
+    else:
+        _mood_on = _decay_rate(_mood_decay, 0) > 0
+    if _mood_on:
+        for _char, _axes in (state.get("mood") or {}).items():
+            _decay_axes(_axes, _mood_cfg.get("axes") or [], _mood_baseline(_char, state), _mood_decay)
+    _rel_cfg = config.get("relationship") or {}
+    _rel_decay = _rel_cfg.get("decay")
+    if isinstance(_rel_decay, list):
+        _rel_on = any(_decay_rate(_rel_decay, _i) for _i in range(len(_rel_decay)))
+    else:
+        _rel_on = _decay_rate(_rel_decay, 0) > 0
+    if _rel_on:
+        for _pair, _axes in (state.get("relationship") or {}).items():
+            _decay_axes(_axes, _rel_cfg.get("axes") or [], _rel_baseline(_pair, state), _rel_decay)
     node = story["nodes"].get(node_id)
     if node is None:
         state["variants"].append(

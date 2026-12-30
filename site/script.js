@@ -230,6 +230,8 @@ function emptyState() {
         // mood & relationship system: nested objects for dot notation
         mood: {},
         relationship: {},
+        moodBaselines: {},
+        relBaselines: {},
     };
 }
 
@@ -418,7 +420,20 @@ function sanitizeState(state) {
         }
     }
 
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship };
+    const moodBaselines = {};
+    if (state.moodBaselines && typeof state.moodBaselines === "object" && !Array.isArray(state.moodBaselines)) {
+        for (const [k, v] of Object.entries(state.moodBaselines)) {
+            if (typeof v === "string") moodBaselines[k] = v;
+        }
+    }
+    const relBaselines = {};
+    if (state.relBaselines && typeof state.relBaselines === "object" && !Array.isArray(state.relBaselines)) {
+        for (const [k, v] of Object.entries(state.relBaselines)) {
+            if (typeof v === "string") relBaselines[k] = v;
+        }
+    }
+
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship, moodBaselines, relBaselines };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -769,6 +784,19 @@ function applyEffect(effect, state) {
             if (!state.popped.includes(effect.id)) state.popped.push(effect.id);
             state.pushed = state.pushed.filter(id => id !== effect.id);
             break;
+        case "mood_baseline": {
+            if (!state.moodBaselines) state.moodBaselines = {};
+            if (effect.emotion === "none") delete state.moodBaselines[effect.char];
+            else state.moodBaselines[effect.char] = effect.emotion;
+            break;
+        }
+        case "rel_baseline": {
+            if (!state.relBaselines) state.relBaselines = {};
+            const key = `${effect.a}.${effect.b}`;
+            if (effect.status === "none") delete state.relBaselines[key];
+            else state.relBaselines[key] = effect.status;
+            break;
+        }
         case "mood_set": {
             const emotion = config.mood?.emotions?.[effect.emotion];
             if (!emotion) break;
@@ -1287,6 +1315,30 @@ function tickLater(state) {
 // `at` is the choice's anchor, the one thing that seeds this step's display start;
 // `entryPick` is the picking choice's index in the leaving node's variant
 // (null = no pick; the echo reads it, design 4.4)
+function decayRate(decay, i) {
+    if (Array.isArray(decay)) return Number(decay[i]) || 0;
+    return Number(decay) || 0;
+}
+function moodBaselineCentroid(char, state) {
+    const pick = state.moodBaselines?.[char] ?? config.mood?.baselines?.[char];
+    if (Array.isArray(pick)) return pick;
+    return pick ? config.mood?.emotions?.[pick]?.centroid || null : null;
+}
+function relBaselineCentroid(pair, state) {
+    const pick = state.relBaselines?.[pair] ?? config.relationship?.baselines?.[pair];
+    if (Array.isArray(pick)) return pick;
+    return pick ? config.relationship?.statuses?.[pick]?.centroid || null : null;
+}
+function decayAxes(bucket, axes, target, decay) {
+    axes.forEach((axis, i) => {
+        if (typeof bucket?.[axis] !== "number") return;
+        const rate = decayRate(decay, i);
+        if (!rate) return;
+        const goal = Number(target?.[i]) || 0;
+        bucket[axis] += (goal - bucket[axis]) * rate;
+    });
+}
+
 function enterNode(state, nodeId, at, entryPick) {
     state.path.push(nodeId);
     state.resume.push(false); // fresh entries are never resume steps
@@ -1294,14 +1346,20 @@ function enterNode(state, nodeId, at, entryPick) {
     state.anchors.push(at || null);
     state.picks.push(Number.isInteger(entryPick) && entryPick >= 0 ? entryPick : null);
     tickLater(state); // the step landed (2.3 step 3); the queue ticks before entry
-    // mood decay (opt-in via config mood.decay): axes settle toward
-    // neutral on every entry, before this node's own effects land
-    const moodDecay = Number(config.mood?.decay) || 0;
-    if (moodDecay > 0 && state.mood) {
-        for (const axesOf of Object.values(state.mood)) {
-            for (const axis of config.mood?.axes || []) {
-                if (typeof axesOf[axis] === "number") axesOf[axis] *= 1 - moodDecay;
-            }
+    // mood/relationship decay (opt-in): axes settle toward baselines
+    // on every entry, before this node's own effects land. Baselines
+    // resolve state override > config, by emotion/status name or
+    // explicit centroid vector; absent baseline means the origin.
+    const moodDecay = config.mood?.decay;
+    if ((Array.isArray(moodDecay) ? moodDecay.some(v => Number(v) > 0) : Number(moodDecay) > 0) && state.mood) {
+        for (const [char, axesOf] of Object.entries(state.mood)) {
+            decayAxes(axesOf, config.mood?.axes || [], moodBaselineCentroid(char, state), moodDecay);
+        }
+    }
+    const relDecay = config.relationship?.decay;
+    if ((Array.isArray(relDecay) ? relDecay.some(v => Number(v) > 0) : Number(relDecay) > 0) && state.relationship) {
+        for (const [pair, axesOf] of Object.entries(state.relationship)) {
+            decayAxes(axesOf, config.relationship?.axes || [], relBaselineCentroid(pair, state), relDecay);
         }
     }
     const node = storyData.nodes[nodeId];

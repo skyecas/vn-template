@@ -47,6 +47,16 @@
           "description": "entrance style for this node's draw: rise (default), fade, drop, zoom or none (4.29)",
           "enum": ["rise", "fade", "drop", "zoom", "none"]
         },
+        "graphRow": {
+          "description": "explicit row bucket for the interactive graph (4.40)",
+          "type": "integer",
+          "minimum": 0
+        },
+        "graphOrder": {
+          "description": "explicit sibling order inside a graph row (4.40)",
+          "type": "integer",
+          "minimum": 0
+        },
         "next": {"type": "string"},
         "nextIf": {"$ref": "#/$defs/condition"},
         "variants": {
@@ -452,7 +462,9 @@
         {"$ref": "#/$defs/fxRelDelta"},
         {"$ref": "#/$defs/fxRelAxis"},
         {"$ref": "#/$defs/fxRelAxisSet"},
-        {"$ref": "#/$defs/fxRelAxisAdd"}
+        {"$ref": "#/$defs/fxRelAxisAdd"},
+        {"$ref": "#/$defs/fxMoodBaseline"},
+        {"$ref": "#/$defs/fxRelBaseline"}
       ]
     },
     "afterKey": {"type": "integer", "minimum": 1},
@@ -674,6 +686,27 @@
         "b": {"type": "string"},
         "axis": {"type": "string"},
         "val": {"type": "number"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxMoodBaseline": {
+      "type": "object",
+      "required": ["op", "char", "emotion"],
+      "properties": {
+        "op": {"const": "mood_baseline"},
+        "char": {"type": "string"},
+        "emotion": {"type": "string"},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxRelBaseline": {
+      "type": "object",
+      "required": ["op", "a", "b", "status"],
+      "properties": {
+        "op": {"const": "rel_baseline"},
+        "a": {"type": "string"},
+        "b": {"type": "string"},
+        "status": {"type": "string"},
         "after": {"$ref": "#/$defs/afterKey"}
       }
     },
