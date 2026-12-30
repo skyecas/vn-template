@@ -77,6 +77,8 @@ def load_artifact(story_path: str | Path = "site/story.json") -> None:
     if merged_path.is_file():
         config.clear()
         config.update(safe_load(merged_path.read_text()) or {})
+    BASELINES.clear()
+    BASELINES.update(_compile_baselines_from_config())
     colours[:] = [
         line
         for line in Path("site/named_colours").read_text().lower().splitlines()
@@ -101,8 +103,6 @@ def empty_state() -> dict[str, Any]:
         "threads": {},
         "mood": {},
         "relationship": {},
-        "moodBaselines": {},
-        "relBaselines": {},
         "unlocks": {},
         "povColours": {},
         "later": [],
@@ -143,43 +143,102 @@ def _human_label(name: str) -> str:
     )
 
 
-def _decay_rate(decay, i):
+def _decay_rate(decay, axis, i):
     if isinstance(decay, list):
         v = decay[i] if i < len(decay) else 0
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+    if isinstance(decay, dict):
+        v = decay.get(axis) or 0
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
     return float(decay) if isinstance(decay, (int, float)) and not isinstance(decay, bool) else 0.0
 
 
-def _mood_baseline(char, state):
-    pick = (state.get("moodBaselines") or {}).get(char)
-    if pick is None:
-        pick = ((config.get("mood") or {}).get("baselines") or {}).get(char)
-    if isinstance(pick, list):
-        return pick
-    emo = ((config.get("mood") or {}).get("emotions") or {}).get(pick) if pick else None
-    return emo.get("centroid") if emo else None
+BASELINES: dict[str, Any] = {"mood": {}, "relationship": {}}
 
 
-def _rel_baseline(pair, state):
-    pick = (state.get("relBaselines") or {}).get(pair)
-    if pick is None:
-        pick = ((config.get("relationship") or {}).get("baselines") or {}).get(pair)
-    if isinstance(pick, list):
-        return pick
-    st = ((config.get("relationship") or {}).get("statuses") or {}).get(pick) if pick else None
-    return st.get("centroid") if st else None
+def _resolve_baseline(kind, key, state):
+    for rule in (BASELINES.get(kind) or {}).get(key) or []:
+        cond = rule.get("if")
+        if cond is not None and not eval_cond(cond, state):
+            continue
+        return rule.get("centroid")
+    return None
 
 
-def _decay_axes(bucket, axes, target, decay):
+def _decay_axes(bucket, axes, target, decay, band):
     for i, axis in enumerate(axes or []):
         val = bucket.get(axis)
         if not isinstance(val, (int, float)) or isinstance(val, bool):
             continue
-        rate = _decay_rate(decay, i)
+        rate = _decay_rate(decay, axis, i)
         if not rate:
             continue
         goal = float(target[i]) if target and i < len(target) and isinstance(target[i], (int, float)) else 0.0
-        bucket[axis] = val + (goal - val) * rate
+        delta = val - goal
+        excess = abs(delta) - (float(band) if isinstance(band, (int, float)) else 0.0)
+        if excess <= 0:
+            continue
+        bucket[axis] = val - (1 if delta > 0 else -1) * excess * rate
+
+
+def _decay_on(decay):
+    if isinstance(decay, list):
+        return any(_decay_rate(decay, "", i) > 0 for i in range(len(decay)))
+    if isinstance(decay, dict):
+        return any(isinstance(v, (int, float)) and v > 0 for v in decay.values())
+    return _decay_rate(decay, "", 0) > 0
+
+
+def _apply_decay(state):
+    mood_cfg = config.get("mood") or {}
+    if state.get("mood") and _decay_on(mood_cfg.get("decay")):
+        for char, axes_of in (state.get("mood") or {}).items():
+            _decay_axes(axes_of, mood_cfg.get("axes") or [], _resolve_baseline("mood", char, state), mood_cfg.get("decay"), mood_cfg.get("deadzone"))
+    rel_cfg = config.get("relationship") or {}
+    if state.get("relationship") and _decay_on(rel_cfg.get("decay")):
+        for pair, axes_of in (state.get("relationship") or {}).items():
+            _decay_axes(axes_of, rel_cfg.get("axes") or [], _resolve_baseline("relationship", pair, state), rel_cfg.get("decay"), rel_cfg.get("deadzone"))
+
+
+def _compile_baselines_from_config():
+    from compiler.conditions import parse_condition_str
+
+    out = {"mood": {}, "relationship": {}}
+    mood_cfg = config.get("mood") or {}
+    for char, raw in (mood_cfg.get("baselines") or {}).items():
+        rules = raw if isinstance(raw, list) else [{"emotion": raw}]
+        compiled = []
+        for rule in rules:
+            if isinstance(rule, dict):
+                cond_raw = rule.get("if")
+                pick = rule.get("emotion", rule.get("centroid"))
+            else:
+                cond_raw, pick = None, rule
+            centroid = pick if isinstance(pick, list) else (
+                (mood_cfg.get("emotions") or {}).get(pick) or {}
+            ).get("centroid")
+            compiled.append(
+                {"if": parse_condition_str(str(cond_raw)) if cond_raw else None, "centroid": centroid}
+            )
+        out["mood"][char] = compiled
+    rel_cfg = config.get("relationship") or {}
+    for pair, raw in (rel_cfg.get("baselines") or {}).items():
+        rules = raw if isinstance(raw, list) else [{"status": raw}]
+        compiled = []
+        for rule in rules:
+            if isinstance(rule, dict):
+                cond_raw = rule.get("if")
+                pick = rule.get("status", rule.get("centroid"))
+            else:
+                cond_raw, pick = None, rule
+            centroid = pick if isinstance(pick, list) else (
+                (rel_cfg.get("statuses") or {}).get(pick) or {}
+            ).get("centroid")
+            compiled.append(
+                {"if": parse_condition_str(str(cond_raw)) if cond_raw else None, "centroid": centroid}
+            )
+        out["relationship"][pair] = compiled
+    return out
 
 
 def _classify_mood(char: str, state: dict[str, Any]) -> dict[str, Any]:
@@ -661,19 +720,6 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         # state the unlocked() condition reads (4.3); a fresh session - and
         # so every parity walk - starts with none
         state["unlocks"][effect["id"]] = True
-    elif op == "mood_baseline":
-        bucket = state.setdefault("moodBaselines", {})
-        if effect["emotion"] == "none":
-            bucket.pop(effect["char"], None)
-        else:
-            bucket[effect["char"]] = effect["emotion"]
-    elif op == "rel_baseline":
-        bucket = state.setdefault("relBaselines", {})
-        pair = f"{effect['a']}.{effect['b']}"
-        if effect["status"] == "none":
-            bucket.pop(pair, None)
-        else:
-            bucket[pair] = effect["status"]
     elif op in (
         "mood_set",
         "mood_delta",
@@ -1246,26 +1292,6 @@ def enter_node(
         else None
     )
     tick_later(state)  # the step landed (2.3 step 3); the queue ticks before entry
-    # mood/relationship decay (opt-in): axes settle toward baselines
-    # on every entry, before entry effects, mirroring script.js
-    _mood_cfg = config.get("mood") or {}
-    _mood_decay = _mood_cfg.get("decay")
-    if isinstance(_mood_decay, list):
-        _mood_on = any(_decay_rate(_mood_decay, _i) for _i in range(len(_mood_decay)))
-    else:
-        _mood_on = _decay_rate(_mood_decay, 0) > 0
-    if _mood_on:
-        for _char, _axes in (state.get("mood") or {}).items():
-            _decay_axes(_axes, _mood_cfg.get("axes") or [], _mood_baseline(_char, state), _mood_decay)
-    _rel_cfg = config.get("relationship") or {}
-    _rel_decay = _rel_cfg.get("decay")
-    if isinstance(_rel_decay, list):
-        _rel_on = any(_decay_rate(_rel_decay, _i) for _i in range(len(_rel_decay)))
-    else:
-        _rel_on = _decay_rate(_rel_decay, 0) > 0
-    if _rel_on:
-        for _pair, _axes in (state.get("relationship") or {}).items():
-            _decay_axes(_axes, _rel_cfg.get("axes") or [], _rel_baseline(_pair, state), _rel_decay)
     node = story["nodes"].get(node_id)
     if node is None:
         state["variants"].append(
@@ -1299,6 +1325,7 @@ def apply_transition(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """the one place state changes: pure with respect to the caller's blob"""
     nxt = copy.deepcopy(state)
+    _apply_decay(nxt)
     if not isinstance(nxt.get("resume"), list):  # a save from before tunnels
         nxt["resume"] = [False] * len(nxt["path"])
     # a save from before mid-node picks has no records, picks or anchors

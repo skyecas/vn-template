@@ -42,10 +42,6 @@ _EFFECT_MOOD_AXIS = re.compile(r"^mood\s+(\w+)\s+(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$
 _EFFECT_REL_SET = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+(\w+)$")
 _EFFECT_REL_DELTA = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+\+(\w+)$")
 _EFFECT_REL_AXIS = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$")
-# baseline re-pointing: `mood skye baseline content`, `rel skye nev baseline lovers`;
-# emotion/status "none" clears the state override back to config
-_EFFECT_MOOD_BASELINE = re.compile(r"^mood\s+(\w+)\s+baseline\s+(\w+)$")
-_EFFECT_REL_BASELINE = re.compile(r"^rel\s+(\w+)\s+(\w+)\s+baseline\s+(\w+)$")
 # dot notation effects: mood.skye +calm, mood.skye.valence %+ 2, relationship.skye.nev.power -2
 _EFFECT_MOOD_DOT_DELTA = re.compile(r"^mood\.(\w+)\s+\+(\w+)$")
 _EFFECT_MOOD_DOT_AXIS = re.compile(r"^mood\.(\w+)\.(\w+)\s+([+-]\s*\d+(?:\.\d+)?)$")
@@ -132,15 +128,6 @@ def parse_effect(text: str) -> dict:
     if match := _EFFECT_SET.match(raw):
         return {"op": "set", "name": match.group(1)}
     # mood/rel effects
-    if match := _EFFECT_MOOD_BASELINE.match(raw):
-        return {"op": "mood_baseline", "char": match.group(1), "emotion": match.group(2)}
-    if match := _EFFECT_REL_BASELINE.match(raw):
-        return {
-            "op": "rel_baseline",
-            "a": match.group(1),
-            "b": match.group(2),
-            "status": match.group(3),
-        }
     if match := _EFFECT_MOOD_DELTA.match(raw):
         return {"op": "mood_delta", "char": match.group(1), "emotion": match.group(2)}
     if match := _EFFECT_MOOD_SET.match(raw):

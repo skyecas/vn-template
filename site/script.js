@@ -230,8 +230,6 @@ function emptyState() {
         // mood & relationship system: nested objects for dot notation
         mood: {},
         relationship: {},
-        moodBaselines: {},
-        relBaselines: {},
     };
 }
 
@@ -420,20 +418,7 @@ function sanitizeState(state) {
         }
     }
 
-    const moodBaselines = {};
-    if (state.moodBaselines && typeof state.moodBaselines === "object" && !Array.isArray(state.moodBaselines)) {
-        for (const [k, v] of Object.entries(state.moodBaselines)) {
-            if (typeof v === "string") moodBaselines[k] = v;
-        }
-    }
-    const relBaselines = {};
-    if (state.relBaselines && typeof state.relBaselines === "object" && !Array.isArray(state.relBaselines)) {
-        for (const [k, v] of Object.entries(state.relBaselines)) {
-            if (typeof v === "string") relBaselines[k] = v;
-        }
-    }
-
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship, moodBaselines, relBaselines };
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -784,19 +769,6 @@ function applyEffect(effect, state) {
             if (!state.popped.includes(effect.id)) state.popped.push(effect.id);
             state.pushed = state.pushed.filter(id => id !== effect.id);
             break;
-        case "mood_baseline": {
-            if (!state.moodBaselines) state.moodBaselines = {};
-            if (effect.emotion === "none") delete state.moodBaselines[effect.char];
-            else state.moodBaselines[effect.char] = effect.emotion;
-            break;
-        }
-        case "rel_baseline": {
-            if (!state.relBaselines) state.relBaselines = {};
-            const key = `${effect.a}.${effect.b}`;
-            if (effect.status === "none") delete state.relBaselines[key];
-            else state.relBaselines[key] = effect.status;
-            break;
-        }
         case "mood_set": {
             const emotion = config.mood?.emotions?.[effect.emotion];
             if (!emotion) break;
@@ -1315,28 +1287,52 @@ function tickLater(state) {
 // `at` is the choice's anchor, the one thing that seeds this step's display start;
 // `entryPick` is the picking choice's index in the leaving node's variant
 // (null = no pick; the echo reads it, design 4.4)
-function decayRate(decay, i) {
+function decayRate(decay, axis, i) {
     if (Array.isArray(decay)) return Number(decay[i]) || 0;
+    if (decay && typeof decay === "object") return Number(decay[axis]) || 0;
     return Number(decay) || 0;
 }
-function moodBaselineCentroid(char, state) {
-    const pick = state.moodBaselines?.[char] ?? config.mood?.baselines?.[char];
-    if (Array.isArray(pick)) return pick;
-    return pick ? config.mood?.emotions?.[pick]?.centroid || null : null;
+function resolveBaseline(kind, key, state) {
+    const rules = storyData.baselines?.[kind]?.[key];
+    if (!rules) return null;
+    for (const rule of rules) {
+        if (rule.if && !evalCond(rule.if, state)) continue;
+        return rule.centroid || null;
+    }
+    return null;
 }
-function relBaselineCentroid(pair, state) {
-    const pick = state.relBaselines?.[pair] ?? config.relationship?.baselines?.[pair];
-    if (Array.isArray(pick)) return pick;
-    return pick ? config.relationship?.statuses?.[pick]?.centroid || null : null;
-}
-function decayAxes(bucket, axes, target, decay) {
+function decayAxes(bucket, axes, target, decay, band) {
     axes.forEach((axis, i) => {
         if (typeof bucket?.[axis] !== "number") return;
-        const rate = decayRate(decay, i);
+        const rate = decayRate(decay, axis, i);
         if (!rate) return;
         const goal = Number(target?.[i]) || 0;
-        bucket[axis] += (goal - bucket[axis]) * rate;
+        const delta = bucket[axis] - goal;
+        const excess = Math.abs(delta) - (Number(band) || 0);
+        if (excess <= 0) return;
+        bucket[axis] -= Math.sign(delta) * excess * rate;
     });
+}
+function decayOn(decay) {
+    if (Array.isArray(decay)) return decay.some(v => Number(v) > 0);
+    if (decay && typeof decay === "object") return Object.values(decay).some(v => Number(v) > 0);
+    return Number(decay) > 0;
+}
+function applyDecay(state) {
+    // derived baselines + dead-zone decay, once per step taken:
+    // axes settle toward their baseline band, overshoot only
+    const moodDecay = config.mood?.decay;
+    if (state.mood && decayOn(moodDecay)) {
+        for (const [char, axesOf] of Object.entries(state.mood)) {
+            decayAxes(axesOf, config.mood?.axes || [], resolveBaseline("mood", char, state), moodDecay, config.mood?.deadzone);
+        }
+    }
+    const relDecay = config.relationship?.decay;
+    if (state.relationship && decayOn(relDecay)) {
+        for (const [pair, axesOf] of Object.entries(state.relationship)) {
+            decayAxes(axesOf, config.relationship?.axes || [], resolveBaseline("relationship", pair, state), relDecay, config.relationship?.deadzone);
+        }
+    }
 }
 
 function enterNode(state, nodeId, at, entryPick) {
@@ -1346,22 +1342,7 @@ function enterNode(state, nodeId, at, entryPick) {
     state.anchors.push(at || null);
     state.picks.push(Number.isInteger(entryPick) && entryPick >= 0 ? entryPick : null);
     tickLater(state); // the step landed (2.3 step 3); the queue ticks before entry
-    // mood/relationship decay (opt-in): axes settle toward baselines
-    // on every entry, before this node's own effects land. Baselines
-    // resolve state override > config, by emotion/status name or
-    // explicit centroid vector; absent baseline means the origin.
-    const moodDecay = config.mood?.decay;
-    if ((Array.isArray(moodDecay) ? moodDecay.some(v => Number(v) > 0) : Number(moodDecay) > 0) && state.mood) {
-        for (const [char, axesOf] of Object.entries(state.mood)) {
-            decayAxes(axesOf, config.mood?.axes || [], moodBaselineCentroid(char, state), moodDecay);
-        }
-    }
-    const relDecay = config.relationship?.decay;
-    if ((Array.isArray(relDecay) ? relDecay.some(v => Number(v) > 0) : Number(relDecay) > 0) && state.relationship) {
-        for (const [pair, axesOf] of Object.entries(state.relationship)) {
-            decayAxes(axesOf, config.relationship?.axes || [], relBaselineCentroid(pair, state), relDecay);
-        }
-    }
+    // decay ticks per transition, at applyTransition entry
     const node = storyData.nodes[nodeId];
     if (!node) {
         state.variants.push(null); // the validator warns; render shows a placeholder
@@ -1402,6 +1383,7 @@ function enterNode(state, nodeId, at, entryPick) {
 // the one place state changes: pure with respect to the caller's blob
 function applyTransition(state, action) {
     const next = structuredClone(state);
+    applyDecay(next);
     // a snapshot per entered node so the renderer can draw each step from the
     // state exactly as it was right after that step's entry
     const steps = [];
@@ -1762,6 +1744,15 @@ function graftInputVars(states, target) {
             if (states[i] && !(name in states[i].vars)) states[i].vars[name] = target.vars[name];
         }
     }
+}
+
+// launch links (4.40) plant an example state rather than replaying a run;
+// only autostart links adopt its vars/visits/threads on top of the replay
+function applyLaunchOverrides(state, target) {
+    if (!state || !target) return;
+    if (target.vars) Object.assign(state.vars, target.vars);
+    if (target.visits) Object.assign(state.visits, target.visits);
+    if (target.threads) Object.assign(state.threads, target.threads);
 }
 
 // ---- visual machinery (design 2.4: the unchanged surface) ------------------
@@ -7208,6 +7199,9 @@ async function initStory() {
         }
 
         const state = loadStateFromURL();
+        const bootParams = new URLSearchParams(window.location.search);
+        const embedMode = bootParams.get("embed") === "1";
+        const launchMode = bootParams.get("autostart") === "1" || embedMode;
         initDebug();
 
         loadSettings();
@@ -7222,6 +7216,9 @@ async function initStory() {
             // title screen and the link waits there (4.25)
             stepStates = computeStepStates(state);
             currentState = stepStates[stepStates.length - 1] || state;
+            if (launchMode && stepStates.length) {
+                applyLaunchOverrides(currentState, state);
+            }
         } else {
             currentState = emptyState();
         }
@@ -7244,8 +7241,19 @@ async function initStory() {
         }
         // author testing hooks: ?statepanel=mood:skye opens that HUD
         // aside; ?autostart=1 skips the title screen (screenshot passes)
-        const bootParams = new URLSearchParams(window.location.search);
-        if (bootParams.get("autostart") === "1") {
+        if (embedMode) {
+            document.body.classList.add("embed");
+            document.documentElement.classList.add("embed");
+        }
+        if (launchMode && state.path.length) {
+            // launch links (4.40): a ?state= blob with autostart resumes the
+            // parked run directly instead of resetting the story
+            hideTitle();
+            await renderForward(0, true);
+            refreshHistoryList();
+            refreshThreadsList();
+            refreshJournalList();
+        } else if (bootParams.get("autostart") === "1") {
             document.getElementById("title-start")?.click();
         }
         if (bootParams.get("statepanel")) {

@@ -19,6 +19,10 @@
       "uniqueItems": true
     },
     "meta": {"$ref": "#/$defs/meta"},
+    "baselines": {
+      "description": "compiled derived-baseline rules (mood/relationship decay targets)",
+      "type": "object"
+    },
     "i18n": {
       "description": "omitted entirely when the story ships no translations (4.9)",
       "type": "object",
@@ -462,9 +466,7 @@
         {"$ref": "#/$defs/fxRelDelta"},
         {"$ref": "#/$defs/fxRelAxis"},
         {"$ref": "#/$defs/fxRelAxisSet"},
-        {"$ref": "#/$defs/fxRelAxisAdd"},
-        {"$ref": "#/$defs/fxMoodBaseline"},
-        {"$ref": "#/$defs/fxRelBaseline"}
+        {"$ref": "#/$defs/fxRelAxisAdd"}
       ]
     },
     "afterKey": {"type": "integer", "minimum": 1},
@@ -686,27 +688,6 @@
         "b": {"type": "string"},
         "axis": {"type": "string"},
         "val": {"type": "number"},
-        "after": {"$ref": "#/$defs/afterKey"}
-      }
-    },
-    "fxMoodBaseline": {
-      "type": "object",
-      "required": ["op", "char", "emotion"],
-      "properties": {
-        "op": {"const": "mood_baseline"},
-        "char": {"type": "string"},
-        "emotion": {"type": "string"},
-        "after": {"$ref": "#/$defs/afterKey"}
-      }
-    },
-    "fxRelBaseline": {
-      "type": "object",
-      "required": ["op", "a", "b", "status"],
-      "properties": {
-        "op": {"const": "rel_baseline"},
-        "a": {"type": "string"},
-        "b": {"type": "string"},
-        "status": {"type": "string"},
         "after": {"$ref": "#/$defs/afterKey"}
       }
     },

@@ -65,6 +65,88 @@ def emit_variant(variant: VariantIR) -> dict[str, Any]:
     return out
 
 
+def _merged_config_for_baselines() -> dict:
+    """repo config deep-merged with the story overlay, mirroring
+    generate_story.write_merged_config (baselines compile from the
+    same effective config the morfcc runtime loads)"""
+    from pathlib import Path as _Path
+
+    from yaml import safe_load as _safe_load
+
+    from .load import STORY_DIR
+
+    base = _safe_load(_Path("config.yaml").read_text()) or {}
+
+    def merge(b, o):
+        merged = dict(b)
+        for k, v in o.items():
+            if v is None:
+                merged.pop(k, None)
+            elif isinstance(v, dict) and isinstance(merged.get(k), dict):
+                merged[k] = merge(merged[k], v)
+            else:
+                merged[k] = v
+        return merged
+
+    overlay_path = STORY_DIR / "config.yaml"
+    if overlay_path.is_file():
+        base = merge(base, _safe_load(overlay_path.read_text()) or {})
+    return base
+
+
+def _compile_baselines(config: dict) -> dict:
+    """derived baselines: config rule lists compiled to AST+centroid
+    pairs the runtime evaluates per tick (first match wins)"""
+    from .conditions import CondError, parse_condition_str
+
+    out: dict[str, Any] = {"mood": {}, "relationship": {}}
+    mood_cfg = config.get("mood") or {}
+    for char, raw in (mood_cfg.get("baselines") or {}).items():
+        rules = raw if isinstance(raw, list) else [{"emotion": raw}]
+        compiled = []
+        for rule in rules:
+            if isinstance(rule, dict):
+                cond_raw, pick = rule.get("if"), rule.get("emotion", rule.get("centroid"))
+            else:
+                cond_raw, pick = None, rule
+            centroid = pick if isinstance(pick, list) else (
+                (mood_cfg.get("emotions") or {}).get(pick) or {}
+            ).get("centroid")
+            cond = None
+            if cond_raw:
+                try:
+                    cond = parse_condition_str(str(cond_raw))
+                except CondError as e:
+                    raise ValueError(
+                        f"mood baseline for {char}: bad condition {cond_raw!r}: {e}"
+                    ) from e
+            compiled.append({"if": cond, "centroid": centroid})
+        out["mood"][char] = compiled
+    rel_cfg = config.get("relationship") or {}
+    for pair, raw in (rel_cfg.get("baselines") or {}).items():
+        rules = raw if isinstance(raw, list) else [{"status": raw}]
+        compiled = []
+        for rule in rules:
+            if isinstance(rule, dict):
+                cond_raw, pick = rule.get("if"), rule.get("status", rule.get("centroid"))
+            else:
+                cond_raw, pick = None, rule
+            centroid = pick if isinstance(pick, list) else (
+                (rel_cfg.get("statuses") or {}).get(pick) or {}
+            ).get("centroid")
+            cond = None
+            if cond_raw:
+                try:
+                    cond = parse_condition_str(str(cond_raw))
+                except CondError as e:
+                    raise ValueError(
+                        f"relationship baseline for {pair}: bad condition {cond_raw!r}: {e}"
+                    ) from e
+            compiled.append({"if": cond, "centroid": centroid})
+        out["relationship"][pair] = compiled
+    return out
+
+
 def generate_json(
     parts: dict[str, NodeIR], i18n: dict[str, dict[str, str]] | None = None
 ) -> dict[str, Any]:
@@ -81,6 +163,10 @@ def generate_json(
             entry["presentation"] = node.presentation
         if node.transition:
             entry["transition"] = node.transition
+        if node.graph_row is not None:
+            entry["graphRow"] = node.graph_row
+        if node.graph_order is not None:
+            entry["graphOrder"] = node.graph_order
         if node.next:
             entry["next"] = node.next
         if node.next_if:
@@ -110,6 +196,7 @@ def generate_json(
     return {
         "version": 2,
         "nodes": nodes,
+        "baselines": _compile_baselines(_merged_config_for_baselines()),
         "ends": ends,
         "meta": {
             "endings": [{"id": i, "title": node_title(parts[i])} for i in endings]
