@@ -5,12 +5,15 @@ from __future__ import annotations
 import functools
 import html
 import math
+import re
 import subprocess
 import threading
 import time
+from base64 import b64encode
 from collections import Counter
 from collections.abc import Callable, Iterator
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from json import dumps
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -41,6 +44,157 @@ RETURN_NODE = "__return__"
 
 WORDS_PER_MINUTE = 200
 REPORT_WALKS = 200
+
+
+def _state_token(state: dict[str, Any]) -> str:
+    """URL-quoted ?state= blob from the simulator's own empty_state (4.2/4.40)"""
+    raw = b64encode(dumps(state).encode()).decode()
+    return quote(raw, safe="")
+
+
+def _launch_token(
+    node_id: str, overrides: dict[str, Any] | None = None
+) -> str:
+    """one reusable per-node state blob: empty_state() parked on node_id"""
+    from simulator import empty_state
+
+    state = empty_state()
+    state["path"] = [node_id]
+    if overrides:
+        # _example_state renders vars flat beside the special keys
+        var_override = dict(overrides.get("vars") or {})
+        for key, value in overrides.items():
+            if key in ("visits", "threads", "unlocks"):
+                if value:
+                    state[key] = value
+            elif key != "vars":
+                var_override[key] = value
+        if var_override:
+            state["vars"] = var_override
+    return _state_token(state)
+
+
+def _launch_links(node_id: str, token: str | None = None) -> str:
+    """Play here / Debug here anchors; the graph/report JS docks them if asked"""
+    token = token or _launch_token(node_id)
+    play = f"index.html?state={token}&autostart=1"
+    debug = f"{play}&debug=1"
+    return (
+        f'<span class="launch-links">'
+        f'<a class="launch" href="{play}" target="_blank" rel="noopener" '
+        f'data-launch="play">Play here</a>'
+        f'<a class="launch" href="{debug}" target="_blank" rel="noopener" '
+        f'data-launch="debug">Debug here</a>'
+        f"</span>"
+    )
+
+
+def _state_usage(parts: dict[str, NodeIR]) -> dict[str, dict[str, list[str]]]:
+    """node id -> {sets, reads, spends} for the graph panel/report explorer"""
+    usage: dict[str, dict[str, list[str]]] = {}
+    mood_agg: dict[str, Any] = {}
+    mood_top: dict[str, Any] = {}
+    try:
+        import simulator as _sim
+
+        _sim.load_artifact()
+        _logs = _sim.simulate(36, 250, record=True).get("log") or []
+        _sums: dict[str, dict[str, dict[str, float]]] = {}
+        _counts: dict[str, dict[str, int]] = {}
+        for _log in _logs:
+            _state = _sim.empty_state()
+            for _action in _log:
+                _state, _steps = _sim.apply_transition(_state, _action)
+                if not _state.get("path"):
+                    continue
+                _nid = _state["path"][-1]
+                for _char, _axes in (_state.get("mood") or {}).items():
+                    _csum = _sums.setdefault(_nid, {}).setdefault(_char, {})
+                    _counts.setdefault(_nid, {})[_char] = _counts.get(_nid, {}).get(_char, 0) + 1
+                    for _ax, _val in (_axes or {}).items():
+                        if isinstance(_val, (int, float)) and not isinstance(_val, bool):
+                            _csum[_ax] = _csum.get(_ax, 0.0) + float(_val)
+        for _nid, _chars in _sums.items():
+            mood_agg[_nid] = {
+                _char: {
+                    _ax: round(_total / _counts[_nid][_char], 1)
+                    for _ax, _total in _axes_sums.items()
+                }
+                for _char, _axes_sums in _chars.items()
+            }
+            _node = parts.get(_nid)
+            _pov = (_node.variants[0].pov if _node and _node.variants else None) or ""
+            _char = _pov.lower()
+            if _char not in mood_agg[_nid]:
+                _char = "skye" if "skye" in mood_agg[_nid] else next(iter(mood_agg[_nid]), None)
+            if _char:
+                mood_top[_nid] = _sim._classify_mood(
+                    _char, {"mood": {_char: mood_agg[_nid][_char]}}
+                ).get("emotion")
+    except Exception:  # noqa: BLE001 - tinting is best-effort
+        mood_agg = {}
+        mood_top = {}
+
+    for name, node in sorted(parts.items()):
+        spends: list[str] = []
+        for variant in node.variants:
+            for _, line_text in variant.src:
+                stripped = line_text.strip()
+                if stripped.startswith(("/mood ", "/rel ")):
+                    cleaned = stripped.lstrip("/").strip()
+                    if cleaned not in spends:
+                        spends.append(cleaned)
+        sets_all: set[str] = set()
+        reads_all: set[str] = set()
+
+        def collect_fx(lines):
+            for line in lines or []:
+                for tok in line:
+                    if not isinstance(tok, dict):
+                        continue
+                    if tok.get("t") == "fx":
+                        yield tok
+                    for key in ("then", "else"):
+                        yield from collect_fx(tok.get(key) or [])
+                    for branch in tok.get("branches") or []:
+                        yield from collect_fx(branch)
+                    for choice in tok.get("choices") or []:
+                        yield from collect_fx(choice.get("then") or [])
+
+        def cond_buckets(cond, acc):
+            if isinstance(cond, dict):
+                if cond.get("op") == "mood_char":
+                    acc.add(f"mood.{cond.get('char')}")
+                elif cond.get("op") == "rel_pair":
+                    acc.add(f"relationship.{cond.get('a')}.{cond.get('b')}")
+                for value in cond.values():
+                    cond_buckets(value, acc)
+            elif isinstance(cond, list):
+                for value in cond:
+                    cond_buckets(value, acc)
+
+        for variant in node.variants:
+            sets_all |= _part_writes(variant)
+            all_fx = list(variant.effects or [])
+            all_fx += [e for c in all_choices(variant) for e in (c.effects or [])]
+            all_fx += list(collect_fx(variant.lines))
+            for fx in all_fx:
+                op = fx.get("op") or ""
+                if op.startswith("mood_"):
+                    sets_all.add(f"mood.{fx.get('char')}")
+                elif op.startswith("rel_"):
+                    sets_all.add(f"relationship.{fx.get('a')}.{fx.get('b')}")
+            for cond in variant_conds(variant):
+                reads_all |= _all_reads(cond)
+                cond_buckets(cond, reads_all)
+        usage[name] = {
+            "sets": sorted(sets_all),
+            "reads": sorted(reads_all),
+            "moodAvg": mood_agg.get(name, {}),
+            "moodTop": mood_top.get(name),
+            "spends": spends,
+        }
+    return usage
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +393,7 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   button, select { font: inherit; color: var(--fg-2); background: var(--panel-2);
     border: 1px solid var(--border); border-radius: 6px; padding: .28rem .65rem; cursor: pointer; }
   button:hover { border-color: var(--accent); color: var(--fg); }
+  button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
   input[type="search"], #jump { font: inherit; color: var(--fg); background: var(--bg-2);
     border: 1px solid var(--border); border-radius: 6px; padding: .32rem .6rem; min-width: 13rem; }
   input[type="search"]::placeholder, #jump::placeholder { color: var(--muted); }
@@ -326,11 +481,41 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   .arrowhead-3 { fill: var(--orange); }
   .minigraph { width: 100%; height: auto; margin: .3rem 0 .2rem; }
   .mininode.target rect { fill: var(--panel-2); }
+  .moodbar { display: flex; align-items: center; gap: .4rem; font-size: 12px; margin: .15rem 0; }
+  .moodbar-label { width: 5.2rem; color: #51617a; text-transform: capitalize; }
+  .moodbar-track { flex: 1; height: .55rem; background: #edf0f4; border-radius: 3px; overflow: hidden; }
+  .moodbar-fill { display: block; height: 100%; background: #7fa8c9; }
+  .moodbar-val { width: 2.4rem; text-align: right; color: #51617a; }
   details.more { margin: .5rem 0; }
   details.more summary { cursor: pointer; color: var(--fg-2); font-size: 13px; }
   details.more summary:hover { color: var(--fg); }
+  .legend .swatch.add { background: var(--ok); border-color: var(--ok); }
+  .legend .swatch.change { background: var(--warn); border-color: var(--warn); }
+  .legend .swatch.remove { background: var(--bad); border-color: var(--bad); }
+  .ek.back { border-top-style: dashed; border-color: var(--accent); transform: rotate(-12deg); }
+  .edge.back { stroke: var(--accent); stroke-dasharray: 4 4; stroke-width: 1.1; }
+  .edge.selected, .edge:hover { stroke: var(--hover); stroke-width: 2.6; }
+  .edge-label.selected, .edge-label:hover { fill: var(--fg); }
+  svg.show-diff .node.diff-added rect, svg.show-diff .node.diff-added polygon { stroke: var(--ok); stroke-width: 2.6; }
+  svg.show-diff .node.diff-changed rect, svg.show-diff .node.diff-changed polygon { stroke: var(--warn); stroke-width: 2.6; }
+  svg.show-diff .node.diff-removed rect { stroke: var(--bad); stroke-dasharray: 3 3; fill: color-mix(in srgb, var(--bad) 14%, var(--node-fill)); }
+  svg:not(.show-diff) .node.diff-removed,
+  svg:not(.show-diff) .edge.diff-removed,
+  svg:not(.show-diff) .edge-label.diff-removed,
+  svg:not(.show-diff) .edge-hit.diff-removed { display: none !important; }
+  .node.group rect { stroke: var(--info); stroke-width: 3px; stroke-dasharray: 2 3; }
+  .node .label-group { fill: var(--info); font-size: 10.5px; font-weight: 700; }
+  .launch-links { display: inline-flex; gap: .35rem; flex-wrap: wrap; }
+  .launch-links a { color: var(--accent); }
+  #reader { width: 34rem; max-width: 46vw; border-left: 1px solid var(--border);
+            background: var(--panel); display: flex; flex-direction: column; }
+  #reader[hidden] { display: none; }
+  #reader .reader-head { display: flex; align-items: center; gap: .5rem; padding: .5rem .7rem;
+                         border-bottom: 1px solid var(--border); font-size: 12.5px; }
+  #reader iframe { flex: 1 1 auto; width: 100%; border: 0; background: #111; }
+  .edge-hit { stroke: transparent; stroke-width: 12; fill: none; cursor: pointer; }
   @media print {
-    header .row:last-child, #zoom, .panel-actions { display: none; }
+    header .row:last-child, #zoom, .panel-actions, #reader { display: none; }
     main { display: block; }
     #panel { width: auto; max-width: none; border-left: 0; }
   }
@@ -356,15 +541,29 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
     </span>
     <input id="jump" list="jump-list" placeholder="Jump to node…" autocomplete="off" aria-label="Jump to node">
     <datalist id="jump-list"></datalist>
+    <select id="collapse" aria-label="Collapse graph">
+      <option value="">No collapse</option>
+      <option value="chapter">Collapse chapters</option>
+      <option value="folder">Collapse folders</option>
+      <option value="choices">Collapse choice groups</option>
+    </select>
+    <button id="focus-toggle" type="button" aria-pressed="false" title="Focus the selected node's neighbourhood">focus</button>
+    <button id="trace-toggle" type="button" aria-pressed="false" title="Trace everything reachable from a start">trace</button>
+    <button id="diff-toggle" type="button" aria-pressed="false" title="Overlay changes since the last build">diff</button>
+    <label class="check"><input id="dock-reader" type="checkbox"> dock player</label>
     <span class="legend" aria-label="Legend">
       <span class="item"><span class="swatch start"></span>start</span>
       <span class="item"><span class="swatch end"></span>ending</span>
-      <span class="item"><span class="swatch missing"></span>missing</span>
+      <span class="item"><span class="swatch missing"></span>missing <span class="muted">node tint = dominant mood (simulated walks)</span></span>
       <span class="item"><span class="swatch warn"></span>warning</span>
+      <span class="item"><span class="swatch add"></span>added</span>
+      <span class="item"><span class="swatch change"></span>changed</span>
+      <span class="item"><span class="swatch remove"></span>removed</span>
       <span class="item"><span class="ek"></span>goto</span>
       <span class="item"><span class="ek next"></span>next</span>
       <span class="item"><span class="ek call"></span>call</span>
       <span class="item"><span class="ek ret"></span>return</span>
+      <span class="item"><span class="ek back"></span>back</span>
     </span>
   </div>
 </header>
@@ -381,137 +580,26 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
     <div id="panel-body" aria-live="polite"><h2>Node</h2><p class="muted">Click a node (or tab to it and
     press Enter): source, variants and warnings appear here.</p></div>
   </aside>
+  <aside id="reader" aria-label="Docked player" hidden>
+    <div class="reader-head"><b id="reader-title">Player</b><span class="spacer"></span>
+      <button type="button" id="reader-close" aria-label="Close player">close</button></div>
+    <iframe id="reader-frame" title="Docked story player"></iframe>
+  </aside>
 </main>
 <script>
 const DATA = __DATA__;
 const NS = "http://www.w3.org/2000/svg";
-const byId = {};
-DATA.nodes.forEach(n => byId[n.id] = n);
-
-// --- layout: fixed chapter rows: every node sits 260px below the
-// previous chapter number, and all nodes sharing a chapter number
-// share one row (width carries the route spread). Within a row,
-// barycenter sweeps (neighbours in the rows above/below pull the
-// order) minimise crossings; unnumbered nodes fall back to their
-// shortest-path depth from a start as the row index ---
-const depth = {};
-const queue = [];
-DATA.nodes.filter(n => n.start).forEach(n => { depth[n.id] = 0; queue.push(n.id); });
-while (queue.length) {
-  const id = queue.shift();
-  const nd = depth[id] + 1;
-  DATA.edges.forEach(e => {
-    if (e.from !== id || e.style === "return") return;
-    if (depth[e.to] === undefined) { depth[e.to] = nd; queue.push(e.to); }
-  });
-}
-const reachedDepth = Math.max(0, ...Object.values(depth));
-DATA.nodes.forEach(n => { if (depth[n.id] === undefined) depth[n.id] = reachedDepth + 1; });
-DATA.nodes.forEach(n => {
-  const m = /^ch-(\\d+)/.exec(n.id);
-  n.row = m ? Number(m[1]) : (n.return ? reachedDepth + 1 : depth[n.id]);
-});
-const layers = {};
-DATA.nodes.forEach(n => { (layers[n.row] ??= []).push(n); });
-Object.values(layers).forEach(ns =>
-  ns.sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true})));
-const rowKeys = Object.keys(layers).map(Number).sort((a, b) => a - b);
-const maxLayer = Math.max(1, ...Object.values(layers).map(ns => ns.length));
-const minRow = rowKeys.length ? rowKeys[0] : 0;
-const maxRow = rowKeys.length ? rowKeys[rowKeys.length - 1] : 0;
-let W = Math.max(820, maxLayer * 400 + 280);
-const ROW_H = 170;
-let H = 200 + (maxRow - minRow + 1) * ROW_H;
-DATA.nodes.forEach(n => {
-  const longest = Math.max(n.id.length, (n.title || "").length,
-    ((n.chapter || "") + " " + (n.pov || "")).length);
-  n.rx = Math.min(175, Math.max(70, longest * 3.6 + 18));
-  n.ry = n.title ? 46 : 34;
-});
-// barycenter ordering: alternate top-down (predecessor pull) and
-// bottom-up (successor pull) sweeps over the initial id order
-const preds = {}, succs = {};
-DATA.edges.forEach(e => {
-  if (!byId[e.from] || !byId[e.to]) return;
-  (succs[e.from] ??= []).push(e.to);
-  (preds[e.to] ??= []).push(e.from);
-});
-function rowPositions() {
-  const pos = {};
-  Object.values(layers).forEach(ns => ns.forEach((n, i) => { pos[n.id] = i; }));
-  return pos;
-}
-function barycenterSort(row, neighbours) {
-  const pos = rowPositions();
-  const centre = (row.length - 1) / 2;
-  row.sort((a, b) => {
-    const avg = n => {
-      const ns = neighbours[n.id] || [];
-      return ns.length
-        ? ns.reduce((s, id) => s + (pos[id] ?? centre), 0) / ns.length
-        : pos[n.id];
-    };
-    return avg(a) - avg(b);
-  });
-}
-for (let sweep = 0; sweep < 3; sweep++) {
-  rowKeys.forEach(r => barycenterSort(layers[r], preds));
-  [...rowKeys].reverse().forEach(r => barycenterSort(layers[r], succs));
-}
-Object.entries(layers).forEach(([d, ns]) => {
-  ns.forEach(n => { n.y = 150 + (Number(d) - minRow) * ROW_H; });
-});
-// parent-anchored placement with relaxation: each node settles at
-// the median of its neighbours, rows re-spread to minimum column
-// spacing each round. Main lines run straight, branches hang
-// beneath their parents, endings stay leaves beside the line.
-rowKeys.forEach(r => {
-  const ns = layers[r];
-  ns.forEach((n, i) => {
-    const ps = (preds[n.id] || []).filter(id => byId[id] && byId[id].row < r);
-    n.x = ps.length
-      ? ps.reduce((s, id) => s + byId[id].x, 0) / ps.length
-      : W / 2 + (i - (ns.length - 1) / 2) * 400;
-  });
-});
-function spreadRow(ns) {
-  for (let i = 1; i < ns.length; i++) {
-    if (ns[i].x < ns[i - 1].x + 400) ns[i].x = ns[i - 1].x + 400;
-  }
-  for (let i = ns.length - 2; i >= 0; i--) {
-    if (ns[i].x > ns[i + 1].x - 400) ns[i].x = ns[i + 1].x - 400;
-  }
-  if (ns.length && ns[0].x < 210) {
-    const shift = 210 - ns[0].x;
-    ns.forEach(n => { n.x += shift; });
-  }
-}
-rowKeys.forEach(r => spreadRow(layers[r]));
-const anchorNode = DATA.nodes.find(n => n.start);
-const anchorX0 = anchorNode ? anchorNode.x : 0;
-for (let iter = 0; iter < 24; iter++) {
-  DATA.nodes.forEach(n => {
-    const ns = [...(preds[n.id] || []), ...(succs[n.id] || [])].filter(id => byId[id]);
-    if (!ns.length) return;
-    const xs = ns.map(id => byId[id].x).sort((a, b) => a - b);
-    n.x = xs[Math.floor(xs.length / 2)];
-  });
-  rowKeys.forEach(r => spreadRow(layers[r]));
-  if (anchorNode) {
-    const shift = anchorX0 - anchorNode.x;
-    if (shift) DATA.nodes.forEach(n => { n.x += shift; });
-  }
-}
-const minX = Math.min(...DATA.nodes.map(n => n.x));
-{ const s = 210 - minX; if (s) DATA.nodes.forEach(n => { n.x += s; }); }
-W = Math.max(W, ...DATA.nodes.map(n => n.x + 210));
-
-// --- render ---
+const diffInfo = DATA.diff || null;
+const diffSets = {
+  added: new Set((diffInfo && diffInfo.added) || []),
+  changed: new Set(((diffInfo && (diffInfo.changed_ids || diffInfo.changed)) || []).map(v => typeof v === "string" ? v : v.id)),
+  removed: new Set((diffInfo && diffInfo.removed) || []),
+};
 const svg = document.getElementById("canvas");
 svg.setAttribute("width", "100%");
 svg.setAttribute("height", "100%");
 const defs = document.createElementNS(NS, "defs");
-[["choice", 0], ["next", 1], ["call", 2], ["return", 3]].forEach(([style, i]) => {
+[["choice", 0], ["next", 1], ["call", 2], ["return", 3], ["back", 4]].forEach(([style, i]) => {
   const marker = document.createElementNS(NS, "marker");
   marker.setAttribute("id", "arrow-" + style);
   marker.setAttribute("viewBox", "0 0 10 10");
@@ -521,59 +609,477 @@ const defs = document.createElementNS(NS, "defs");
   marker.setAttribute("markerHeight", "7");
   marker.setAttribute("orient", "auto-start-reverse");
   const head = document.createElementNS(NS, "path");
-  head.setAttribute("class", "arrowhead-" + i);
+  head.setAttribute("class", "arrowhead-" + Math.min(i, 3));
+  if (style === "back") head.style.fill = "var(--accent)";
   head.setAttribute("d", "M0,0 L10,5 L0,10 z");
   marker.appendChild(head);
   defs.appendChild(marker);
 });
 svg.appendChild(defs);
-const vp = document.createElementNS(NS, "g");
+let vp = document.createElementNS(NS, "g");
 svg.appendChild(vp);
-const bandG = document.createElementNS(NS, "g");
-rowKeys.forEach((r, ri) => {
-  const y = 150 + (r - minRow) * ROW_H;
-  const band = document.createElementNS(NS, "rect");
-  band.setAttribute("x", 0); band.setAttribute("y", y - ROW_H / 2);
-  band.setAttribute("width", W); band.setAttribute("height", ROW_H);
-  band.setAttribute("class", "band" + (ri % 2 ? " odd" : ""));
-  bandG.appendChild(band);
-  const lab = document.createElementNS(NS, "text");
-  lab.setAttribute("class", "rowlabel");
-  lab.setAttribute("x", 14); lab.setAttribute("y", y - ROW_H / 2 + 20);
-  lab.textContent = String(r);
-  bandG.appendChild(lab);
-});
-vp.appendChild(bandG);
 
-const edgeEls = [];
-DATA.edges.forEach(e => {
-  const s = byId[e.from], t = byId[e.to];
-  if (!s || !t) return;
-  const line = document.createElementNS(NS, "line");
-  const style = ["choice", "next", "call", "return"].includes(e.style) ? e.style : "choice";
-  line.setAttribute("class", "edge " + style);
-  line.setAttribute("marker-end", "url(#arrow-" + style + ")");
-  const label = document.createElementNS(NS, "text");
-  label.setAttribute("class", "edge-label");
-  label.setAttribute("text-anchor", "middle");
-  label.textContent = e.style === "next" ? "" : e.label;
-  vp.appendChild(line);
-  vp.appendChild(label);
-  edgeEls.push({e, line, label});
-});
+let collapseMode = "";
+let focusMode = false;
+let traceMode = false;
+let diffMode = false;
+let selectedId = null;
+let selectedParam = "";
+let selectedEdgeId = null;
+let view = null;
+let currentLayout = null;
+let filterActive = false;
+let matchMap = {};
+let activeChips = new Set();
+let tx = 0, ty = 0, k = 1;
 
-const nodeEls = {};
-function focusNode(id) {
-  if (filterActiveNow) return;
-  const keep = new Set(id ? [id, ...(preds[id] || []), ...(succs[id] || [])] : []);
-  Object.entries(nodeEls).forEach(([nid, {g}]) =>
-    g.classList.toggle("dim", !!id && !keep.has(nid)));
-  edgeEls.forEach(({e, line, label}) => {
-    const on = !id || e.from === id || e.to === id;
-    line.classList.toggle("dim", !!id && !on);
-    label.classList.toggle("dim", !!id && !on);
-  });
+function cloneNode(n) { return Object.assign({}, n); }
+function cloneEdge(e) { return Object.assign({}, e); }
+
+function groupKey(n, byId) {
+  if (collapseMode === "chapter") {
+    return n.chapter ? "chapter:" + n.chapter : null;
+  }
+  if (collapseMode === "folder") {
+    if (!n.folder || n.folder === "." || n.folder === "story") return null;
+    return "folder:" + n.folder;
+  }
+  if (collapseMode === "choices") {
+    const incoming = DATA.edges.filter(e => e.to === n.id && e.style !== "return");
+    if (!incoming.length) return null;
+    return "choices:" + incoming[0].from;
+  }
+  return null;
 }
+
+function buildView() {
+  const nodes = DATA.nodes.map(cloneNode);
+  const edges = DATA.edges.map(cloneEdge);
+  if (!collapseMode) return {nodes, edges};
+  const byId = {};
+  nodes.forEach(n => { byId[n.id] = n; });
+  const groups = {};
+  nodes.forEach(n => {
+    const key = groupKey(n, byId);
+    if (!key) return;
+    (groups[key] ??= []).push(n);
+  });
+  const remap = {};
+  const outNodes = [];
+  nodes.forEach(n => {
+    const key = groupKey(n, byId);
+    if (!key || groups[key].length < 2) { outNodes.push(n); remap[n.id] = n.id; return; }
+    if (remap[n.id]) return;
+    const members = groups[key];
+    const first = members[0];
+    members.forEach(m => { remap[m.id] = key; });
+    const records = members.flatMap(m => m.records || []);
+    const rows = members.map(m => m.graphRow).filter(v => Number.isInteger(v));
+    const orders = members.map(m => m.graphOrder).filter(v => Number.isInteger(v));
+    outNodes.push({
+      id: key,
+      group: true,
+      title: collapseMode === "chapter" ? "Chapter: " + first.chapter
+        : collapseMode === "folder" ? "Folder: " + first.folder
+        : "Choices from " + key.slice("choices:".length),
+      chapter: first.chapter || "",
+      folder: first.folder || "",
+      members: members.map(m => m.id),
+      count: members.length,
+      start: members.some(m => m.start),
+      end: members.some(m => m.end),
+      records: records,
+      choices: [], spends: [], sets: [], reads: [],
+      excerpt: members.map(m => m.id + (m.title ? " · " + m.title : "")),
+      excerpts: [], unreachable: members.every(m => m.unreachable),
+      graphRow: rows.length ? Math.min(...rows) : null,
+      graphOrder: orders.length ? Math.min(...orders) : null,
+    });
+  });
+  const outEdges = [];
+  const seen = new Map();
+  edges.forEach(e => {
+    const from = remap[e.from] || e.from, to = remap[e.to] || e.to;
+    if (from === to) return;
+    const key = from + "|" + to + "|" + e.style + "|" + e.label;
+    const existing = seen.get(key);
+    if (existing) {
+      if (!existing.orig.includes(e.id)) existing.orig.push(e.id);
+      return;
+    }
+    const merged = {id: e.id, orig: [e.id], from, to, label: e.label, style: e.style};
+    seen.set(key, merged);
+    outEdges.push(merged);
+  });
+  return {nodes: outNodes, edges: outEdges};
+}
+
+function layoutView(nodes, edges) {
+  const byId = {};
+  nodes.forEach(n => { byId[n.id] = n; });
+  const out = {}, inc = {};
+  nodes.forEach(n => { out[n.id] = []; inc[n.id] = []; });
+  edges.forEach((e, idx) => {
+    e._order = idx;
+    if (!byId[e.from] || !byId[e.to]) return;
+    out[e.from].push(e);
+    inc[e.to].push(e);
+  });
+  const depth = {}, parentOrder = {};
+  const starts = nodes.filter(n => n.start);
+  const seeds = starts.length ? starts : nodes.filter(n => !inc[n.id].length);
+  const queue = [];
+  let seq = 0;
+  seeds.forEach(n => { if (depth[n.id] === undefined) { depth[n.id] = 0; queue.push(n.id); } });
+  while (queue.length) {
+    const id = queue.shift();
+    const ordered = out[id].slice().sort((a, b) => a._order - b._order);
+    ordered.forEach(e => {
+      if (e.style === "return" || depth[e.to] !== undefined) return;
+      depth[e.to] = depth[id] + 1;
+      parentOrder[e.to] = seq++;
+      queue.push(e.to);
+    });
+  }
+  const maxDepth = Math.max(-1, ...Object.values(depth));
+  nodes.forEach(n => {
+    if (depth[n.id] === undefined) { depth[n.id] = maxDepth + 1; parentOrder[n.id] = seq++; }
+  });
+  nodes.forEach(n => {
+    n.row = Number.isInteger(n.graphRow) ? n.graphRow : depth[n.id];
+    n.order = Number.isInteger(n.graphOrder) ? n.graphOrder : (parentOrder[n.id] ?? 1e9);
+  });
+  const rows = {};
+  nodes.forEach(n => { (rows[n.row] ??= []).push(n); });
+  const rowKeys = Object.keys(rows).map(Number).sort((a, b) => a - b);
+  const baseSort = (a, b) => (a.order - b.order) || a.id.localeCompare(b.id, undefined, {numeric: true});
+  rowKeys.forEach(r => rows[r].sort(baseSort));
+
+  const preds = {}, succs = {};
+  nodes.forEach(n => { preds[n.id] = []; succs[n.id] = []; });
+  edges.forEach(e => {
+    if (!byId[e.from] || !byId[e.to]) return;
+    const forward = byId[e.from].row < byId[e.to].row && e.style !== "return";
+    e.back = !forward;
+    if (!e.back) {
+      succs[e.from].push(e.to);
+      preds[e.to].push(e.from);
+    }
+  });
+
+  function rowPositions() {
+    const pos = {};
+    rowKeys.forEach(r => rows[r].forEach((n, i) => { pos[n.id] = i; }));
+    return pos;
+  }
+  function barycenterSort(row, neighbours) {
+    const pos = rowPositions();
+    const centre = new Map();
+    row.forEach((n, i) => centre.set(n.id, i));
+    row.sort((a, b) => {
+      const avg = n => {
+        const ns = neighbours[n.id] || [];
+        return ns.length
+          ? ns.reduce((s, id) => s + (pos[id] ?? 0), 0) / ns.length
+          : centre.get(n.id);
+      };
+      const diff = avg(a) - avg(b);
+      if (Math.abs(diff) > 1e-6) return diff;
+      return baseSort(a, b);
+    });
+  }
+  for (let sweep = 0; sweep < 3; sweep++) {
+    rowKeys.forEach(r => barycenterSort(rows[r], preds));
+    [...rowKeys].reverse().forEach(r => barycenterSort(rows[r], succs));
+  }
+
+  const MAX_PER_LINE = 5;
+  let nextY = 150;
+  const rowInfo = {};
+  rowKeys.forEach(r => {
+    const ns = rows[r];
+    const lines = Math.max(1, Math.ceil(ns.length / MAX_PER_LINE));
+    rowInfo[r] = {y: nextY, height: 70 + lines * 100, ns};
+    nextY += rowInfo[r].height;
+  });
+  const H = nextY + 70;
+  seeds.forEach((n, i) => { if (n.x === undefined) n.x = i * 400 + 280; });
+  rowKeys.forEach(r => {
+    const ns = rows[r];
+    ns.forEach((n, i) => {
+      const lane = Math.floor(i / MAX_PER_LINE);
+      n.lane = lane;
+      n.y = rowInfo[r].y + 30 + lane * 100;
+      const ps = (preds[n.id] || []).map(id => byId[id]).filter(p => p && p.row < r);
+      if (n.x === undefined) {
+        n.x = ps.length ? ps.reduce((s, p) => s + p.x, 0) / ps.length
+          : (i % MAX_PER_LINE) * 400 + 280;
+      }
+    });
+  });
+  function spreadRow(ns) {
+    for (let i = 1; i < ns.length; i++) {
+      if (ns[i].x < ns[i - 1].x + 400) ns[i].x = ns[i - 1].x + 400;
+    }
+    for (let i = ns.length - 2; i >= 0; i--) {
+      if (ns[i].x > ns[i + 1].x - 400) ns[i].x = ns[i + 1].x - 400;
+    }
+    if (ns.length && ns[0].x < 210) {
+      const shift = 210 - ns[0].x;
+      ns.forEach(n => { n.x += shift; });
+    }
+  }
+  rowKeys.forEach(r => spreadRow(rows[r]));
+  const anchorNode = nodes.find(n => n.start);
+  const anchorX0 = anchorNode ? anchorNode.x : 0;
+  for (let iter = 0; iter < 24; iter++) {
+    nodes.forEach(n => {
+      const ns = [...new Set([...(preds[n.id] || []), ...(succs[n.id] || [])])]
+        .map(id => byId[id]).filter(Boolean);
+      if (!ns.length) return;
+      const xs = ns.map(p => p.x).sort((a, b) => a - b);
+      n.x = xs[Math.floor(xs.length / 2)];
+    });
+    rowKeys.forEach(r => spreadRow(rows[r]));
+    if (anchorNode) {
+      const shift = anchorX0 - anchorNode.x;
+      if (shift) nodes.forEach(n => { n.x += shift; });
+    }
+  }
+  const minX = nodes.length ? Math.min(...nodes.map(n => n.x)) : 0;
+  { const shift = 210 - minX; if (shift) nodes.forEach(n => { n.x += shift; }); }
+  const W = Math.max(820, ...nodes.map(n => n.x + 220));
+  nodes.forEach(n => {
+    const longest = Math.max(n.id.length, (n.title || "").length,
+      ((n.chapter || "") + " " + (n.pov || "")).length);
+    n.rx = Math.min(175, Math.max(70, longest * 3.6 + 18));
+    n.ry = (n.title && !n.group) || n.group ? 46 : 34;
+  });
+  return {byId, rows, rowKeys, rowInfo, W, H, preds, succs, anchorNode};
+}
+
+function edgeUrl(n, debug) {
+  if (!n || !n.play) return "";
+  let url = "index.html?state=" + n.play + "&autostart=1";
+  if (debug) url += "&debug=1";
+  return url;
+}
+
+function openReader(url, title) {
+  const reader = document.getElementById("reader");
+  document.getElementById("reader-title").textContent = title || "Player";
+  const withEmbed = url.includes("embed=1") ? url : url + "&embed=1";
+  document.getElementById("reader-frame").src = withEmbed;
+  reader.hidden = false;
+}
+function closeReader() {
+  const reader = document.getElementById("reader");
+  reader.hidden = true;
+  document.getElementById("reader-frame").src = "about:blank";
+}
+document.getElementById("reader-close").addEventListener("click", closeReader);
+function launchHref(n, debug) {
+  const base = edgeUrl(n, debug);
+  return base ? base + "&embed=1" : "";
+}
+function launchAnchor(n, debug) {
+  const a = document.createElement("a");
+  a.className = "btn launch";
+  a.href = edgeUrl(n, debug);
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.dataset.embed = launchHref(n, debug);
+  a.textContent = debug ? "Debug here" : "Play here";
+  a.addEventListener("click", ev => {
+    if (!document.getElementById("dock-reader").checked) return;
+    ev.preventDefault();
+    openReader(a.dataset.embed, debug ? "Debug " + n.id : "Play " + n.id);
+  });
+  return a;
+}
+
+function findViewNode(id) {
+  if (!view || !id) return null;
+  return view.nodes.find(n => n.id === id)
+    || view.nodes.find(n => n.group && (n.members || []).includes(id))
+    || null;
+}
+function findViewEdge(id) {
+  if (!view || !id) return null;
+  return view.edges.find(e => e.id === id || (e.orig || []).includes(id)) || null;
+}
+function renderGraph() {
+  view = buildView();
+  const previous = selectedId, previousEdge = selectedEdgeId;
+  const keptNode = findViewNode(previous);
+  selectedId = keptNode ? keptNode.id : null;
+  const keptEdge = findViewEdge(previousEdge);
+  selectedEdgeId = keptEdge ? keptEdge.id : null;
+  const layout = layoutView(view.nodes, view.edges);
+  currentLayout = layout;
+  vp.remove();
+  vp = document.createElementNS(NS, "g");
+  svg.appendChild(vp);
+  const bandG = document.createElementNS(NS, "g");
+  layout.rowKeys.forEach((r, ri) => {
+    const info = layout.rowInfo[r];
+    const band = document.createElementNS(NS, "rect");
+    band.setAttribute("x", 0);
+    band.setAttribute("y", info.y - 30);
+    band.setAttribute("width", layout.W);
+    band.setAttribute("height", info.height);
+    band.setAttribute("class", "band" + (ri % 2 ? " odd" : ""));
+    bandG.appendChild(band);
+    const lab = document.createElementNS(NS, "text");
+    lab.setAttribute("class", "rowlabel");
+    lab.setAttribute("x", 14);
+    lab.setAttribute("y", info.y - 8);
+    lab.textContent = String(r);
+    bandG.appendChild(lab);
+  });
+  vp.appendChild(bandG);
+
+  const edgeEls = [];
+  view.edges.forEach(e => {
+    const s = layout.byId[e.from], t = layout.byId[e.to];
+    if (!s || !t) return;
+    let style = ["choice", "next", "call", "return"].includes(e.style) ? e.style : "choice";
+    if (e.back && style !== "return") style = "back";
+    const hit = document.createElementNS(NS, "path");
+    const diffEdge = diffSets.removed.has(e.from) || diffSets.removed.has(e.to);
+    hit.setAttribute("class", "edge-hit" + (diffEdge ? " diff-removed" : ""));
+    hit.setAttribute("data-edge", e.id);
+    hit.setAttribute("aria-label", "Edge " + e.from + " to " + e.to);
+    hit.addEventListener("pointerdown", ev => ev.stopPropagation());
+    hit.addEventListener("click", ev => { ev.stopPropagation(); selectEdge(e); });
+    const line = document.createElementNS(NS, "line");
+    line.setAttribute("class", "edge " + style + (e.back ? " back" : "") +
+      (diffEdge ? " diff-removed" : "") +
+      (e.id === selectedEdgeId ? " selected" : ""));
+    line.setAttribute("data-edge", e.id);
+    line.setAttribute("marker-end", "url(#arrow-" + style + ")");
+    line.style.cursor = "pointer";
+    line.addEventListener("pointerdown", ev => ev.stopPropagation());
+    line.addEventListener("click", ev => { ev.stopPropagation(); selectEdge(e); });
+    const label = document.createElementNS(NS, "text");
+    label.setAttribute("class", "edge-label" + (diffEdge ? " diff-removed" : ""));
+    label.setAttribute("data-edge", e.id);
+    label.setAttribute("text-anchor", "middle");
+    label.textContent = e.style === "next" ? "" : e.label;
+    label.style.cursor = "pointer";
+    label.addEventListener("click", ev => { ev.stopPropagation(); selectEdge(e); });
+    vp.appendChild(hit);
+    vp.appendChild(line);
+    vp.appendChild(label);
+    edgeEls.push({e, line, label, hit, style});
+  });
+
+  const nodeEls = {};
+  view.nodes.forEach(n => {
+    const g = document.createElementNS(NS, "g");
+    const diffCls = diffSets.added.has(n.id) ? " diff-added"
+      : diffSets.changed.has(n.id) ? " diff-changed"
+      : diffSets.removed.has(n.id) ? " diff-removed" : "";
+    g.setAttribute("class", "node" + (n.start ? " start" : "") +
+      (n.end ? " end" : "") + (n.missing ? " missing" : "") +
+      (n.unreachable ? " unreachable" : "") + (n.return ? " return" : "") +
+      (n.group ? " group" : "") + diffCls +
+      (n.id === selectedId ? " match" : ""));
+    g.setAttribute("tabindex", "0");
+    g.setAttribute("role", "button");
+    g.setAttribute("aria-label", "Node " + n.id +
+      (n.end ? ", ending" : "") + (n.start ? ", start" : "") +
+      (n.group ? ", group of " + n.count + " nodes" : "") +
+      (n.records.length ? ", " + n.records.length + " warning" + (n.records.length > 1 ? "s" : "") : ""));
+    const tip = document.createElementNS(NS, "title");
+    tip.textContent = [n.id, n.title, n.chapter].filter(Boolean).join(" · ");
+    g.appendChild(tip);
+    g.appendChild(shapeFor(n));
+    const label = document.createElementNS(NS, "text");
+    label.setAttribute("class", "label");
+    label.setAttribute("text-anchor", "middle");
+    const labelLines = [n.return ? "return to caller" : (n.group ? n.title : n.id)];
+    if (!n.return && !n.group && n.title && n.title !== n.id) {
+      labelLines.push(n.title.length > 30 ? n.title.slice(0, 29) + "…" : n.title);
+    }
+    if (n.group) labelLines.push(n.count + " nodes");
+    else {
+      const meta = [n.chapter, n.pov].filter(Boolean).join(" · ") +
+        ((n.choices || []).length ? ` · ${n.choices.length} choice${n.choices.length > 1 ? "s" : ""}` : "");
+      if (meta) labelLines.push(meta);
+      const srCount = (n.sets || []).length + (n.reads || []).length;
+      if (srCount) labelLines.push(srCount + " state touches");
+      const outCount = (layout.succs[n.id] || []).length;
+      if (outCount) labelLines.push(outCount + (outCount > 1 ? " exits" : " exit"));
+      if (n.end) labelLines.push("ending");
+      if (n.start) labelLines.push("start");
+      if (n.graphRow !== undefined && n.graphRow !== null) {
+        labelLines.push("row " + n.graphRow + (n.graphOrder !== undefined && n.graphOrder !== null ? " · order " + n.graphOrder : ""));
+      }
+    }
+    label.setAttribute("y", -((labelLines.length - 1) * 7));
+    labelLines.forEach((text, li) => {
+      const tsp = document.createElementNS(NS, "tspan");
+      tsp.setAttribute("class", li === 0 ? (n.group ? "label-group" : "label-id")
+        : (text === "ending" ? "label-end"
+        : (text === "start" ? "label-start" : "label2")));
+      tsp.setAttribute("x", 0);
+      tsp.setAttribute("dy", li === 0 ? 0 : 14);
+      tsp.textContent = text;
+      label.appendChild(tsp);
+    });
+    g.appendChild(label);
+    if (n.records.length) {
+      const badge = document.createElementNS(NS, "circle");
+      badge.setAttribute("class", "warnbadge");
+      badge.setAttribute("cx", n.rx - 6);
+      badge.setAttribute("cy", -n.ry + 2);
+      badge.setAttribute("r", 9);
+      const count = document.createElementNS(NS, "text");
+      count.setAttribute("class", "count");
+      count.setAttribute("x", n.rx - 6);
+      count.setAttribute("y", -n.ry + 6);
+      count.setAttribute("text-anchor", "middle");
+      count.textContent = String(n.records.length);
+      g.appendChild(badge);
+      g.appendChild(count);
+    }
+    g.setAttribute("transform", `translate(${n.x},${n.y})`);
+    g.addEventListener("pointerenter", () => { if (!selectedId && !selectedEdgeId) hoverNode(n.id); });
+    g.addEventListener("pointerleave", () => { if (!selectedId && !selectedEdgeId) hoverNode(null); });
+    g.addEventListener("focus", () => { if (!selectedId && !selectedEdgeId) hoverNode(n.id); });
+    g.addEventListener("blur", () => { if (!selectedId && !selectedEdgeId) hoverNode(null); });
+    g.addEventListener("keydown", ev => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        centreOnNode(n);
+        selectNode(n);
+      }
+    });
+    vp.appendChild(g);
+    nodeEls[n.id] = {g, n};
+  });
+  view.nodeEls = nodeEls;
+  view.edgeEls = edgeEls;
+  view.layout = layout;
+  placeEdges();
+  applyVisibility();
+  if (selectedId && view.nodeEls[selectedId]) {
+    const n = view.nodes.find(x => x.id === selectedId);
+    selectNode(n, n.group ? selectedParam : undefined);
+  } else if (selectedEdgeId) {
+    const edge = view.edges.find(e => e.id === selectedEdgeId);
+    if (edge) selectEdge(edge);
+  } else if (!selectedId && !selectedEdgeId) showEmptyPanel();
+}
+
+const MOOD_COLORS = {
+  happy: "#d8f3dc", content: "#e3f2e1", calm: "#e6f4ea", excited: "#ffe8a3",
+  anxious: "#ffe3b3", confused: "#e4ddf5", sad: "#d6e4f0", lonely: "#cfd8e6",
+  angry: "#f8d7da", frustrated: "#f6d5c3", disgusted: "#e3e6c8", powerless: "#e8e8e8",
+  surprised: "#fff3b0", determined: "#cde7e0", confident: "#d9ecd9", trusting: "#dcefe2",
+  submitting: "#eadcf5", resisting: "#fdebd3", horny: "#fbdce5", neutral: "#ffffff",
+};
 function shapeFor(n) {
   if (n.id === "__return__") {
     const poly = document.createElementNS(NS, "polygon");
@@ -581,107 +1087,107 @@ function shapeFor(n) {
     return poly;
   }
   const rect = document.createElementNS(NS, "rect");
-  rect.setAttribute("x", -n.rx); rect.setAttribute("y", -n.ry);
-  rect.setAttribute("width", n.rx * 2); rect.setAttribute("height", n.ry * 2);
+  rect.setAttribute("x", -n.rx);
+  rect.setAttribute("y", -n.ry);
+  rect.setAttribute("width", n.rx * 2);
+  rect.setAttribute("height", n.ry * 2);
   rect.setAttribute("rx", n.missing ? 4 : 10);
+  const moodColor = n.moodTop ? MOOD_COLORS[n.moodTop.split("-")[0]] : null;
+  if (!n.end && !n.start && !n.missing && moodColor) {
+    rect.style.fill = moodColor;
+  }
   return rect;
 }
-DATA.nodes.forEach(n => {
-  const g = document.createElementNS(NS, "g");
-  g.setAttribute("class", "node" + (n.start ? " start" : "") +
-    (n.end ? " end" : "") + (n.missing ? " missing" : "") +
-    (n.unreachable ? " unreachable" : "") + (n.return ? " return" : ""));
-  g.setAttribute("tabindex", "0");
-  g.setAttribute("role", "button");
-  g.setAttribute("aria-label", "Node " + n.id +
-    (n.end ? ", ending" : "") + (n.start ? ", start" : "") +
-    (n.records.length ? ", " + n.records.length + " warning" + (n.records.length > 1 ? "s" : "") : ""));
-  const tip = document.createElementNS(NS, "title");
-  tip.textContent = [n.id, n.title, n.chapter].filter(Boolean).join(" · ");
-  g.appendChild(tip);
-  g.appendChild(shapeFor(n));
-  const label = document.createElementNS(NS, "text");
-  label.setAttribute("class", "label");
-  label.setAttribute("text-anchor", "middle");
-  const labelLines = [n.return ? "return to caller" : n.id];
-  if (!n.return && n.title && n.title !== n.id) {
-    labelLines.push(n.title.length > 30 ? n.title.slice(0, 29) + "…" : n.title);
-  }
-  const meta = [n.chapter, n.pov].filter(Boolean).join(" · ") +
-    ((n.choices || []).length ? ` · ${n.choices.length} choice${n.choices.length > 1 ? "s" : ""}` : "");
-  if (meta) labelLines.push(meta);
-  const srCount = (n.sets || []).length + (n.reads || []).length;
-  if (srCount) labelLines.push(srCount + " state touches");
-  const outCount = (succs[n.id] || []).length;
-  if (outCount) labelLines.push(outCount + (outCount > 1 ? " exits" : " exit"));
-  if (n.end) labelLines.push("ending");
-  if (n.start) labelLines.push("start");
-  label.setAttribute("y", -((labelLines.length - 1) * 7));
-  labelLines.forEach((text, li) => {
-    const tsp = document.createElementNS(NS, "tspan");
-    tsp.setAttribute("class", li === 0 ? "label-id"
-      : (text === "ending" ? "label-end"
-      : (text === "start" ? "label-start" : "label2")));
-    tsp.setAttribute("x", 0);
-    tsp.setAttribute("dy", li === 0 ? 0 : 14);
-    tsp.textContent = text;
-    label.appendChild(tsp);
-  });
-  g.appendChild(label);
-  if (n.records.length) {
-    const badge = document.createElementNS(NS, "circle");
-    badge.setAttribute("class", "warnbadge");
-    badge.setAttribute("cx", n.rx - 6);
-    badge.setAttribute("cy", -n.ry + 2);
-    badge.setAttribute("r", 9);
-    const count = document.createElementNS(NS, "text");
-    count.setAttribute("class", "count");
-    count.setAttribute("x", n.rx - 6);
-    count.setAttribute("y", -n.ry + 6);
-    count.setAttribute("text-anchor", "middle");
-    count.textContent = String(n.records.length);
-    g.appendChild(badge);
-    g.appendChild(count);
-  }
-  g.setAttribute("transform", `translate(${n.x},${n.y})`);
-  g.addEventListener("pointerenter", () => { if (!selectedId) focusNode(n.id); });
-  g.addEventListener("pointerleave", () => { if (!selectedId) focusNode(null); });
-  g.addEventListener("focus", () => focusNode(n.id));
-  g.addEventListener("blur", () => { if (!selectedId) focusNode(null); });
-  g.addEventListener("keydown", ev => {
-    if (ev.key === "Enter" || ev.key === " ") {
-      ev.preventDefault();
-      centreOn(n);
-      select(n);
-    }
-  });
-  vp.appendChild(g);
-  nodeEls[n.id] = {g, n};
-});
 
 function placeEdges() {
-  edgeEls.forEach(({e, line, label}) => {
-    const s = byId[e.from], t = byId[e.to];
-    let dx = t.x - s.x, dy = t.y - s.y;
+  if (!view) return;
+  const layout = view.layout;
+  view.edgeEls.forEach(({e, line, label, hit}) => {
+    const s = layout.byId[e.from], t = layout.byId[e.to];
+    if (!s || !t) return;
+    const dx = t.x - s.x, dy = t.y - s.y;
     const d = Math.sqrt(dx * dx + dy * dy) || 1;
     const ux = dx / d, uy = dy / d;
     const x1 = s.x + ux * (s.rx + 3), y1 = s.y + uy * (s.ry + 3);
     const x2 = t.x - ux * (t.rx + 8), y2 = t.y - uy * (t.ry + 8);
     line.setAttribute("x1", x1); line.setAttribute("y1", y1);
     line.setAttribute("x2", x2); line.setAttribute("y2", y2);
+    if (hit) {
+      hit.setAttribute("d", "M" + x1 + "," + y1 + " L" + x2 + "," + y2);
+    }
     label.setAttribute("x", (x1 + x2) / 2);
     label.setAttribute("y", (y1 + y2) / 2 - 4);
   });
 }
-placeEdges();
 
-document.getElementById("counts").textContent =
-  DATA.nodes.length + " nodes, " + DATA.edges.length + " edges" +
-  (DATA.badges ? ", " + DATA.badges + " warnings" : "");
+function reachableFromStarts() {
+  const layout = view.layout;
+  const starts = view.nodes.filter(n => n.start);
+  const seeds = starts.length ? starts : view.nodes.filter(n => !(layout.preds[n.id] || []).length);
+  const seen = new Set();
+  const queue = seeds.map(n => n.id);
+  seeds.forEach(n => seen.add(n.id));
+  while (queue.length) {
+    const id = queue.shift();
+    view.edges.forEach(e => {
+      if (e.from !== id || e.style === "return" || e.back) return;
+      if (!layout.byId[e.to] || seen.has(e.to)) return;
+      seen.add(e.to);
+      queue.push(e.to);
+    });
+  }
+  return seen;
+}
+function focusSet() {
+  if (!selectedId || !view.layout.byId[selectedId]) return null;
+  const keep = new Set([selectedId]);
+  view.edges.forEach(e => {
+    if (e.from === selectedId) keep.add(e.to);
+    if (e.to === selectedId) keep.add(e.from);
+  });
+  return keep;
+}
+
+function applyVisibility() {
+  if (!view) return;
+  const focus = focusMode ? focusSet() : null;
+  const trace = traceMode ? reachableFromStarts() : null;
+  const hiding = document.getElementById("hide-nonmatch").checked;
+  Object.entries(view.nodeEls).forEach(([id, {g}]) => {
+    const filterKeep = !filterActive || !!matchMap[id];
+    const modeKeep = (!focus || focus.has(id)) && (!trace || trace.has(id));
+    const visible = filterKeep && modeKeep;
+    g.classList.toggle("match", (filterActive && !!matchMap[id]) || id === selectedId);
+    g.classList.toggle("dim", !visible);
+    g.classList.toggle("hidden", !visible && hiding && filterActive);
+  });
+  view.edgeEls.forEach(({e, line, label, hit}) => {
+    const filterKeep = !filterActive || (!!matchMap[e.from] && !!matchMap[e.to]);
+    const modeKeep = (!focus || (focus.has(e.from) || focus.has(e.to)))
+      && (!trace || (trace.has(e.from) && trace.has(e.to)));
+    const visible = filterKeep && modeKeep;
+    [line, hit].forEach(el => {
+      if (!el) return;
+      el.classList.toggle("dim", !visible);
+      el.classList.toggle("hidden", !visible && hiding && filterActive);
+    });
+    label.classList.toggle("dim", !visible);
+    label.classList.toggle("hidden", !visible && hiding && filterActive);
+  });
+}
+function hoverNode(id) {
+  if (filterActive || focusMode || traceMode) return;
+  Object.entries(view.nodeEls).forEach(([nid, {g}]) =>
+    g.classList.toggle("dim", !!id && nid !== id && !(view.layout.preds[id] || []).includes(nid) && !(view.layout.succs[id] || []).includes(nid)));
+  view.edgeEls.forEach(({e, line, label, hit}) => {
+    const keep = !id || e.from === id || e.to === id;
+    [line, hit].forEach(el => { if (el) el.classList.toggle("dim", !!id && !keep); });
+    label.classList.toggle("dim", !!id && !keep);
+  });
+}
 
 // --- panel ---
 const panelBody = document.getElementById("panel-body");
-let selectedId = null;
 function hintOf(choice) {
   const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
   const words = {happy:"happier",sad:"sadder",angry:"angrier",anxious:"more anxious",calm:"calmer",content:"more content",excited:"more excited",confused:"more confused",frustrated:"more frustrated",lonely:"lonelier",determined:"more determined",powerless:"more powerless",confident:"more confident",surprised:"more surprised",disgusted:"more disgusted",trusting:"more trusting",submitting:"more submissive",resisting:"more resistant",horny:"hornier"};
@@ -715,24 +1221,46 @@ function setParam(key, value) {
   else url.searchParams.delete(key);
   history.replaceState(null, "", url);
 }
-function select(n) {
+function showEmptyPanel() {
   panelBody.innerHTML = "";
-  Object.values(nodeEls).forEach(({g}) => g.classList.remove("match"));
-  selectedId = n ? n.id : null;
-  if (n && nodeEls[n.id]) nodeEls[n.id].g.classList.add("match");
-  setParam("node", n ? n.id : "");
-  if (!n) {
-    const h = document.createElement("h2");
-    h.textContent = "Node";
-    panelBody.appendChild(h);
-    const p = document.createElement("p");
-    p.className = "muted";
-    p.textContent = "Click a node (or tab to it and press Enter): source, variants and warnings appear here.";
-    panelBody.appendChild(p);
+  const h = document.createElement("h2");
+  h.textContent = "Node";
+  panelBody.appendChild(h);
+  const p = document.createElement("p");
+  p.className = "muted";
+  p.textContent = "Click a node (or tab to it and press Enter): source, variants and warnings appear here.";
+  panelBody.appendChild(p);
+}
+function clearSelectionClasses() {
+  if (!view) return;
+  Object.values(view.nodeEls).forEach(({g}) => g.classList.remove("match"));
+  view.edgeEls.forEach(({line, label}) => {
+    line.classList.remove("selected");
+    label.classList.remove("selected");
+  });
+}
+function selectNode(n, paramId) {
+  if (!view || !n) {
+    selectedId = null;
+    selectedParam = "";
+    selectedEdgeId = null;
+    clearSelectionClasses();
+    setParam("node", "");
+    setParam("edge", "");
+    showEmptyPanel();
+    applyVisibility();
     return;
   }
+  selectedId = n.id;
+  selectedParam = n.group ? (paramId || "") : n.id;
+  selectedEdgeId = null;
+  clearSelectionClasses();
+  if (view.nodeEls[n.id]) view.nodeEls[n.id].g.classList.add("match");
+  setParam("node", selectedParam);
+  setParam("edge", "");
+  panelBody.innerHTML = "";
   const h = document.createElement("h2");
-  h.textContent = n.id;
+  h.textContent = n.group ? n.title : n.id;
   panelBody.appendChild(h);
   const tags = document.createElement("p");
   const addTag = (cls, text) => {
@@ -746,11 +1274,42 @@ function select(n) {
   if (n.missing) addTag("unreachable", "missing");
   if (n.unreachable) addTag("unreachable", "unreachable");
   if (n.return) addTag("unreachable", "synthetic");
+  if (n.removed) addTag("warn", "removed");
+  if (n.group) addTag("unreachable", n.count + " nodes");
   if (n.records.length) addTag("warn", n.records.length + " warning" + (n.records.length > 1 ? "s" : ""));
   if (tags.childNodes.length) panelBody.appendChild(tags);
+  if (n.group) {
+    const list = document.createElement("div");
+    list.className = "panel-actions";
+    n.members.forEach(id => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = id;
+      b.addEventListener("click", () => {
+        if (collapseMode) {
+          collapseMode = "";
+          document.getElementById("collapse").value = "";
+          setParam("collapse", "");
+          renderGraph();
+        }
+        const m = view.nodes.find(x => x.id === id);
+        if (!m) return;
+        centreOnNode(m);
+        selectNode(m);
+      });
+      list.appendChild(b);
+    });
+    panelBody.appendChild(list);
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = "Collapsed group. Switch collapse off to inspect individual nodes.";
+    panelBody.appendChild(note);
+    applyVisibility();
+    return;
+  }
   const meta = document.createElement("p");
   meta.className = "muted";
-  meta.textContent = [n.title, n.chapter, n.pov].filter(Boolean).join(" · ");
+  meta.textContent = [n.title, n.chapter, n.pov, n.folder].filter(Boolean).join(" · ");
   if (meta.textContent) panelBody.appendChild(meta);
   const actions = document.createElement("div");
   actions.className = "panel-actions";
@@ -786,9 +1345,13 @@ function select(n) {
     rep.textContent = "Report row";
     actions.appendChild(rep);
   }
+  if (n.play) {
+    actions.appendChild(launchAnchor(n, false));
+    actions.appendChild(launchAnchor(n, true));
+  }
   panelBody.appendChild(actions);
 
-  const ins = DATA.edges.filter(e => e.to === n.id);
+  const ins = view.edges.filter(e => e.to === n.id);
   if (ins.length) {
     const ih = document.createElement("h3");
     ih.textContent = "entrances";
@@ -799,12 +1362,12 @@ function select(n) {
       if (seenFrom.has(e.from)) return;
       seenFrom.add(e.from);
       const li = document.createElement("li");
-      li.textContent = e.from + " → " + e.label;
+      li.textContent = e.from + " → " + e.label + (e.back ? " (back)" : "");
       ul.appendChild(li);
     });
     panelBody.appendChild(ul);
   }
-  const outs = DATA.edges.filter(e => e.from === n.id);
+  const outs = view.edges.filter(e => e.from === n.id);
   const inch = n.choices || [];
   if (inch.length) {
     const mh = document.createElement("h3");
@@ -872,7 +1435,7 @@ function select(n) {
     const ul = document.createElement("ul");
     outs.forEach(e => {
       const li = document.createElement("li");
-      li.textContent = `${e.label} → ${e.to}`;
+      li.textContent = `${e.label} → ${e.to}${e.back ? " (back)" : ""}`;
       ul.appendChild(li);
     });
     panelBody.appendChild(ul);
@@ -908,6 +1471,23 @@ function select(n) {
       ul.appendChild(li);
     });
     panelBody.appendChild(ul);
+  }
+  const moodChar = (n.pov || "").toLowerCase();
+  const moodAvg = n.moodAvg || {};
+  const shownChar = moodAvg[moodChar] ? moodChar : (moodAvg.skye ? "skye" : Object.keys(moodAvg)[0]);
+  if (shownChar && moodAvg[shownChar]) {
+    const h = document.createElement("h3");
+    h.textContent = "mood here (" + shownChar + (n.moodTop ? ": " + n.moodTop : "") + ", simulated walks)";
+    panel.appendChild(h);
+    for (const [axis, val] of Object.entries(moodAvg[shownChar])) {
+      const row = document.createElement("div");
+      row.className = "moodbar";
+      const pct = Math.max(0, Math.min(100, ((val + 10) / 20) * 100));
+      row.innerHTML = '<span class="moodbar-label">' + axis + "</span>" +
+        '<span class="moodbar-track"><span class="moodbar-fill" style="width:' + pct.toFixed(0) + '%"></span></span>' +
+        '<span class="moodbar-val">' + Number(val).toFixed(1) + "</span>";
+      panel.appendChild(row);
+    }
   }
   for (const [title, key] of [["sets here", "sets"], ["reads here", "reads"]]) {
     const list = (n[key] || []).slice().sort();
@@ -963,27 +1543,105 @@ function select(n) {
     p.textContent = r.message;
     panelBody.appendChild(p);
   });
+  applyVisibility();
 }
 
-// --- pan, zoom, drag, click (all in screen px; world maps as w*k + t) ---
-let tx = 0, ty = 0, k = 1;
+function selectEdge(e) {
+  if (!view) return;
+  selectedEdgeId = e.id;
+  selectedId = null;
+  clearSelectionClasses();
+  const entry = view.edgeEls.find(x => x.e.id === e.id);
+  if (entry) {
+    entry.line.classList.add("selected");
+    entry.label.classList.add("selected");
+  }
+  setParam("node", "");
+  setParam("edge", e.id);
+  panelBody.innerHTML = "";
+  const h = document.createElement("h2");
+  h.textContent = "Edge " + e.id;
+  panelBody.appendChild(h);
+  const tags = document.createElement("p");
+  const addTag = (cls, text) => {
+    const s = document.createElement("span");
+    s.className = "tag " + cls;
+    s.textContent = text;
+    tags.appendChild(s);
+  };
+  addTag("unreachable", e.style);
+  if (e.back) addTag("warn", "back edge");
+  panelBody.appendChild(tags);
+  const meta = document.createElement("p");
+  meta.className = "muted";
+  meta.textContent = "identity: " + e.id + " · " + e.from + " → " + e.to;
+  panelBody.appendChild(meta);
+  const actions = document.createElement("div");
+  actions.className = "panel-actions";
+  const fromBtn = document.createElement("button");
+  fromBtn.type = "button";
+  fromBtn.textContent = "from: " + e.from;
+  fromBtn.addEventListener("click", () => {
+    const n = view.layout.byId[e.from];
+    if (n) { centreOnNode(n); selectNode(n); }
+  });
+  const toBtn = document.createElement("button");
+  toBtn.type = "button";
+  toBtn.textContent = "to: " + e.to;
+  toBtn.addEventListener("click", () => {
+    const n = view.layout.byId[e.to];
+    if (n) { centreOnNode(n); selectNode(n); }
+  });
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.textContent = "Copy edge link";
+  copyBtn.addEventListener("click", () => {
+    const url = new URL(location.href);
+    url.searchParams.set("edge", e.id);
+    const text = url.toString();
+    const done = () => {
+      copyBtn.textContent = "Copied";
+      setTimeout(() => { copyBtn.textContent = "Copy edge link"; }, 1200);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, () => {});
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (err) {}
+      ta.remove();
+    }
+  });
+  actions.appendChild(fromBtn);
+  actions.appendChild(toBtn);
+  actions.appendChild(copyBtn);
+  panelBody.appendChild(actions);
+  const label = document.createElement("p");
+  label.textContent = e.label ? "label: " + e.label : "(no label)";
+  panelBody.appendChild(label);
+  applyVisibility();
+}
+
+// --- pan, zoom, drag (all in screen px; world maps as w*k + t) ---
 function apply() {
   vp.setAttribute("transform", `translate(${tx},${ty}) scale(${k})`);
 }
 function fitView() {
+  if (!view) return;
   const rect = svg.getBoundingClientRect();
+  const W = view.layout.W, H = view.layout.H;
   const fitK = Math.min(rect.width / W, rect.height / H);
-  // a long linear story fits only at unreadable scale: prefer reading
-  // size centred on the start and let the author pan/zoom out
   k = fitK >= 0.45 ? Math.min(1, fitK) : 1;
-  const anchor = DATA.nodes.find(n => n.start) || DATA.nodes[0];
+  const anchor = view.layout.anchorNode || view.nodes[0];
   const ax = k < 1 ? W / 2 : (anchor ? anchor.x : W / 2);
   const ay = k < 1 ? H / 2 : (anchor ? anchor.y : H / 2);
   tx = rect.width / 2 - ax * k;
   ty = rect.height / 2 - ay * k;
   apply();
 }
-function centreOn(n) {
+function centreOnNode(n) {
   const rect = svg.getBoundingClientRect();
   tx = rect.width / 2 - n.x * k;
   ty = rect.height / 2 - n.y * k;
@@ -1003,8 +1661,6 @@ function zoomCentre(factor) {
 document.getElementById("zoom-in").addEventListener("click", () => zoomCentre(1.25));
 document.getElementById("zoom-out").addEventListener("click", () => zoomCentre(0.8));
 document.getElementById("zoom-fit").addEventListener("click", () => fitView());
-fitView();
-
 svg.addEventListener("wheel", e => {
   e.preventDefault();
   const rect = svg.getBoundingClientRect();
@@ -1015,9 +1671,9 @@ let mode = null, dragged = null, moved = 0, lastX = 0, lastY = 0;
 svg.addEventListener("pointerdown", e => {
   const g = e.target.closest(".node");
   lastX = e.clientX; lastY = e.clientY; moved = 0;
-  if (g) {
+  if (g && view) {
     mode = "node";
-    dragged = nodeEls[Object.keys(nodeEls).find(id => nodeEls[id].g === g)];
+    dragged = Object.values(view.nodeEls).find(entry => entry.g === g);
     svg.setPointerCapture(e.pointerId);
   } else {
     mode = "pan";
@@ -1031,34 +1687,35 @@ svg.addEventListener("pointermove", e => {
   const dx = e.clientX - lastX, dy = e.clientY - lastY;
   lastX = e.clientX; lastY = e.clientY;
   if (mode === "pan") {
-    tx += dx;
-    ty += dy;
-    apply();
+    tx += dx; ty += dy; apply();
   } else if (dragged && moved > 4) {
     dragged.n.x += dx / k;
     dragged.n.y += dy / k;
-    dragged.g.setAttribute(
-      "transform", `translate(${dragged.n.x},${dragged.n.y})`);
+    dragged.g.setAttribute("transform", `translate(${dragged.n.x},${dragged.n.y})`);
     placeEdges();
   }
 });
-svg.addEventListener("pointerup", e => {
-  if (mode === "node" && dragged && moved <= 4) select(dragged.n);
-  else if (mode === "pan" && moved <= 4) select(null);
+svg.addEventListener("pointerup", () => {
+  if (mode === "node" && dragged && moved <= 4) selectNode(dragged.n);
+  else if (mode === "pan" && moved <= 4) {
+    if (selectedId || selectedEdgeId) {
+      selectedId = null; selectedEdgeId = null;
+      clearSelectionClasses(); setParam("node", ""); setParam("edge", "");
+      showEmptyPanel(); applyVisibility();
+    }
+  }
   mode = null; dragged = null;
   svg.classList.remove("panning");
 });
 
-// --- filter: text over ids, titles, choices, state switches and warnings,
-// plus quick chips; dims by default, optionally hides non-matches ---
+// --- filter, chips and modes ---
 const filterInput = document.getElementById("filter");
 const hideBox = document.getElementById("hide-nonmatch");
-const activeChips = new Set();
-let filterActiveNow = false;
 function haystackOf(n) {
   if (n._hay === undefined) {
     n._hay = [
-      n.id, n.title, n.chapter, n.pov,
+      n.id, n.title, n.chapter, n.pov, n.folder,
+      ...(n.members || []),
       ...(n.choices || []).flatMap(c => [c.label, c.cond, c.lock]),
       ...(n.spends || []), ...(n.sets || []), ...(n.reads || []),
       ...(n.records || []).map(r => r.message),
@@ -1077,39 +1734,27 @@ function nodeMatches(n, q) {
   return true;
 }
 const countsEl = document.getElementById("counts");
-const baseCounts = countsEl.textContent;
+let baseCounts = DATA.nodes.length + " nodes, " + DATA.edges.length + " edges" +
+  (DATA.badges ? ", " + DATA.badges + " warnings" : "");
 function applyFilter() {
+  if (!view) return;
   const q = filterInput.value.trim().toLowerCase();
-  const hiding = hideBox.checked;
   const active = q !== "" || activeChips.size > 0;
-  filterActiveNow = active;
-  const match = {};
+  filterActive = active;
+  matchMap = {};
   let matched = 0;
-  DATA.nodes.forEach(n => {
-    match[n.id] = active && nodeMatches(n, q);
-    if (match[n.id]) matched += 1;
+  view.nodes.forEach(n => {
+    matchMap[n.id] = active && nodeMatches(n, q);
+    if (matchMap[n.id]) matched += 1;
   });
-  Object.entries(nodeEls).forEach(([id, {g}]) => {
-    const m = !!match[id];
-    g.classList.toggle("match", m);
-    g.classList.toggle("dim", active && !m);
-    g.classList.toggle("hidden", active && hiding && !m);
-  });
-  edgeEls.forEach(({e, line, label}) => {
-    const keep = !active || (match[e.from] && match[e.to]);
-    line.classList.toggle("dim", active && !keep);
-    label.classList.toggle("dim", active && !keep);
-    line.classList.toggle("hidden", hiding && !keep);
-    label.classList.toggle("hidden", hiding && !keep);
-  });
-  countsEl.textContent = active ? matched + " of " + DATA.nodes.length + " nodes match" : baseCounts;
-  if (!active) focusNode(null);
+  applyVisibility();
+  countsEl.textContent = active ? matched + " of " + view.nodes.length + " nodes match" : baseCounts;
   setParam("q", filterInput.value.trim());
   setParam("chips", [...activeChips].join(","));
 }
 filterInput.addEventListener("input", applyFilter);
-hideBox.addEventListener("change", applyFilter);
-document.querySelectorAll(".chip").forEach(chip => {
+hideBox.addEventListener("change", applyVisibility);
+document.querySelectorAll(".chip[data-chip]").forEach(chip => {
   chip.addEventListener("click", () => {
     const key = chip.dataset.chip;
     if (activeChips.has(key)) activeChips.delete(key);
@@ -1122,11 +1767,46 @@ document.querySelectorAll(".chip").forEach(chip => {
 function clearFilter() {
   filterInput.value = "";
   activeChips.clear();
-  document.querySelectorAll(".chip").forEach(c => {
+  document.querySelectorAll(".chip[data-chip]").forEach(c => {
     c.classList.remove("on");
     c.setAttribute("aria-pressed", "false");
   });
   applyFilter();
+}
+document.getElementById("collapse").addEventListener("change", ev => {
+  collapseMode = ev.target.value;
+  setParam("collapse", collapseMode);
+  renderGraph();
+});
+const focusBtn = document.getElementById("focus-toggle");
+focusBtn.addEventListener("click", () => {
+  focusMode = !focusMode;
+  focusBtn.classList.toggle("on", focusMode);
+  focusBtn.setAttribute("aria-pressed", String(focusMode));
+  setParam("focus", focusMode ? "1" : "");
+  applyVisibility();
+});
+const traceBtn = document.getElementById("trace-toggle");
+traceBtn.addEventListener("click", () => {
+  traceMode = !traceMode;
+  traceBtn.classList.toggle("on", traceMode);
+  traceBtn.setAttribute("aria-pressed", String(traceMode));
+  setParam("trace", traceMode ? "1" : "");
+  applyVisibility();
+});
+const diffBtn = document.getElementById("diff-toggle");
+if (!diffInfo) diffBtn.hidden = true;
+diffBtn.addEventListener("click", () => {
+  diffMode = !diffMode;
+  diffBtn.classList.toggle("on", diffMode);
+  diffBtn.setAttribute("aria-pressed", String(diffMode));
+  svg.classList.toggle("show-diff", diffMode);
+  setParam("diff", diffMode ? "1" : "");
+});
+function applyDiffMode() {
+  diffBtn.classList.toggle("on", diffMode);
+  diffBtn.setAttribute("aria-pressed", String(diffMode));
+  svg.classList.toggle("show-diff", diffMode);
 }
 
 // --- jump-to picker ---
@@ -1139,16 +1819,17 @@ DATA.nodes.forEach(n => {
   jumpList.appendChild(o);
 });
 function jumpTo() {
+  if (!view) return;
   const q = jumpInput.value.trim().toLowerCase();
   if (!q) return;
-  const n = DATA.nodes.find(x => x.id.toLowerCase() === q)
-    || DATA.nodes.find(x => x.id.toLowerCase().includes(q))
-    || DATA.nodes.find(x => [x.title, x.chapter].filter(Boolean).join(" ").toLowerCase().includes(q));
+  const n = view.nodes.find(x => x.id.toLowerCase() === q)
+    || view.nodes.find(x => x.id.toLowerCase().includes(q))
+    || view.nodes.find(x => [x.title, x.chapter].filter(Boolean).join(" ").toLowerCase().includes(q));
   if (!n) return;
   jumpInput.value = n.id;
-  centreOn(n);
-  select(n);
-  if (nodeEls[n.id]) nodeEls[n.id].g.focus({ preventScroll: true });
+  centreOnNode(n);
+  selectNode(n);
+  if (view.nodeEls[n.id]) view.nodeEls[n.id].g.focus({ preventScroll: true });
 }
 jumpInput.addEventListener("change", jumpTo);
 jumpInput.addEventListener("keydown", e => {
@@ -1171,7 +1852,7 @@ window.addEventListener("keydown", e => {
   else if (e.key === "/") { e.preventDefault(); filterInput.focus(); }
   else if (e.key === "Escape") {
     if (filterInput.value.trim() || activeChips.size) clearFilter();
-    else select(null);
+    else selectNode(null);
   } else if (e.key.startsWith("Arrow")) {
     e.preventDefault();
     const step = e.shiftKey ? 180 : 70;
@@ -1197,8 +1878,25 @@ themeBtn.addEventListener("click", () => {
 });
 syncThemeBtn();
 
-// --- deep links: ?q= filter, ?chips= quick filters, ?node= selection ---
+// --- deep links and boot ---
 const params = new URLSearchParams(location.search);
+collapseMode = params.get("collapse") || "";
+document.getElementById("collapse").value = collapseMode;
+if (!["", "chapter", "folder", "choices"].includes(collapseMode)) {
+  collapseMode = "";
+  document.getElementById("collapse").value = "";
+}
+focusMode = params.get("focus") === "1";
+traceMode = params.get("trace") === "1";
+diffMode = params.get("diff") === "1" && !!diffInfo;
+refreshModeButtons();
+function refreshModeButtons() {
+  focusBtn.classList.toggle("on", focusMode);
+  focusBtn.setAttribute("aria-pressed", String(focusMode));
+  traceBtn.classList.toggle("on", traceMode);
+  traceBtn.setAttribute("aria-pressed", String(traceMode));
+  applyDiffMode();
+}
 const initialQ = params.get("q");
 if (initialQ) filterInput.value = initialQ;
 const initialChips = (params.get("chips") || "").split(",").filter(Boolean);
@@ -1208,32 +1906,43 @@ initialChips.forEach(key => {
   const chip = document.querySelector('.chip[data-chip="' + key + '"]');
   if (chip) { chip.classList.add("on"); chip.setAttribute("aria-pressed", "true"); }
 });
+countsEl.textContent = baseCounts;
+renderGraph();
 if (initialQ || activeChips.size) applyFilter();
 const wanted = params.get("node");
-if (wanted && byId[wanted]) {
-  const n = byId[wanted];
-  centreOn(n);
-  select(n);
+if (wanted) {
+  const n = findViewNode(wanted);
+  if (n) { centreOnNode(n); selectNode(n, n.group ? wanted : undefined); }
 }
+const wantedEdge = params.get("edge");
+if (wantedEdge) {
+  const edge = findViewEdge(wantedEdge);
+  if (edge) selectEdge(edge);
+}
+fitView();
+
 </script>
 </body>
 </html>
 """
 
 
-def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) -> Path:
+def write_graph_html(
+    parts: dict[str, NodeIR],
+    records: list[dict[str, Any]],
+    changes: dict[str, Any] | None = None,
+) -> Path:
     """graph.html: the dot graph as a self-contained interactive page (4.2)
 
     Records come from the same mapping `--diagnostics` serialises, so a
     badge on a node and an editor's underline are the same hit.
     """
-    from json import dumps
-
     from .emit import node_title
 
     edges = _graph_edges(parts)
     badges = _record_nodes(parts, records)
     unreachable_ids = {node.pathname for node in unreachable_nodes(parts)}
+    usage = _state_usage(parts)
 
     nodes: list[dict[str, Any]] = []
     for name, node in sorted(parts.items()):
@@ -1242,16 +1951,6 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
             for variant in node.variants
         ]
         excerpt = excerpts[0] if excerpts else []
-        spends: list[str] = []
-        for variant in node.variants:
-            for _, line_text in variant.src:
-                stripped = line_text.strip()
-                if stripped.startswith(("/mood ", "/rel ")):
-                    cleaned = stripped.lstrip("/").strip()
-                    # /choices then-block lines arrive indented; the strip
-                    # above already handles the common flush forms
-                    if cleaned not in spends:
-                        spends.append(cleaned)
         choices_payload = []
         for variant in node.variants:
             for choice in all_choices(variant):
@@ -1268,74 +1967,35 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                         "effects": choice.effects or [],
                     }
                 )
-        sets_all: set[str] = set()
-        reads_all: set[str] = set()
-
-        def _collect_fx(lines):
-            for line in lines or []:
-                for tok in line:
-                    if not isinstance(tok, dict):
-                        continue
-                    if tok.get("t") == "fx":
-                        yield tok
-                    for key in ("then", "else"):
-                        yield from _collect_fx(tok.get(key) or [])
-                    for branch in tok.get("branches") or []:
-                        yield from _collect_fx(branch)
-                    for choice in tok.get("choices") or []:
-                        yield from _collect_fx(choice.get("then") or [])
-
-        def _cond_buckets(cond, acc):
-            if isinstance(cond, dict):
-                if cond.get("op") == "mood_char":
-                    acc.add(f"mood.{cond.get('char')}")
-                elif cond.get("op") == "rel_pair":
-                    acc.add(f"relationship.{cond.get('a')}.{cond.get('b')}")
-                for v in cond.values():
-                    _cond_buckets(v, acc)
-            elif isinstance(cond, list):
-                for v in cond:
-                    _cond_buckets(v, acc)
-
-        for variant in node.variants:
-            sets_all |= _part_writes(variant)
-            all_fx = list(variant.effects or [])
-            all_fx += [e for c in all_choices(variant) for e in (c.effects or [])]
-            all_fx += list(_collect_fx(variant.lines))
-            for fx in all_fx:
-                op = fx.get("op") or ""
-                if op.startswith("mood_"):
-                    sets_all.add(f"mood.{fx.get('char')}")
-                elif op.startswith("rel_"):
-                    sets_all.add(f"relationship.{fx.get('a')}.{fx.get('b')}")
-            for cond in variant_conds(variant):
-                reads_all |= _all_reads(cond)
-                _cond_buckets(cond, reads_all)
-
+        folder = str(node.filepath.parent)
         nodes.append(
             {
                 "id": name,
                 "file": str(node.filepath),
+                "folder": folder,
                 "line": node.line,
                 "start": node.is_start,
                 "end": node.is_end,
                 "title": node_title(node),
                 "chapter": node.chapter,
+                "graphRow": node.graph_row,
+                "graphOrder": node.graph_order,
                 "pov": node.variants[0].pov if node.variants else None,
                 "choices": choices_payload,
-                "spends": spends,
-                "sets": sorted(sets_all),
-                "reads": sorted(reads_all),
+                "spends": usage[name]["spends"],
+                "sets": usage[name]["sets"],
+                "reads": usage[name]["reads"],
+                "moodAvg": usage[name].get("moodAvg", {}),
+                "moodTop": usage[name].get("moodTop"),
                 "unreachable": name in unreachable_ids,
                 "excerpt": excerpt,
                 "excerpts": excerpts,
                 "records": badges.get(name, []),
+                "play": _launch_token(name),
             }
         )
     # the synthetic pop target, and stubs for links no part answers to
     ids = {node["id"] for node in nodes}
-    # the synthetic pop target is not a node in the HTML graph;
-    # return edges are filtered out below (the dot graph keeps both)
     ids.add(RETURN_NODE)
     for source, target, _, _ in edges:
         for missing in (source, target):
@@ -1345,6 +2005,7 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                     {
                         "id": missing,
                         "file": "",
+                        "folder": "",
                         "line": 0,
                         "start": False,
                         "end": False,
@@ -1360,6 +2021,7 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
             {
                 "id": RETURN_NODE,
                 "file": "",
+                "folder": "",
                 "line": 0,
                 "start": False,
                 "end": False,
@@ -1379,14 +2041,45 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                 "records": badges.get(RETURN_NODE, []),
             }
         )
+    if changes:
+        for removed_id in changes.get("removed", []):
+            nodes.append(
+                {
+                    "id": removed_id,
+                    "file": "",
+                    "folder": "",
+                    "line": 0,
+                    "start": False,
+                    "end": False,
+                    "removed": True,
+                    "title": "removed since last build",
+                    "chapter": "",
+                    "pov": "",
+                    "choices": [],
+                    "spends": [],
+                    "sets": [],
+                    "reads": [],
+                    "unreachable": False,
+                    "excerpt": ["this node existed in the previous build"],
+                    "excerpts": [],
+                    "records": [],
+                }
+            )
 
     payload = {
         "nodes": nodes,
         "edges": [
-            {"from": source, "to": target, "label": label, "style": style}
-            for source, target, label, style in edges
+            {
+                "id": f"e{index}",
+                "from": source,
+                "to": target,
+                "label": label,
+                "style": style,
+            }
+            for index, (source, target, label, style) in enumerate(edges)
         ],
         "badges": sum(len(hit) for hit in badges.values()),
+        "diff": changes,
     }
     # `<` never survives into the script (a stray </script> in prose must
     # not end the page early); `};` is split so scripts that find the inline
@@ -1579,6 +2272,18 @@ REPORT_TEMPLATE = r"""<!DOCTYPE html>
                 background: var(--accent-soft); }
   footer { margin-top: 3rem; color: var(--muted); font-size: 13px;
            border-top: 1px solid var(--border); padding-top: .8rem; }
+  .check { display: inline-flex; align-items: center; gap: .35rem; color: var(--fg-2);
+           font-size: 13px; cursor: pointer; }
+  .launch-links { display: inline-flex; gap: .35rem; flex-wrap: wrap; }
+  .launch { color: var(--accent); white-space: nowrap; }
+  #reader { position: fixed; right: 1rem; top: 7.5rem; bottom: 1rem; width: 34rem;
+            max-width: 46vw; z-index: 20; border: 1px solid var(--border);
+            border-radius: 8px; background: var(--panel); display: flex;
+            flex-direction: column; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+  #reader[hidden] { display: none; }
+  #reader .reader-head { display: flex; align-items: center; gap: .5rem; padding: .5rem .7rem;
+                         border-bottom: 1px solid var(--border); font-size: 12.5px; }
+  #reader iframe { flex: 1 1 auto; width: 100%; border: 0; background: #111; border-radius: 0 0 8px 8px; }
   @media print {
     html, html[data-theme], html[data-theme="light"] {
       color-scheme: light; --bg: #fff; --panel: #fff; --panel-2: #f3f4f6;
@@ -1613,6 +2318,7 @@ REPORT_TEMPLATE = r"""<!DOCTYPE html>
     <span id="filter-count" aria-live="polite"></span>
     <button id="ratio-toggle" type="button" aria-pressed="false">Show ratios instead of counts</button>
     <button id="static-toggle" type="button" aria-pressed="false">Show static states</button>
+    <label class="check"><input id="dock-reader" type="checkbox"> dock player</label>
     <span class="muted hint">click a column heading to sort &middot; / to search</span>
   </div>
   <nav class="report-nav" id="report-nav" aria-label="Report sections"></nav>
@@ -1620,7 +2326,12 @@ REPORT_TEMPLATE = r"""<!DOCTYPE html>
 <main id="report-main">
 __BODY__
 </main>
-<footer>vn-template compiler - design 4.2</footer>
+<aside id="reader" aria-label="Docked player" hidden>
+  <div class="reader-head"><b id="reader-title">Player</b><span class="spacer"></span>
+    <button type="button" id="reader-close" aria-label="Close player">close</button></div>
+  <iframe id="reader-frame" title="Docked story player"></iframe>
+</aside>
+<footer>vn-template compiler - design 4.2 / 4.40</footer>
 <script>
 (function () {
   "use strict";
@@ -1876,6 +2587,27 @@ __BODY__
     if (e.key === "/") { e.preventDefault(); filter.focus(); }
   });
 
+  // docked launch links (4.40): new tabs by default, an embed=1 drawer on request
+  const dockBox = document.getElementById("dock-reader");
+  const reader = document.getElementById("reader");
+  const readerFrame = document.getElementById("reader-frame");
+  const readerTitle = document.getElementById("reader-title");
+  function closeReader() {
+    reader.hidden = true;
+    readerFrame.src = "about:blank";
+  }
+  document.getElementById("reader-close").addEventListener("click", closeReader);
+  main.addEventListener("click", ev => {
+    const a = ev.target.closest && ev.target.closest("a.launch, a[data-launch]");
+    if (!a || !dockBox || !dockBox.checked) return;
+    const href = a.getAttribute("href") || "";
+    if (!href.includes("index.html?")) return;
+    ev.preventDefault();
+    readerTitle.textContent = a.dataset.launch === "debug" ? "Debug reader" : "Player";
+    readerFrame.src = href + (href.includes("embed=1") ? "" : "&embed=1");
+    reader.hidden = false;
+  });
+
   const initialQ = params.get("q");
   if (initialQ) {
     filter.value = initialQ;
@@ -1981,6 +2713,34 @@ def _node_link(node_id: str) -> str:
     )
 
 
+def _node_actions(node_id: str) -> str:
+    """Report-side launch links (4.40), dockable via the report's dock toggle"""
+    return _launch_links(node_id)
+
+
+def _link_nodes(text: str, known: set[str]) -> str:
+    """escape text and turn any whole node-id mention into a graph link"""
+    if not known:
+        return html.escape(text)
+    ids = sorted(known, key=len, reverse=True)
+    pattern = re.compile(
+        r"(?<![\w-])(" + "|".join(re.escape(node_id) for node_id in ids) + r")(?![\w-])"
+    )
+    out: list[str] = []
+    cursor = 0
+    for match in pattern.finditer(text):
+        out.append(html.escape(text[cursor : match.start()]))
+        out.append(_node_link(match.group(1)))
+        cursor = match.end()
+    out.append(html.escape(text[cursor:]))
+    return "".join(out)
+
+
+def _link_chain(tail: list[str], known: set[str]) -> str:
+    """html for an 'entered via' node chain, each id linking to the graph"""
+    return " &rarr; ".join(_link_nodes(node_id, known) for node_id in tail)
+
+
 def _entity_card(title, counts, axes, total) -> tuple[str, str | None]:
     """(varying card html, static one-line summary) for one mood/rel entity"""
     axis_ranges = sorted((axis, lo, hi) for axis, (lo, hi) in axes.items())
@@ -2063,6 +2823,7 @@ def write_report(
     records: list[dict[str, Any]],
     total_checks: int,
     suppressions: list[tuple[Suppression, bool]] | None = None,
+    changes: dict[str, Any] | None = None,
 ) -> Path:
     """report.html: verdict, problems, sim flow, reachability, ending
     difficulty, heat, assets, reading time, dead names, unlock examples,
@@ -2077,6 +2838,7 @@ def write_report(
     heat = result["heat"]
     reached: set[str] = result["reached"]
     routes: dict[str, list[str]] = result["routes"]
+    known_nodes = set(parts)
 
     sections: list[str] = []
 
@@ -2252,7 +3014,7 @@ def write_report(
                 else ""
             )
             finding_items.append(
-                f'<li id="finding-{_idx}" class="{_cls}">{html.escape(_finding)}'
+                f'<li id="finding-{_idx}" class="{_cls}">{_link_nodes(_finding, known_nodes)}'
                 f'<a class="anchor" href="#finding-{_idx}" '
                 f'aria-label="Link to finding {_idx}">#</a></li>'
             )
@@ -2278,7 +3040,6 @@ def write_report(
         {len(path): 1 for path in routes.values()}
     )
     palette = ["#b7a6ff", "#6ee7c8", "#f6a96b", "#7fb7ff", "#f58bb0", "#c7e36b"]
-    known_nodes = set(parts)
     stack_segs: list[str] = []
     legend_bits: list[str] = []
     for _i, (_end, _count) in enumerate(endings.most_common()):
@@ -2380,7 +3141,13 @@ def write_report(
         for node_id, count in stuck.most_common():
             cause, pick, tail = stuck_detail.get(node_id, ("", None, []))
             detail_rows.append(
-                [("node", node_id), count, cause, pick or "-", " -> ".join(tail)]
+                [
+                    ("node", node_id),
+                    count,
+                    _link_nodes(cause, known_nodes) if cause else "-",
+                    pick or "-",
+                    ("html", _link_chain(tail, known_nodes)) if tail else "-",
+                ]
             )
         sections.append(
             "<h3>Dead-end walks</h3>"
@@ -2437,8 +3204,18 @@ def write_report(
         else:
             verdict = f"reachable, rare in {walks} walks"
             static = "reachable"
-        reach_rows.append([("node", node_id), static, 0, verdict])
-    sections.append(_table(["node", "static", "walks", "verdict"], reach_rows))
+        reach_rows.append(
+            [
+                ("node", node_id),
+                static,
+                0,
+                verdict,
+                ("html", _node_actions(node_id)),
+            ]
+        )
+    sections.append(
+        _table(["node", "static", "walks", "verdict", "actions"], reach_rows)
+    )
 
     # -- ending difficulty: how far each ending sits from a start ----------
     distances = shortest_paths(parts)
@@ -2545,8 +3322,21 @@ def write_report(
 
     # -- unlock examples ---------------------------------------------------
     sections.append("<h2>Locked conditions and example states</h2>")
+    locked_rows = []
+    for where, raw, rendered, example, node_id in _locked_entries(parts):
+        if example is not None and node_id:
+            token = _launch_token(node_id, example)
+            play = (
+                f'<a class="launch" href="index.html?state={token}&autostart=1" '
+                f'target="_blank" rel="noopener" data-launch="example">'
+                "Play this example state</a>"
+            )
+            example_html = html.escape(rendered) + " " + play
+        else:
+            example_html = html.escape(rendered)
+        locked_rows.append([where, raw, ("html", example_html)])
     sections.append(
-        _table(["where", "condition", "example state"], _locked_rows(parts))
+        _table(["where", "condition", "example state"], locked_rows)
     )
 
     # -- locked-visible choices (4.4) --------------------------------------
@@ -2580,7 +3370,8 @@ def write_report(
             cards.append(
                 f'<details class="nodecard{static_cls}" data-node="{html.escape(node_id)}"'
                 f"{' open' if idx == 0 else ''}>"
-                f"<summary><b>{_node_link(node_id)}</b> \u00b7 {entry['walks']} arrivals"
+                f"<summary><b>{_node_link(node_id)}</b> {_node_actions(node_id)}"
+                f" \u00b7 {entry['walks']} arrivals"
                 f" \u00b7 {' \u00b7 '.join(html.escape(x) for x in tops)}</summary>"
                 f"{body_html}</details>"
             )
@@ -2704,6 +3495,124 @@ def write_report(
             )
         sections.append("<h2>Moods &amp; relationships at endings</h2>")
         sections.append("".join(outcome_cards))
+
+    # -- state dependency explorer (4.40) ---------------------------------
+    usage = _state_usage(parts)
+    badges = _record_nodes(parts, records)
+    dep_rows = []
+    state_index: dict[str, dict[str, list[str]]] = {}
+
+    def _add_index(name: str, kind: str, node_id: str) -> None:
+        entry = state_index.setdefault(name, {"sets": [], "reads": [], "spends": []})
+        if node_id not in entry[kind]:
+            entry[kind].append(node_id)
+
+    for node_id in sorted(parts):
+        entry = usage[node_id]
+        for name in entry["sets"]:
+            _add_index(name, "sets", node_id)
+        for name in entry["reads"]:
+            _add_index(name, "reads", node_id)
+        for name in entry["spends"]:
+            _add_index(name, "spends", node_id)
+        hit_html = (
+            "".join(
+                f'<div class="hit">{html.escape(str(hit.get("message", "")))}</div>'
+                for hit in badges.get(node_id, [])
+            )
+            or "-"
+        )
+        dep_rows.append(
+            [
+                ("node", node_id),
+                ("html", ", ".join(html.escape(x) for x in entry["sets"]) or "-"),
+                ("html", ", ".join(html.escape(x) for x in entry["reads"]) or "-"),
+                ("html", ", ".join(html.escape(x) for x in entry["spends"]) or "-"),
+                ("html", hit_html),
+                ("html", _node_actions(node_id)),
+            ]
+        )
+    sections.append("<h2>State dependency explorer</h2>")
+    sections.append(
+        _table(
+            ["node", "sets", "reads", "spends", "warnings", "actions"],
+            dep_rows,
+        )
+    )
+    if state_index:
+        sections.append("<h3>State names across nodes</h3>")
+        sections.append(
+            _table(
+                ["state", "set in", "read in", "spent in"],
+                [
+                    [
+                        name,
+                        ("html", ", ".join(_node_link(n) for n in sorted(info["sets"])) or "-"),
+                        ("html", ", ".join(_node_link(n) for n in sorted(info["reads"])) or "-"),
+                        ("html", ", ".join(_node_link(n) for n in sorted(info["spends"])) or "-"),
+                    ]
+                    for name, info in sorted(state_index.items())
+                ],
+            )
+        )
+
+    # -- changes since last build (4.2/4.40) ------------------------------
+    if changes is not None:
+        sections.append("<h2>Changes since last build</h2>")
+        source = changes.get("source") or "previous story.json"
+        added_ids = changes.get("added") or []
+        removed_ids = changes.get("removed") or []
+        changed_entries = changes.get("changed") or []
+        end_added = changes.get("endings_added") or []
+        end_removed = changes.get("endings_removed") or []
+        end_retitled = changes.get("endings_retitled") or []
+        change_rows = []
+        for node_id in added_ids:
+            change_rows.append(
+                [
+                    "added",
+                    ("html", _node_link(node_id)),
+                    ("html", _node_actions(node_id)),
+                ]
+            )
+        for item in changed_entries:
+            node_id = item.get("id") if isinstance(item, dict) else str(item)
+            aspects = item.get("aspects", []) if isinstance(item, dict) else []
+            change_rows.append(
+                [
+                    "changed",
+                    ("html", _node_link(node_id)),
+                    ("html", ", ".join(html.escape(str(a)) for a in aspects) or "structure"),
+                ]
+            )
+        for node_id in removed_ids:
+            change_rows.append(
+                ["removed", ("html", html.escape(node_id)), "-"]
+            )
+        for end_id in end_added:
+            change_rows.append(
+                ["ending added", ("html", html.escape(str(end_id))), "-"]
+            )
+        for end_id in end_removed:
+            change_rows.append(
+                ["ending removed", ("html", html.escape(str(end_id))), "-"]
+            )
+        for item in end_retitled:
+            change_rows.append(
+                [
+                    "ending retitled",
+                    ("html", html.escape(str(item.get("id")))),
+                    ("html", html.escape(f"{item.get('before')} -> {item.get('after')}")),
+                ]
+            )
+        sections.append(
+            f'<p class="muted">compared against {html.escape(str(source))}</p>'
+        )
+        sections.append(
+            _table(["change", "node / ending", "aspects"], change_rows)
+            if change_rows
+            else '<p class="muted">no differences</p>'
+        )
 
     # -- suppressions (4.1) ------------------------------------------------
     if suppressions:
@@ -3230,12 +4139,14 @@ def _cond_side(side: Any) -> str:
     return str(side)  # bare names and numbers read like the source
 
 
-def _locked_rows(parts: dict[str, NodeIR]) -> list[list[str]]:
-    """(where, source, example) for every condition false at the start state"""
+def _locked_entries(
+    parts: dict[str, NodeIR],
+) -> list[tuple[str, str, str, dict[str, Any] | None, str]]:
+    """(where, source, rendered, example, node_id) for locked conditions"""
     from simulator import empty_state, eval_cond
 
     maybe = _settable_names(parts)
-    rows: list[list[str]] = []
+    entries: list[tuple[str, str, str, dict[str, Any] | None, str]] = []
     seen: set[tuple[str, str]] = set()
 
     for node_id, node in sorted(parts.items()):
@@ -3262,8 +4173,13 @@ def _locked_rows(parts: dict[str, NodeIR]) -> list[list[str]]:
                 continue  # never true: the satisfiability check owns it
             example = _example_state(cond, maybe)
             rendered = str(example) if example is not None else "(no static example)"
-            rows.append([where, raw, rendered])
-    return rows
+            entries.append((where, raw, rendered, example, node_id))
+    return entries
+
+
+def _locked_rows(parts: dict[str, NodeIR]) -> list[list[str]]:
+    """(where, source, example) for every condition false at the start state"""
+    return [[where, raw, rendered] for where, raw, rendered, _, _ in _locked_entries(parts)]
 
 
 # ---------------------------------------------------------------------------
@@ -3327,6 +4243,48 @@ _DIFF_ASPECTS: list[tuple[str, Callable[[dict[str, Any]], list[Any]]]] = [
     ("markers", _aspect_markers),
     ("flags", _aspect_flags),
 ]
+
+
+def diff_changes(
+    old: dict[str, Any], new: dict[str, Any], source: str
+) -> dict[str, Any]:
+    """structured diff for graph/report overlays; mirrors diff_stories (4.2/4.40)"""
+    old_nodes = old.get("nodes", {})
+    new_nodes = new.get("nodes", {})
+    added = sorted(set(new_nodes) - set(old_nodes))
+    removed = sorted(set(old_nodes) - set(new_nodes))
+    changed: list[dict[str, Any]] = []
+    for node_id in sorted(set(old_nodes) & set(new_nodes)):
+        before, after = old_nodes[node_id], new_nodes[node_id]
+        if before == after:
+            continue
+        aspects = [
+            name for name, project in _DIFF_ASPECTS if project(before) != project(after)
+        ]
+        changed.append({"id": node_id, "aspects": aspects or ["structure"]})
+
+    def endings(entry: dict[str, Any]) -> dict[str, str]:
+        catalogue = entry.get("meta", {}).get("endings", [])
+        return {e.get("id"): e.get("title", "") for e in catalogue}
+
+    old_ends, new_ends = endings(old), endings(new)
+    end_added = sorted(set(new_ends) - set(old_ends))
+    end_removed = sorted(set(old_ends) - set(new_ends))
+    end_retitle = [
+        {"id": i, "before": old_ends[i], "after": new_ends[i]}
+        for i in sorted(set(old_ends) & set(new_ends))
+        if old_ends[i] != new_ends[i]
+    ]
+    return {
+        "source": source,
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+        "changed_ids": [entry["id"] for entry in changed],
+        "endings_added": end_added,
+        "endings_removed": end_removed,
+        "endings_retitled": end_retitle,
+    }
 
 
 def diff_stories(old: dict[str, Any], new: dict[str, Any], source: str) -> str:
