@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import re
 from collections import deque
 from collections.abc import Iterator
@@ -725,6 +726,29 @@ def set_but_never_read(parts: dict[str, NodeIR]) -> list[VariantIR]:
                 thread_read |= thread_reads(cond)
             reads |= part_var_names(part)
             reads |= set(label_reads(part))
+
+    # status gates in config.yaml are runtime reads of those flags
+    # (labels classified against them), so they count as read
+    from .load import STORY_DIR
+
+    gate_reads: set[str] = set()
+    for cfg_name in (f"{STORY_DIR}/config.yaml", "config.yaml"):
+        cfg_path = Path(cfg_name)
+        if cfg_path.exists():
+            cfg = safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+
+            def _gate_walk(o):
+                if isinstance(o, dict):
+                    for k, v in o.items():
+                        if k in ("gates", "requires") and isinstance(v, list):
+                            gate_reads.update(str(x) for x in v)
+                        _gate_walk(v)
+                elif isinstance(o, list):
+                    for x in o:
+                        _gate_walk(x)
+
+            _gate_walk(cfg)
+    reads |= gate_reads
 
     nodes = []
     for path in parts.values():
@@ -1520,8 +1544,16 @@ def duplicate_choices(parts: dict[str, NodeIR]) -> list[VariantIR]:
                         getattr(choice, "menu", False) and choice.target == path.id
                     )
                 ]
+                # convergent routing under different conditions is
+                # intentional (state-gated routes to one node), not
+                # a duplicate path: only same target + same condition
+                # (or unconditional) counts as offered twice
                 routes = {
-                    (choice.target, getattr(choice, "timeoutTo", None))
+                    (
+                        choice.target,
+                        getattr(choice, "timeoutTo", None),
+                        json.dumps(getattr(choice, "cond", None), sort_keys=True),
+                    )
                     for choice in offered
                 }
                 if len(offered) != len(routes):
