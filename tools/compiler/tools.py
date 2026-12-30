@@ -341,7 +341,7 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   <div class="row">
     <h1>Story graph</h1>
     <span class="muted">generated __GENERATED__</span>
-    <span class="muted" id="counts" aria-live="polite"></span>
+    <span class="muted" aria-live="polite" id="counts"></span>
     <span class="spacer"></span>
     <a class="nav-link" href="report.html">Story report →</a>
     <button id="theme-toggle" type="button">Light</button>

@@ -4159,6 +4159,7 @@ async function renderText(nodeContainer, state, node, variant, nodeId, storyInde
         drewLine: false, // textbox pacing: the first drawn line never parks (4.21)
         generation: renderGeneration,
     };
+    nodeContainer._renderCtx = ctx;
 
     await renderLineList(variant.lines || [], ctx);
     if (ctx.landing) {
@@ -4828,14 +4829,13 @@ async function renderChoices(nodeContainer, state, storyIndex, node, variant, is
             // races it, and the kill-switch means no clock at all
             cancelAutoAdvance();
             armCountdown(clock, shown.indexOf(clock), choicesContainer);
-        } else if (tunneled) {
-            // no buttons at all: auto-advance performs the pop (design 1.9);
-            // structural, so it still fires when pacing auto-follow is off
+        } else if (tunneled && delay > 0) {
+            // no buttons at all: auto-advance performs the pop (design 1.9)
             cancelAutoAdvance();
             autoAdvanceTimer = setTimeout(() => {
                 autoAdvanceTimer = null;
                 applyAndRender({ type: "advance" });
-            }, structuralDelay());
+            }, delay);
         } else {
             // a linear node can follow its only choice on its own, so a story
             // reads hands-off; any reader input cancels it first
@@ -4903,7 +4903,7 @@ async function renderNode(state, storyIndex, node) {
     // a resume step shows the caller's choices only: no text, no effects, no
     // variant re-pick (design 1.9); the tunnel transcript stays above it
     if (state.resume && state.resume[storyIndex]) {
-        await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent, ctx);
+        await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent, null);
         keepView();
         return;
     }
@@ -4913,7 +4913,7 @@ async function renderNode(state, storyIndex, node) {
     const stopped = await renderText(nodeContainer, state, node, variant, state.path[storyIndex], storyIndex, isCurrent);
 
     // create the choices, if they exist
-    if (!stopped) await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent, ctx);
+    if (!stopped) await renderChoices(nodeContainer, state, storyIndex, node, variant, isCurrent, nodeContainer._renderCtx);
 
     // ensure we have scrolled enough
     keepView();
@@ -5851,7 +5851,7 @@ function renderHistoryList(follow = false) {
             const label = block?.choices?.[pick.c]?.label;
             if (!label) continue;
             const row = document.createElement("li");
-            row.className = "history-choice";
+            row.className = "history-choice history-echo";
             row.textContent = `↳ ${t(label)}`;
             jumpRow(row, step);
             items.push({ el: row, head: false, group, text: row.textContent });
@@ -5861,7 +5861,7 @@ function renderHistoryList(follow = false) {
         const endPick = currentState.picks?.[step + 1];
         if (Number.isInteger(endPick) && variant.choices?.[endPick]?.label) {
             const row = document.createElement("li");
-            row.className = "history-choice";
+            row.className = "history-choice history-echo";
             row.textContent = `↳ ${t(variant.choices[endPick].label)}`;
             jumpRow(row, step + 1);
             items.push({ el: row, head: false, group, text: row.textContent });

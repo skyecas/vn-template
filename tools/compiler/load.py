@@ -210,7 +210,9 @@ def parse_choices(
             )
             lexed = lex_body(expanded, node_file=filepath)
             if lexed.block_error:
-                raise ValueError(f"{filepath}: choice {i + 1} then: {lexed.block_error}")
+                raise ValueError(
+                    f"{filepath}: choice {i + 1} then: {lexed.block_error}"
+                )
             unknown.extend(lexed.unknown or [])
             stack = [lexed.lines]
             while stack:
@@ -576,8 +578,7 @@ def expand_pushes(
                 ]
 
             has_choices = any(
-                variant.choices or inline_blocks(variant)
-                for variant in node.variants
+                variant.choices or inline_blocks(variant) for variant in node.variants
             )
             if node.next and not node.next_if and not has_choices:
                 continue  # falls through unconditionally: no choice list
@@ -586,10 +587,14 @@ def expand_pushes(
                     m = re.match(r"ch-(\d+)", node.id)
                     num = int(m.group(1)) if m else None
                     inside = (
-                        spec[0] <= num <= spec[1]
-                        if isinstance(spec, tuple)
-                        else num in spec
-                    ) if num is not None else False
+                        (
+                            spec[0] <= num <= spec[1]
+                            if isinstance(spec, tuple)
+                            else num in spec
+                        )
+                        if num is not None
+                        else False
+                    )
                     if not inside:
                         continue
                 if scope:
@@ -895,7 +900,9 @@ def find_parts() -> dict[str, NodeIR]:
         except (ValueError, TypeError) as e:
             raise ValueError(f"{f}: {e}") from e
         if push:
-            push_origins.append((pathname, f, own, "", _push_chapter_spec(metadata.get("chapters"), f)))
+            push_origins.append(
+                (pathname, f, own, "", _push_chapter_spec(metadata.get("chapters"), f))
+            )
 
         body_lines = list(enumerate(body.splitlines(), body_start_line(content)))
         expanded, origins, vias, expand_errors = expand_body(
@@ -949,9 +956,7 @@ def find_parts() -> dict[str, NodeIR]:
             if not isinstance(raw_from, list) or not all(
                 isinstance(x, str) and x for x in raw_from
             ):
-                raise ValueError(
-                    f"{f}: from must be a node id or list of node ids"
-                )
+                raise ValueError(f"{f}: from must be a node id or list of node ids")
             variant.from_nodes = list(raw_from)
 
         node = parts.get(pathname)
