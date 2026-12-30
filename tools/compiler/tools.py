@@ -934,17 +934,17 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                     for choice in tok.get("choices") or []:
                         yield from _collect_fx(choice.get("then") or [])
 
-        def _cond_buckets(cond):
+        def _cond_buckets(cond, acc):
             if isinstance(cond, dict):
                 if cond.get("op") == "mood_char":
-                    reads_all.add(f"mood.{cond.get('char')}")
+                    acc.add(f"mood.{cond.get('char')}")
                 elif cond.get("op") == "rel_pair":
-                    reads_all.add(f"relationship.{cond.get('a')}.{cond.get('b')}")
+                    acc.add(f"relationship.{cond.get('a')}.{cond.get('b')}")
                 for v in cond.values():
-                    _cond_buckets(v)
+                    _cond_buckets(v, acc)
             elif isinstance(cond, list):
                 for v in cond:
-                    _cond_buckets(v)
+                    _cond_buckets(v, acc)
 
         for variant in node.variants:
             sets_all |= _part_writes(variant)
@@ -959,7 +959,7 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                     sets_all.add(f"relationship.{fx.get('a')}.{fx.get('b')}")
             for cond in variant_conds(variant):
                 reads_all |= _all_reads(cond)
-                _cond_buckets(cond)
+                _cond_buckets(cond, reads_all)
 
         nodes.append(
             {
