@@ -240,6 +240,13 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   .swatch.start { background: #dcf2dc; border-color: #27803a; }
   .swatch.end { background: #fde8e4; border-color: #c0392b; }
   .swatch.missing { background: #f1f2f4; border-style: dashed; }
+  .modebtn { padding: .25rem .6rem; border: 1px solid #b8c4d4; border-radius: 4px;
+             background: #fff; color: #51617a; font-size: 13px; cursor: pointer; }
+  .modebtn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .state-node rect { fill: #eef4ff; stroke: #2563eb; }
+  .state-node .label { font-size: 12px; }
+  .edge.state-set { stroke: #0e9f8a; stroke-width: 1.6; }
+  .edge.state-read { stroke: #2563eb; stroke-dasharray: 5 4; }
 </style>
 </head>
 <body>
@@ -251,6 +258,8 @@ GRAPH_TEMPLATE = """<!DOCTYPE html>
   <span class="swatch end"></span>ending
   <span class="swatch missing"></span>missing</span>
   <input id="filter" placeholder="filter nodes..." autocomplete="off">
+  <button id="mode-chapters" class="modebtn active">Chapters</button>
+  <button id="mode-states" class="modebtn">States</button>
 </header>
 <main>
   <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -295,14 +304,14 @@ const rowKeys = Object.keys(layers).map(Number).sort((a, b) => a - b);
 const maxLayer = Math.max(1, ...Object.values(layers).map(ns => ns.length));
 const minRow = rowKeys.length ? rowKeys[0] : 0;
 const maxRow = rowKeys.length ? rowKeys[rowKeys.length - 1] : 0;
-const W = Math.max(820, maxLayer * 400 + 280);
+let W = Math.max(820, maxLayer * 400 + 280);
 const ROW_H = 170;
-const H = 200 + (maxRow - minRow + 1) * ROW_H;
+let H = 200 + (maxRow - minRow + 1) * ROW_H;
 DATA.nodes.forEach(n => {
   const longest = Math.max(n.id.length, (n.title || "").length,
     ((n.chapter || "") + " " + (n.pov || "")).length);
   n.rx = Math.min(175, Math.max(70, longest * 3.6 + 18));
-  n.ry = n.title ? 40 : 30;
+  n.ry = n.title ? 46 : 34;
 });
 // barycenter ordering: alternate top-down (predecessor pull) and
 // bottom-up (successor pull) sweeps over the initial id order
@@ -449,6 +458,8 @@ DATA.nodes.forEach(n => {
   const meta = [n.chapter, n.pov].filter(Boolean).join(" \u00b7 ") +
     ((n.choices || []).length ? ` \u00b7 ${n.choices.length} choice${n.choices.length > 1 ? "s" : ""}` : "");
   if (meta) labelLines.push(meta);
+  const srCount = (n.sets || []).length + (n.reads || []).length;
+  if (srCount) labelLines.push(srCount + " state touches");
   const outCount = (succs[n.id] || []).length;
   if (outCount) labelLines.push(outCount + (outCount > 1 ? " exits" : " exit"));
   if (n.end) labelLines.push("ending");
@@ -506,6 +517,109 @@ placeEdges();
 document.getElementById("counts").textContent =
   DATA.nodes.length + " nodes, " + DATA.edges.length + " edges" +
   (DATA.badges ? ", " + DATA.badges + " warnings" : "");
+
+
+// --- states mode: flags/vars/mood-rel buckets as their own layer ---
+let viewMode = "chapters";
+const chapterW = W, chapterH = H;
+let stateBuilt = false, stateGroup = null, stateW = W, stateH = H, stateCount = 0;
+function buildStates() {
+  const names = new Set();
+  DATA.nodes.forEach(n => {
+    (n.sets || []).forEach(s => names.add(s));
+    (n.reads || []).forEach(s => names.add(s));
+  });
+  const states = [...names].sort();
+  stateCount = states.length;
+  const byDepth = {};
+  DATA.nodes.forEach(n => { const d = depth[n.id] ?? 0; (byDepth[d] ??= []).push(n); });
+  const pos = {};
+  let maxCol = 0;
+  Object.entries(byDepth).forEach(([d, ns]) => {
+    maxCol = Math.max(maxCol, ns.length);
+    ns.slice().sort((a, b) => a.id.localeCompare(b.id)).forEach((n, i) => {
+      pos[n.id] = {x: 620 + Number(d) * 380, y: 110 + i * 58};
+    });
+  });
+  states.forEach((s, i) => { pos["state:" + s] = {x: 230, y: 110 + i * 58}; });
+  stateW = 620 + Object.keys(byDepth).length * 380 + 260;
+  stateH = 220 + Math.max(states.length, maxCol) * 58;
+  const g = document.createElementNS(NS, "g");
+  const mkLine = (x1, y1, x2, y2, cls) => {
+    const line = document.createElementNS(NS, "line");
+    line.setAttribute("class", "edge " + cls);
+    line.setAttribute("x1", x1); line.setAttribute("y1", y1);
+    line.setAttribute("x2", x2); line.setAttribute("y2", y2);
+    g.appendChild(line);
+  };
+  DATA.nodes.forEach(n => {
+    const c = pos[n.id];
+    if (!c) return;
+    (n.sets || []).forEach(s => { const t2 = pos["state:" + s]; if (t2) mkLine(c.x, c.y, t2.x, t2.y, "state-set"); });
+    (n.reads || []).forEach(s => { const t2 = pos["state:" + s]; if (t2) mkLine(t2.x, t2.y, c.x, c.y, "state-read"); });
+  });
+  const mkBox = (x, y, w, h, idText, subText, cls) => {
+    const bg = document.createElementNS(NS, "g");
+    bg.setAttribute("class", cls);
+    const rect = document.createElementNS(NS, "rect");
+    rect.setAttribute("x", -w / 2); rect.setAttribute("y", -h / 2);
+    rect.setAttribute("width", w); rect.setAttribute("height", h);
+    rect.setAttribute("rx", 8);
+    bg.appendChild(rect);
+    const lab = document.createElementNS(NS, "text");
+    lab.setAttribute("class", "label");
+    lab.setAttribute("text-anchor", "middle");
+    lab.setAttribute("y", subText ? -2 : 4);
+    const idLine = document.createElementNS(NS, "tspan");
+    idLine.setAttribute("class", "label-id");
+    idLine.setAttribute("x", 0);
+    idLine.textContent = idText.length > 34 ? idText.slice(0, 33) + "\u2026" : idText;
+    lab.appendChild(idLine);
+    if (subText) {
+      const sub = document.createElementNS(NS, "tspan");
+      sub.setAttribute("class", "label2");
+      sub.setAttribute("x", 0); sub.setAttribute("dy", 14);
+      sub.textContent = subText;
+      lab.appendChild(sub);
+    }
+    bg.appendChild(lab);
+    bg.setAttribute("transform", "translate(" + x + "," + y + ")");
+    g.appendChild(bg);
+  };
+  DATA.nodes.forEach(n => {
+    const c = pos[n.id];
+    if (!c) return;
+    mkBox(c.x, c.y, 340, 44, n.id, (n.choices || []).length + " choices", "node");
+  });
+  states.forEach(s => {
+    const c = pos["state:" + s];
+    mkBox(c.x, c.y, 340, 36, s, null, "node state-node");
+  });
+  g.style.display = "none";
+  vp.appendChild(g);
+  stateGroup = g;
+}
+function setMode(m) {
+  viewMode = m;
+  document.getElementById("mode-chapters").classList.toggle("active", m === "chapters");
+  document.getElementById("mode-states").classList.toggle("active", m === "states");
+  if (m === "states" && !stateBuilt) { buildStates(); stateBuilt = true; }
+  const showStates = m === "states";
+  Object.values(nodeEls).forEach(({g}) => { g.style.display = showStates ? "none" : ""; });
+  edgeEls.forEach(({line, label}) => {
+    line.style.display = showStates ? "none" : "";
+    label.style.display = showStates ? "none" : "";
+  });
+  if (stateGroup) stateGroup.style.display = showStates ? "" : "none";
+  W = showStates ? stateW : chapterW;
+  H = showStates ? stateH : chapterH;
+  document.getElementById("counts").textContent = showStates
+    ? stateCount + " states, " + DATA.nodes.length + " chapters (teal = sets, blue dashed = reads)"
+    : DATA.nodes.length + " nodes, " + DATA.edges.length + " edges" + (DATA.badges ? ", " + DATA.badges + " warnings" : "");
+  fitView();
+}
+document.getElementById("mode-chapters").addEventListener("click", () => setMode("chapters"));
+document.getElementById("mode-states").addEventListener("click", () => setMode("states"));
 
 // --- panel ---
 const panel = document.getElementById("panel");
@@ -621,6 +735,26 @@ function select(n) {
       ul.appendChild(li);
     });
     panel.appendChild(ul);
+  }
+  for (const [title, key] of [["sets here", "sets"], ["reads here", "reads"]]) {
+    const list = (n[key] || []).slice().sort();
+    if (list.length) {
+      const h = document.createElement("h3");
+      h.textContent = title + " (" + list.length + ")";
+      panel.appendChild(h);
+      const ul = document.createElement("ul");
+      list.slice(0, 60).forEach(s => {
+        const li = document.createElement("li");
+        li.textContent = s;
+        ul.appendChild(li);
+      });
+      if (list.length > 60) {
+        const li = document.createElement("li");
+        li.textContent = "... and " + (list.length - 60) + " more";
+        ul.appendChild(li);
+      }
+      panel.appendChild(ul);
+    }
   }
   const src = document.createElement("p");
   src.className = "muted";
@@ -783,6 +917,50 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                         "effects": choice.effects or [],
                     }
                 )
+        sets_all: set[str] = set()
+        reads_all: set[str] = set()
+
+        def _collect_fx(lines):
+            for line in lines or []:
+                for tok in line:
+                    if not isinstance(tok, dict):
+                        continue
+                    if tok.get("t") == "fx":
+                        yield tok
+                    for key in ("then", "else"):
+                        yield from _collect_fx(tok.get(key) or [])
+                    for branch in tok.get("branches") or []:
+                        yield from _collect_fx(branch)
+                    for choice in tok.get("choices") or []:
+                        yield from _collect_fx(choice.get("then") or [])
+
+        def _cond_buckets(cond):
+            if isinstance(cond, dict):
+                if cond.get("op") == "mood_char":
+                    reads_all.add(f"mood.{cond.get('char')}")
+                elif cond.get("op") == "rel_pair":
+                    reads_all.add(f"relationship.{cond.get('a')}.{cond.get('b')}")
+                for v in cond.values():
+                    _cond_buckets(v)
+            elif isinstance(cond, list):
+                for v in cond:
+                    _cond_buckets(v)
+
+        for variant in node.variants:
+            sets_all |= _part_writes(variant)
+            all_fx = list(variant.effects or [])
+            all_fx += [e for c in all_choices(variant) for e in (c.effects or [])]
+            all_fx += list(_collect_fx(variant.lines))
+            for fx in all_fx:
+                op = fx.get("op") or ""
+                if op.startswith("mood_"):
+                    sets_all.add(f"mood.{fx.get('char')}")
+                elif op.startswith("rel_"):
+                    sets_all.add(f"relationship.{fx.get('a')}.{fx.get('b')}")
+            for cond in variant_conds(variant):
+                reads_all |= _all_reads(cond)
+                _cond_buckets(cond)
+
         nodes.append(
             {
                 "id": name,
@@ -795,6 +973,8 @@ def write_graph_html(parts: dict[str, NodeIR], records: list[dict[str, Any]]) ->
                 "pov": node.variants[0].pov if node.variants else None,
                 "choices": choices_payload,
                 "spends": spends,
+                "sets": sorted(sets_all),
+                "reads": sorted(reads_all),
                 "excerpt": excerpt,
                 "records": badges.get(name, []),
             }
