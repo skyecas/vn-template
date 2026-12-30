@@ -103,6 +103,7 @@ def empty_state() -> dict[str, Any]:
         "threads": {},
         "mood": {},
         "relationship": {},
+        "lastDayNode": None,
         "unlocks": {},
         "povColours": {},
         "later": [],
@@ -143,14 +144,22 @@ def _human_label(name: str) -> str:
     )
 
 
-def _decay_rate(decay, axis, i):
+def _decay_rate(decay, char, axis, i):
     if isinstance(decay, list):
         v = decay[i] if i < len(decay) else 0
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
     if isinstance(decay, dict):
-        v = decay.get(axis) or 0
+        per = decay.get(char) if isinstance(decay.get(char), dict) else None
+        v = (per.get(axis) if per else decay.get(axis)) or 0
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
     return float(decay) if isinstance(decay, (int, float)) and not isinstance(decay, bool) else 0.0
+
+
+def _band_for(band_cfg, axis):
+    if isinstance(band_cfg, dict):
+        v = band_cfg.get(axis) or 0
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+    return float(band_cfg) if isinstance(band_cfg, (int, float)) and not isinstance(band_cfg, bool) else 0.0
 
 
 BASELINES: dict[str, Any] = {"mood": {}, "relationship": {}}
@@ -165,17 +174,17 @@ def _resolve_baseline(kind, key, state):
     return None
 
 
-def _decay_axes(bucket, axes, target, decay, band):
+def _decay_axes(bucket, axes, target, rate_for, band_for):
     for i, axis in enumerate(axes or []):
         val = bucket.get(axis)
         if not isinstance(val, (int, float)) or isinstance(val, bool):
             continue
-        rate = _decay_rate(decay, axis, i)
+        rate = rate_for(axis, i)
         if not rate:
             continue
         goal = float(target[i]) if target and i < len(target) and isinstance(target[i], (int, float)) else 0.0
         delta = val - goal
-        excess = abs(delta) - (float(band) if isinstance(band, (int, float)) else 0.0)
+        excess = abs(delta) - band_for(axis)
         if excess <= 0:
             continue
         bucket[axis] = val - (1 if delta > 0 else -1) * excess * rate
@@ -183,21 +192,54 @@ def _decay_axes(bucket, axes, target, decay, band):
 
 def _decay_on(decay):
     if isinstance(decay, list):
-        return any(_decay_rate(decay, "", i) > 0 for i in range(len(decay)))
+        return any(_decay_rate(decay, "", "", i) > 0 for i in range(len(decay)))
     if isinstance(decay, dict):
-        return any(isinstance(v, (int, float)) and v > 0 for v in decay.values())
-    return _decay_rate(decay, "", 0) > 0
+        def any_num(o):
+            if isinstance(o, dict):
+                return any(any_num(v) for v in o.values())
+            return isinstance(o, (int, float)) and not isinstance(o, bool) and o > 0
+
+        return any_num(decay)
+    return _decay_rate(decay, "", "", 0) > 0
 
 
 def _apply_decay(state):
+    # per-day settling toward derived baselines (dead-zone overshoot
+    # only), mirroring script.js applyDecay
     mood_cfg = config.get("mood") or {}
     if state.get("mood") and _decay_on(mood_cfg.get("decay")):
         for char, axes_of in (state.get("mood") or {}).items():
-            _decay_axes(axes_of, mood_cfg.get("axes") or [], _resolve_baseline("mood", char, state), mood_cfg.get("decay"), mood_cfg.get("deadzone"))
+            _decay_axes(
+                axes_of,
+                mood_cfg.get("axes") or [],
+                _resolve_baseline("mood", char, state),
+                lambda axis, i, c=char: _decay_rate(mood_cfg.get("decay"), c, axis, i),
+                lambda axis: _band_for(mood_cfg.get("deadzone"), axis),
+            )
     rel_cfg = config.get("relationship") or {}
     if state.get("relationship") and _decay_on(rel_cfg.get("decay")):
         for pair, axes_of in (state.get("relationship") or {}).items():
-            _decay_axes(axes_of, rel_cfg.get("axes") or [], _resolve_baseline("relationship", pair, state), rel_cfg.get("decay"), rel_cfg.get("deadzone"))
+            _decay_axes(
+                axes_of,
+                rel_cfg.get("axes") or [],
+                _resolve_baseline("relationship", pair, state),
+                lambda axis, i, pr=pair: _decay_rate(rel_cfg.get("decay"), pr, axis, i),
+                lambda axis: _band_for(rel_cfg.get("deadzone"), axis),
+            )
+
+
+def _variant_has_day(lines):
+    for line in lines or []:
+        for tok in line:
+            if not isinstance(tok, dict):
+                continue
+            if tok.get("t") == "mk" and tok.get("k") == "day":
+                return True
+            if _variant_has_day(tok.get("then")) or _variant_has_day(tok.get("else")):
+                return True
+            if any(_variant_has_day(br) for br in tok.get("branches") or []):
+                return True
+    return False
 
 
 def _compile_baselines_from_config():
@@ -1312,6 +1354,10 @@ def enter_node(
     state["variants"].append(pick)
 
     variant = node["variants"][pick]
+    if _variant_has_day(variant.get("lines")) and state.get("lastDayNode") != node_id:
+        if state.get("lastDayNode") is not None:
+            _apply_decay(state)
+        state["lastDayNode"] = node_id
     for effect in variant.get("effects") or []:
         apply_effect(effect, state)
 
@@ -1325,7 +1371,6 @@ def apply_transition(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """the one place state changes: pure with respect to the caller's blob"""
     nxt = copy.deepcopy(state)
-    _apply_decay(nxt)
     if not isinstance(nxt.get("resume"), list):  # a save from before tunnels
         nxt["resume"] = [False] * len(nxt["path"])
     # a save from before mid-node picks has no records, picks or anchors
@@ -1397,6 +1442,7 @@ def apply_transition(
         nxt["threads"] = {}
         nxt["povColours"] = dict(config.get("povColours") or {})
         nxt["later"] = []  # a fresh run starts with nothing pending (4.15)
+        nxt["lastDayNode"] = None
         seed = action.get("seed")
         nxt["rng"] = {
             "seed": seed if seed is not None else new_seed(),

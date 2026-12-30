@@ -230,6 +230,7 @@ function emptyState() {
         // mood & relationship system: nested objects for dot notation
         mood: {},
         relationship: {},
+        lastDayNode: null,
     };
 }
 
@@ -418,7 +419,8 @@ function sanitizeState(state) {
         }
     }
 
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship };
+    const lastDayNode = typeof state.lastDayNode === "string" ? state.lastDayNode : null;
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship, lastDayNode };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -1287,10 +1289,17 @@ function tickLater(state) {
 // `at` is the choice's anchor, the one thing that seeds this step's display start;
 // `entryPick` is the picking choice's index in the leaving node's variant
 // (null = no pick; the echo reads it, design 4.4)
-function decayRate(decay, axis, i) {
+function decayRate(decay, char, axis, i) {
     if (Array.isArray(decay)) return Number(decay[i]) || 0;
-    if (decay && typeof decay === "object") return Number(decay[axis]) || 0;
+    if (decay && typeof decay === "object") {
+        const per = decay[char] && typeof decay[char] === "object" ? decay[char] : null;
+        return Number(per ? per[axis] : decay[axis]) || 0;
+    }
     return Number(decay) || 0;
+}
+function bandFor(bandCfg, axis) {
+    if (bandCfg && typeof bandCfg === "object" && !Array.isArray(bandCfg)) return Number(bandCfg[axis]) || 0;
+    return Number(bandCfg) || 0;
 }
 function resolveBaseline(kind, key, state) {
     const rules = storyData.baselines?.[kind]?.[key];
@@ -1301,38 +1310,53 @@ function resolveBaseline(kind, key, state) {
     }
     return null;
 }
-function decayAxes(bucket, axes, target, decay, band) {
+function decayAxes(bucket, axes, target, rateFor, bandCfg) {
     axes.forEach((axis, i) => {
         if (typeof bucket?.[axis] !== "number") return;
-        const rate = decayRate(decay, axis, i);
+        const rate = rateFor(axis, i);
         if (!rate) return;
         const goal = Number(target?.[i]) || 0;
         const delta = bucket[axis] - goal;
-        const excess = Math.abs(delta) - (Number(band) || 0);
+        const excess = Math.abs(delta) - bandFor(bandCfg, axis);
         if (excess <= 0) return;
         bucket[axis] -= Math.sign(delta) * excess * rate;
     });
 }
 function decayOn(decay) {
-    if (Array.isArray(decay)) return decay.some(v => Number(v) > 0);
-    if (decay && typeof decay === "object") return Object.values(decay).some(v => Number(v) > 0);
-    return Number(decay) > 0;
+    const anyNum = (o) => typeof o === "object" && o !== null
+        ? Object.values(o).some(v => (v && typeof v === "object") ? anyNum(v) : Number(v) > 0)
+        : Number(decay) > 0;
+    return anyNum(decay);
 }
 function applyDecay(state) {
-    // derived baselines + dead-zone decay, once per step taken:
-    // axes settle toward their baseline band, overshoot only
+    // per-day settling: axes return toward their derived baselines,
+    // overshoot beyond the dead-zone band only (symmetric: lows
+    // recover to baseline too; to keep a low, shift the baseline)
     const moodDecay = config.mood?.decay;
     if (state.mood && decayOn(moodDecay)) {
         for (const [char, axesOf] of Object.entries(state.mood)) {
-            decayAxes(axesOf, config.mood?.axes || [], resolveBaseline("mood", char, state), moodDecay, config.mood?.deadzone);
+            decayAxes(axesOf, config.mood?.axes || [], resolveBaseline("mood", char, state),
+                (axis, i) => decayRate(moodDecay, char, axis, i), (axis) => bandFor(config.mood?.deadzone, axis));
         }
     }
     const relDecay = config.relationship?.decay;
     if (state.relationship && decayOn(relDecay)) {
         for (const [pair, axesOf] of Object.entries(state.relationship)) {
-            decayAxes(axesOf, config.relationship?.axes || [], resolveBaseline("relationship", pair, state), relDecay, config.relationship?.deadzone);
+            decayAxes(axesOf, config.relationship?.axes || [], resolveBaseline("relationship", pair, state),
+                (axis, i) => decayRate(relDecay, pair, axis, i), (axis) => bandFor(config.relationship?.deadzone, axis));
         }
     }
+}
+function variantHasDay(lines) {
+    for (const line of lines || []) {
+        for (const tok of line) {
+            if (!tok || typeof tok !== "object") continue;
+            if (tok.t === "mk" && tok.k === "day") return true;
+            if (variantHasDay(tok.then) || variantHasDay(tok.else)) return true;
+            if ((tok.branches || []).some(br => variantHasDay(br))) return true;
+        }
+    }
+    return false;
 }
 
 function enterNode(state, nodeId, at, entryPick) {
@@ -1342,7 +1366,6 @@ function enterNode(state, nodeId, at, entryPick) {
     state.anchors.push(at || null);
     state.picks.push(Number.isInteger(entryPick) && entryPick >= 0 ? entryPick : null);
     tickLater(state); // the step landed (2.3 step 3); the queue ticks before entry
-    // decay ticks per transition, at applyTransition entry
     const node = storyData.nodes[nodeId];
     if (!node) {
         state.variants.push(null); // the validator warns; render shows a placeholder
@@ -1371,6 +1394,12 @@ function enterNode(state, nodeId, at, entryPick) {
     state.variants.push(pick);
 
     const variant = node.variants[pick];
+    if (variantHasDay(variant.lines)) {
+        if (state.lastDayNode !== nodeId) {
+            if (state.lastDayNode !== null && state.lastDayNode !== undefined) applyDecay(state);
+            state.lastDayNode = nodeId;
+        }
+    }
     if (variant.effects) {
         for (const effect of variant.effects) applyEffect(effect, state);
     }
@@ -1383,7 +1412,6 @@ function enterNode(state, nodeId, at, entryPick) {
 // the one place state changes: pure with respect to the caller's blob
 function applyTransition(state, action) {
     const next = structuredClone(state);
-    applyDecay(next);
     // a snapshot per entered node so the renderer can draw each step from the
     // state exactly as it was right after that step's entry
     const steps = [];
@@ -1425,6 +1453,7 @@ function applyTransition(state, action) {
         next.rng = { seed: action.seed ?? newSeed(), n: 0 };
         next.mood = {}; // mood/relationship reset on fresh run
         next.relationship = {};
+        next.lastDayNode = null;
         const starts = Object.keys(storyData.nodes).filter(id => storyData.nodes[id].start);
         if (!starts.length) error("No starting story nodes defined");
         // a replay can name the start node; a fresh run picks at random
