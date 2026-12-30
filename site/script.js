@@ -781,6 +781,11 @@ function applyEffect(effect, state) {
             if (!state.popped.includes(effect.id)) state.popped.push(effect.id);
             state.pushed = state.pushed.filter(id => id !== effect.id);
             break;
+        case "decay_reset": {
+            state.decayMods = {};
+            state.lastDayNode = null;
+            break;
+        }
         case "decay_mod": {
             if (!state.decayMods) state.decayMods = {};
             const key = effect.char + "." + effect.axis;

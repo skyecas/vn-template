@@ -13,6 +13,9 @@ from .conditions import CondError, math_term, parse_arith, parse_condition_str
 
 _EFFECT_CLEAR = re.compile(r"^clear\s+([\w-]+)$")
 _EFFECT_ROLL = re.compile(r"^roll\s+([\w-]+)\s+(\d+)d(\d+)([+-]\d+)?$")
+# full decay reset: `decay reset` / `decayreset` clears every mod and
+# re-references the day clock (next marked day sets reference, no tick)
+_EFFECT_DECAY_RESET = re.compile(r"^decay\s*reset$")
 _EFFECT_UNLOCK = re.compile(r"^unlock\s+([\w-]+)$")
 # plot threads (1.11): `thread x`, `thread x +n`, `thread x done`; a bare
 # `thread` stays a var set, only `thread <name>...` is the call form
@@ -83,6 +86,8 @@ def parse_effect(text: str) -> dict:
         return {**parse_effect(match.group(2)), "if": cond}
     if match := _EFFECT_CLEAR.match(raw):
         return {"op": "clear", "name": match.group(1)}
+    if _EFFECT_DECAY_RESET.match(raw):
+        return {"op": "decay_reset"}
     if match := _EFFECT_ROLL.match(raw):
         dice = [int(match.group(2)), int(match.group(3)), int(match.group(4) or 0)]
         return {"op": "roll", "var": match.group(1), "dice": dice}

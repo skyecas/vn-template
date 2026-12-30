@@ -306,9 +306,12 @@ EFFECT_LINE_PREFIXES = (
     "/pop ",
     "/mood ",
     "/rel ",
+    "/decaymod",
+    "/decaymodrel",
+    "/decayreset",
 )
 EFFECT_LINE_STRIP = re.compile(
-    r"^/(?:set .+|clear [\w-]+|roll [\w-]+ \d+d\d+(?:[+-]\d+)?|push .+|pop .+|mood .+|rel .+)$",
+    r"^/(?:set .+|clear [\w-]+|roll [\w-]+ \d+d\d+(?:[+-]\d+)?|push .+|pop .+|mood .+|rel .+|decayreset|decaymod .+|decaymodrel .+)$",
     re.IGNORECASE,
 )
 

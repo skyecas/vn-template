@@ -771,6 +771,9 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
         # state the unlocked() condition reads (4.3); a fresh session - and
         # so every parity walk - starts with none
         state["unlocks"][effect["id"]] = True
+    elif op == "decay_reset":
+        state["decayMods"] = {}
+        state["lastDayNode"] = None
     elif op == "decay_mod":
         bucket = state.setdefault("decayMods", {})
         key = effect["char"] + "." + effect["axis"]

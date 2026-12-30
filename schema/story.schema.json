@@ -468,7 +468,8 @@
         {"$ref": "#/$defs/fxRelAxisSet"},
         {"$ref": "#/$defs/fxRelAxisAdd"},
         {"$ref": "#/$defs/fxDecayMod"},
-        {"$ref": "#/$defs/fxDecayModRel"}
+        {"$ref": "#/$defs/fxDecayModRel"},
+        {"$ref": "#/$defs/fxDecayReset"}
       ]
     },
     "afterKey": {"type": "integer", "minimum": 1},
@@ -715,6 +716,14 @@
         "axis": {"type": "string"},
         "mult": {"type": ["number", "null"]},
         "days": {"type": ["integer", "null"]},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxDecayReset": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": {"const": "decay_reset"},
         "after": {"$ref": "#/$defs/afterKey"}
       }
     },
