@@ -238,6 +238,11 @@ class _CondParser:
             return float(value) if "." in value else int(value)
         if kind == "str":
             return {"str": value[1:-1]}
+        if kind == "ident" and value == "meta":
+            self.expect("lparen")
+            name = self.expect("ident")
+            self.expect("rparen")
+            return {"op": "meta_var", "name": name}
         if kind == "ident" and value in {"visited", "visits"}:
             self.expect("lparen")
             name = self.expect("ident")

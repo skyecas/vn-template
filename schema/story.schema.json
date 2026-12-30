@@ -370,7 +370,8 @@
         {"$ref": "#/$defs/sizeTerm"},
         {"$ref": "#/$defs/moodCharTerm"},
         {"$ref": "#/$defs/moodAxisTerm"},
-        {"$ref": "#/$defs/relPairTerm"}
+        {"$ref": "#/$defs/relPairTerm"},
+        {"$ref": "#/$defs/metaVarTerm"}
       ]
     },
     "moodCharTerm": {
@@ -388,6 +389,12 @@
         "char": {"type": "string"},
         "axis": {"type": "string"}
       }
+    },
+    "metaVarTerm": {
+      "type": "object",
+      "required": ["op", "name"],
+      "additionalProperties": false,
+      "properties": {"op": {"const": "meta_var"}, "name": {"type": "string"}}
     },
     "relPairTerm": {
       "type": "object",
@@ -469,7 +476,10 @@
         {"$ref": "#/$defs/fxRelAxisAdd"},
         {"$ref": "#/$defs/fxDecayMod"},
         {"$ref": "#/$defs/fxDecayModRel"},
-        {"$ref": "#/$defs/fxDecayReset"}
+        {"$ref": "#/$defs/fxDecayReset"},
+        {"$ref": "#/$defs/fxFlagTemp"},
+        {"$ref": "#/$defs/fxDecayModVar"},
+        {"$ref": "#/$defs/fxMetaAdd"}
       ]
     },
     "afterKey": {"type": "integer", "minimum": 1},
@@ -716,6 +726,37 @@
         "axis": {"type": "string"},
         "mult": {"type": ["number", "null"]},
         "days": {"type": ["integer", "null"]},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxFlagTemp": {
+      "type": "object",
+      "required": ["op", "name", "days"],
+      "properties": {
+        "op": {"const": "flag_temp"},
+        "name": {"type": "string"},
+        "days": {"type": "integer", "minimum": 1},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxDecayModVar": {
+      "type": "object",
+      "required": ["op", "var"],
+      "properties": {
+        "op": {"const": "decay_mod_var"},
+        "var": {"type": "string"},
+        "mult": {"type": ["number", "null"]},
+        "days": {"type": ["integer", "null"]},
+        "after": {"$ref": "#/$defs/afterKey"}
+      }
+    },
+    "fxMetaAdd": {
+      "type": "object",
+      "required": ["op", "name", "val"],
+      "properties": {
+        "op": {"const": "meta_add"},
+        "name": {"type": "string"},
+        "val": {"type": "integer"},
         "after": {"$ref": "#/$defs/afterKey"}
       }
     },

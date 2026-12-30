@@ -150,10 +150,6 @@ mood:
     trusting:
       centroid: [6, -2, 0, 0, 8]
       emoji: "🤝"
-  custom_axes:
-    small: {agency: -1, certainty: -1, connection: -1}
-    possessive: {arousal: 1, connection: -1, agency: 1}
-
 relationship:
   axes: [closeness, power, affect, stability, clarity]
   threshold: 15

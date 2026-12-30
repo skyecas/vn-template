@@ -231,6 +231,8 @@ function emptyState() {
         mood: {},
         relationship: {},
         lastDayNode: null,
+        threadDays: {},
+        flagTimers: {},
         decayMods: {},
         lastDayNode: null,
     };
@@ -422,6 +424,18 @@ function sanitizeState(state) {
     }
 
     const lastDayNode = typeof state.lastDayNode === "string" ? state.lastDayNode : null;
+    const threadDays = {};
+    if (state.threadDays && typeof state.threadDays === "object" && !Array.isArray(state.threadDays)) {
+        for (const [k, v] of Object.entries(state.threadDays)) {
+            if (Number.isInteger(v) && v >= 0) threadDays[k] = v;
+        }
+    }
+    const flagTimers = {};
+    if (state.flagTimers && typeof state.flagTimers === "object" && !Array.isArray(state.flagTimers)) {
+        for (const [k, v] of Object.entries(state.flagTimers)) {
+            if (Number.isInteger(v) && v > 0) flagTimers[k] = v;
+        }
+    }
     const decayMods = {};
     if (state.decayMods && typeof state.decayMods === "object" && !Array.isArray(state.decayMods)) {
         for (const [k, v] of Object.entries(state.decayMods)) {
@@ -430,7 +444,7 @@ function sanitizeState(state) {
             }
         }
     }
-    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship, lastDayNode, decayMods };
+    return { v: 2, path, variants, vars, visits, used, rng, call, resume, inline, picks, anchors, threads, povColours, later, unlocks, mood, relationship, lastDayNode, decayMods, threadDays, flagTimers };
 }
 
 // UTF-8 safe base64: string vars can hold any characters
@@ -624,6 +638,8 @@ function evalCond(cond, state) {
             const value = state.vars[cond.name];
             return Array.isArray(value) ? value.length : 0;
         }
+        case "meta_var":
+            return Number(loadMeta().vars?.[cond.name]) || 0;
         case "visits":
             return state.visits[cond.id] || 0;
         case "thread": {
@@ -759,8 +775,12 @@ function applyEffect(effect, state) {
             if (!state.threads[effect.name]) {
                 state.threads[effect.name] = { n: 0, done: false };
             }
+            if (!state.threadDays) state.threadDays = {};
+            state.threadDays[effect.name] = 0;
             break;
         case "thread_beat": {
+            if (!state.threadDays) state.threadDays = {};
+            state.threadDays[effect.name] = 0;
             const thread =
                 state.threads[effect.name] ||
                 (state.threads[effect.name] = { n: 0, done: false });
@@ -784,6 +804,27 @@ function applyEffect(effect, state) {
         case "decay_reset": {
             state.decayMods = {};
             state.lastDayNode = null;
+            break;
+        }
+        case "flag_temp": {
+            state.vars[effect.name] = true;
+            if (!state.flagTimers) state.flagTimers = {};
+            state.flagTimers[effect.name] = effect.days;
+            break;
+        }
+        case "decay_mod_var": {
+            if (!state.decayMods) state.decayMods = {};
+            const key = "var:" + effect.var;
+            if (effect.mult === null || effect.mult === undefined) delete state.decayMods[key];
+            else state.decayMods[key] = { mult: effect.mult, days: Number.isInteger(effect.days) ? effect.days : null };
+            break;
+        }
+        case "meta_add": {
+            const meta = loadMeta();
+            meta.vars = meta.vars || {};
+            meta.vars[effect.name] = (Number(meta.vars[effect.name]) || 0) + effect.val;
+            metaCache = meta;
+            saveMeta();
             break;
         }
         case "decay_mod": {
@@ -1375,6 +1416,45 @@ function applyDecay(state) {
                 (axis, i) => decayRate(relDecay, pair, axis, i) * (state.decayMods?.[pair + "." + axis]?.mult ?? 1), (axis) => bandFor(config.relationship?.deadzone, axis));
         }
     }
+    // thread decay: beats fade after a grace of day-ticks since the
+    // last beat (done threads are terminal and never decay)
+    const threadCfg = config.threads || {};
+    for (const [name, tc] of Object.entries(threadCfg)) {
+        const thread = state.threads?.[name];
+        if (!thread || thread.done) continue;
+        const per = Number(tc?.decay) || 0;
+        if (!per) continue;
+        if ((state.threadDays?.[name] || 0) > (Number(tc?.grace) || 0)) {
+            thread.n = Math.max(0, thread.n - per);
+        }
+    }
+    for (const name of Object.keys(state.threadDays || {})) {
+        state.threadDays[name] += 1;
+    }
+    // var decay toward configured baselines (overshoot beyond band only)
+    const varDecay = config.vars?.decay || {};
+    for (const [vname, vc] of Object.entries(varDecay)) {
+        const val = state.vars?.[vname];
+        if (typeof val !== "number") continue;
+        const goal = Number(vc?.baseline) || 0;
+        const band = Number(vc?.deadzone) || 0;
+        const rate = decayRate(vc?.rate, vname, vname, 0) * (state.decayMods?.["var:" + vname]?.mult ?? 1);
+        if (!rate) continue;
+        const delta = val - goal;
+        const excess = Math.abs(delta) - band;
+        if (excess <= 0) continue;
+        state.vars[vname] = val - Math.sign(delta) * excess * rate;
+    }
+    // temporary flags: countdown after decay applies, expiry clears
+    for (const [fname, left] of Object.entries(state.flagTimers || {})) {
+        const nextLeft = left - 1;
+        if (nextLeft <= 0) {
+            delete state.vars[fname];
+            delete state.flagTimers[fname];
+        } else {
+            state.flagTimers[fname] = nextLeft;
+        }
+    }
     for (const [key, mod] of Object.entries(state.decayMods || {})) {
         if (mod.days === null || mod.days === undefined) continue;
         mod.days -= 1;
@@ -1489,6 +1569,8 @@ function applyTransition(state, action) {
         next.relationship = {};
         next.lastDayNode = null;
         next.decayMods = {};
+        next.threadDays = {};
+        next.flagTimers = {};
         const starts = Object.keys(storyData.nodes).filter(id => storyData.nodes[id].start);
         if (!starts.length) error("No starting story nodes defined");
         // a replay can name the start node; a fresh run picks at random
@@ -7161,6 +7243,7 @@ function condWhy(cond, state) {
                 : String(side));
             return `${leaf(cond.lhs)} ${cond.fn} ${leaf(cond.rhs)}`;
         }
+        case "meta_var": return `meta(${cond.name})`;
         case "visits": return `visits(${cond.id})`;
         case "mood_near": return `${cond.char} is not near ${cond.emotion} (is ${classifyMood(cond.char, state).emotion})`;
         case "rel_near": return `${cond.a} towards ${cond.b} is not near ${cond.status} (is ${classifyRelationship(cond.a, cond.b, state).status})`;

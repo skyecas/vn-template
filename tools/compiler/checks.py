@@ -610,8 +610,8 @@ def _part_writes(part: VariantIR) -> set[str]:
         *(e for c in all_choices(part) for e in c.effects),
         *iter_fx(part.lines),
     ]:
-        if effect.get("op") in THREAD_EFFECT_OPS:
-            continue  # the thread domain has its own writers (1.11)
+        if effect.get("op") in THREAD_EFFECT_OPS or effect.get("op") == "meta_add":
+            continue  # thread/meta domains have their own writers (1.11, 30 Dec)
         if "name" in effect:
             names.add(effect["name"])
         elif effect.get("op") == "roll":

@@ -104,6 +104,8 @@ def empty_state() -> dict[str, Any]:
         "mood": {},
         "relationship": {},
         "lastDayNode": None,
+        "threadDays": {},
+        "flagTimers": {},
         "decayMods": {},
         "unlocks": {},
         "povColours": {},
@@ -164,6 +166,8 @@ def _band_for(band_cfg, axis):
 
 
 BASELINES: dict[str, Any] = {"mood": {}, "relationship": {}}
+
+META_VARS: dict[str, Any] = {}
 
 
 def _resolve_baseline(kind, key, state):
@@ -229,6 +233,44 @@ def _apply_decay(state):
                 * ((s.get("decayMods") or {}).get(pr + "." + axis, {}).get("mult", 1)),
                 lambda axis: _band_for(rel_cfg.get("deadzone"), axis),
             )
+    _thread_cfg = config.get("threads") or {}
+    _tdays = state.setdefault("threadDays", {})
+    for _name, _tc in _thread_cfg.items():
+        _thread = (state.get("threads") or {}).get(_name)
+        if not _thread or _thread.get("done"):
+            continue
+        _per = _tc.get("decay") or 0
+        if not _per:
+            continue
+        if (_tdays.get(_name) or 0) > (_tc.get("grace") or 0):
+            _thread["n"] = max(0, _thread["n"] - int(_per))
+    for _name in list(_tdays):
+        _tdays[_name] += 1
+    _var_decay = (config.get("vars") or {}).get("decay") or {}
+    for _vname, _vc in _var_decay.items():
+        _val = (state.get("vars") or {}).get(_vname)
+        if not isinstance(_val, (int, float)) or isinstance(_val, bool):
+            continue
+        _goal = float(_vc.get("baseline") or 0)
+        _band = float(_vc.get("deadzone") or 0)
+        _rate = _decay_rate(_vc.get("rate"), _vname, _vname, 0) * (
+            (state.get("decayMods") or {}).get("var:" + _vname, {}).get("mult", 1)
+        )
+        if not _rate:
+            continue
+        _delta = _val - _goal
+        _excess = abs(_delta) - _band
+        if _excess <= 0:
+            continue
+        state["vars"][_vname] = _val - (1 if _delta > 0 else -1) * _excess * _rate
+    _ftimers = state.setdefault("flagTimers", {})
+    for _fname, _left in list(_ftimers.items()):
+        _next_left = _left - 1
+        if _next_left <= 0:
+            state["vars"].pop(_fname, None)
+            del _ftimers[_fname]
+        else:
+            _ftimers[_fname] = _next_left
     for _key, _mod in list((state.get("decayMods") or {}).items()):
         if _mod.get("days") is None:
             continue
@@ -649,6 +691,8 @@ def eval_cond(cond: Any, state: dict[str, Any]) -> Any:
     if op == "size":
         value = state["vars"].get(cond["name"])
         return len(value) if isinstance(value, list) else 0
+    if op == "meta_var":
+        return float(META_VARS.get(cond["name"]) or 0)
     if op == "visits":
         return state["visits"].get(cond["id"], 0)
     if op == "thread":
@@ -758,10 +802,12 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
     elif op == "thread_open":
         # plot threads (1.11): open is idempotent, done is terminal
         state["threads"].setdefault(effect["name"], {"n": 0, "done": False})
+        state.setdefault("threadDays", {})[effect["name"]] = 0
     elif op == "thread_beat":
         thread = state["threads"].setdefault(effect["name"], {"n": 0, "done": False})
         if not thread["done"]:
             thread["n"] += effect["val"]
+        state.setdefault("threadDays", {})[effect["name"]] = 0
     elif op == "thread_done":
         state["threads"].setdefault(effect["name"], {"n": 0, "done": False})["done"] = (
             True
@@ -774,6 +820,18 @@ def apply_effect(effect: dict[str, Any], state: dict[str, Any]) -> None:
     elif op == "decay_reset":
         state["decayMods"] = {}
         state["lastDayNode"] = None
+    elif op == "flag_temp":
+        state["vars"][effect["name"]] = True
+        state.setdefault("flagTimers", {})[effect["name"]] = effect["days"]
+    elif op == "decay_mod_var":
+        bucket = state.setdefault("decayMods", {})
+        key = "var:" + effect["var"]
+        if effect.get("mult") is None:
+            bucket.pop(key, None)
+        else:
+            bucket[key] = {"mult": effect["mult"], "days": effect.get("days")}
+    elif op == "meta_add":
+        META_VARS[effect["name"]] = int(META_VARS.get(effect["name"]) or 0) + int(effect["val"])
     elif op == "decay_mod":
         bucket = state.setdefault("decayMods", {})
         key = effect["char"] + "." + effect["axis"]
@@ -1469,6 +1527,8 @@ def apply_transition(
         nxt["povColours"] = dict(config.get("povColours") or {})
         nxt["later"] = []  # a fresh run starts with nothing pending (4.15)
         nxt["lastDayNode"] = None
+        nxt["threadDays"] = {}
+        nxt["flagTimers"] = {}
         nxt["decayMods"] = {}
         seed = action.get("seed")
         nxt["rng"] = {

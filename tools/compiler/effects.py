@@ -13,6 +13,11 @@ from .conditions import CondError, math_term, parse_arith, parse_condition_str
 
 _EFFECT_CLEAR = re.compile(r"^clear\s+([\w-]+)$")
 _EFFECT_ROLL = re.compile(r"^roll\s+([\w-]+)\s+(\d+)d(\d+)([+-]\d+)?$")
+_EFFECT_FLAGTEMP = re.compile(r"^flagtemp\s+([\w-]+)\s+(\d+)$")
+_EFFECT_DECAYMODVAR = re.compile(
+    r"^decaymodvar\s+([\w-]+)\s+(clear|\d+(?:\.\d+)?)(?:\s+(\d+))?$"
+)
+_EFFECT_META_ADD = re.compile(r"^meta\s+add\s+([\w-]+)\s+([+-]?\d+)$")
 # full decay reset: `decay reset` / `decayreset` clears every mod and
 # re-references the day clock (next marked day sets reference, no tick)
 _EFFECT_DECAY_RESET = re.compile(r"^decay\s*reset$")
@@ -138,6 +143,17 @@ def parse_effect(text: str) -> dict:
         return {"op": "push_choice", "id": match.group(1)}
     if match := _EFFECT_POP.match(raw):
         return {"op": "pop_choice", "id": match.group(1)}
+    if match := _EFFECT_FLAGTEMP.match(raw):
+        return {"op": "flag_temp", "name": match.group(1), "days": int(match.group(2))}
+    if match := _EFFECT_DECAYMODVAR.match(raw):
+        return {
+            "op": "decay_mod_var",
+            "var": match.group(1),
+            "mult": None if match.group(2) == "clear" else float(match.group(2)),
+            "days": int(match.group(3)) if match.group(3) else None,
+        }
+    if match := _EFFECT_META_ADD.match(raw):
+        return {"op": "meta_add", "name": match.group(1), "val": int(match.group(2))}
     if match := _EFFECT_SET.match(raw):
         return {"op": "set", "name": match.group(1)}
     # mood/rel effects
